@@ -149,6 +149,21 @@ void check_boundary(Input input, SizeT frames, bool negative_axis, bool independ
 }
 }  // namespace
 
+TEST_CASE("friction_parameters_and_initial_inputs_match_forward_contact_settings",
+          "[diff][fd][friction][gpu]")
+{
+    for(bool negative_axis : {false, true})
+    {
+        for(Input input : {Input::Position, Input::Velocity})
+            for(SizeT frames : {SizeT{1}, SizeT{2}, SizeT{3}})
+                check_boundary(input, frames, negative_axis, false);
+        check_boundary(Input::Friction, 2, negative_axis, false);
+        check_boundary(Input::Friction, 2, negative_axis, true);
+        check_boundary(Input::Stiffness, 2, negative_axis, true);
+        check_boundary(Input::ClampedStiffness, 2, negative_axis, true);
+    }
+}
+
 TEST_CASE("normal_resistance_matches_perturbed_plane_contact", "[diff][fd][normal][gpu]")
 {
     for(bool negative_axis : {false, true})

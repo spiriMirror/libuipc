@@ -28,6 +28,13 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
         }
     }
 
+    template <class T>
+    static void copy(cuda_tool::DeviceBuffer<T>& destination, cuda_tool::CBufferView<T> source)
+    {
+        destination.resize_discard(source.size());
+        destination.view().copy_from(source);
+    }
+
     void do_record(RecordInfo& info) override
     {
         resolve_filters();
@@ -38,10 +45,15 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
             m_ee.record(frame, m_simplex->EEs());
             m_pe.record(frame, m_simplex->PEs());
             m_pp.record(frame, m_simplex->PPs());
+            m_fpt.record(frame, m_simplex->friction_PTs());
+            m_fee.record(frame, m_simplex->friction_EEs());
+            m_fpe.record(frame, m_simplex->friction_PEs());
+            m_fpp.record(frame, m_simplex->friction_PPs());
         }
         if(m_plane)
         {
             m_ph.record(frame, m_plane->PHs());
+            m_fph.record(frame, m_plane->friction_PHs());
         }
     }
 
@@ -55,10 +67,16 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
             state.EEs   = m_ee.at(frame);
             state.PEs   = m_pe.at(frame);
             state.PPs   = m_pp.at(frame);
+            copy(state.friction_PT, m_fpt.at(frame));
+            copy(state.friction_EE, m_fee.at(frame));
+            copy(state.friction_PE, m_fpe.at(frame));
+            copy(state.friction_PP, m_fpp.at(frame));
+            ++state.friction_candidates_version;
         }
         if(m_plane)
         {
             m_plane->m_impl.PHs = m_ph.at(frame);
+            copy(m_plane->m_impl.friction_PHs, m_fph.at(frame));
         }
     }
 
@@ -71,10 +89,15 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
             m_live_ee = m_simplex->EEs();
             m_live_pe = m_simplex->PEs();
             m_live_pp = m_simplex->PPs();
+            m_fpt.capture_live(m_simplex->friction_PTs());
+            m_fee.capture_live(m_simplex->friction_EEs());
+            m_fpe.capture_live(m_simplex->friction_PEs());
+            m_fpp.capture_live(m_simplex->friction_PPs());
         }
         if(m_plane)
         {
             m_live_ph = m_plane->PHs();
+            m_fph.capture_live(m_plane->friction_PHs());
         }
     }
 
@@ -87,10 +110,16 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
             state.EEs   = m_live_ee;
             state.PEs   = m_live_pe;
             state.PPs   = m_live_pp;
+            copy(state.friction_PT, m_fpt.live());
+            copy(state.friction_EE, m_fee.live());
+            copy(state.friction_PE, m_fpe.live());
+            copy(state.friction_PP, m_fpp.live());
+            ++state.friction_candidates_version;
         }
         if(m_plane)
         {
             m_plane->m_impl.PHs = m_live_ph;
+            copy(m_plane->m_impl.friction_PHs, m_fph.live());
         }
     }
 
@@ -101,14 +130,19 @@ class ContactAdjointMethodReplayer final : public AdjointMethodReplayer
         m_pe.clear();
         m_pp.clear();
         m_ph.clear();
+        m_fpt.clear();
+        m_fee.clear();
+        m_fpe.clear();
+        m_fpp.clear();
+        m_fph.clear();
     }
 
     GlobalTrajectoryFilter*          m_trajectory = nullptr;
     SimplexTrajectoryFilter*         m_simplex    = nullptr;
     VertexHalfPlaneTrajectoryFilter* m_plane      = nullptr;
-    FrameHistory<Vector4i>           m_pt, m_ee;
-    FrameHistory<Vector3i>           m_pe;
-    FrameHistory<Vector2i>           m_pp, m_ph;
+    FrameHistory<Vector4i>           m_pt, m_ee, m_fpt, m_fee;
+    FrameHistory<Vector3i>           m_pe, m_fpe;
+    FrameHistory<Vector2i>           m_pp, m_ph, m_fpp, m_fph;
     cuda_tool::CBufferView<Vector4i> m_live_pt, m_live_ee;
     cuda_tool::CBufferView<Vector3i> m_live_pe;
     cuda_tool::CBufferView<Vector2i> m_live_pp, m_live_ph;

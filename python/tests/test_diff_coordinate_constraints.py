@@ -181,6 +181,44 @@ def test_material_gradient_on_constrained_coordinates(tmp_path, shell, frames, p
         np.testing.assert_array_equal(result[:2],[.1,.1])
 
 
+@pytest.mark.parametrize("graph_mode", [0, 1, 2])
+def test_partial_constraint_keeps_mixed_friction_gradient(tmp_path, graph_mode):
+    cfg=configuration()
+    cfg["linear_system"]["use_cuda_graph"] = graph_mode
+    cfg["diff_sim"]["linear_system"]["use_cuda_graph"] = graph_mode
+    cfg["gravity"]=[[0.],[0.],[0.]]
+    cfg["contact"]["enable"]=True
+    cfg["contact"]["d_hat"]=.005
+    scene=Scene(cfg)
+    scene.contact_tabular().default_model(.2,1e6)
+    scene.contact_tabular().contact_models().create("diff/friction_rate",0)
+    p=DiffSimParameter(scene,1)
+    with torch.no_grad(): p.U().fill_(.2)
+    p.sync()
+    # A tetrahedron with a horizontal upper face.
+    plate=tetmesh(np.array([[-1.,0.,-1.],[1.,0.,-1.],[0.,0.,1.],[0.,-.1,0.]]),
+                  np.array([[0,1,2,3]],dtype=np.int32))
+    label_surface(plate); label_triangle_orient(plate)
+    AffineBodyConstitution().apply_to(plate,1e6,100.)
+    velocity=plate.instances().find(builtin.velocity)
+    if velocity is None:
+        velocity=plate.instances().create(builtin.velocity,np.zeros((4,4)))
+    view(velocity)[0,0,3]=.1
+    body,_=scene.objects().create("moving-plate").geometries().create(plate)
+    mesh=pointcloud(np.array([[.13,.002,.07]]))
+    Particle().apply_to(mesh,1000.,.001)
+    label_surface(mesh)
+    mesh.vertices().create("mass",1.)
+    view(mesh.vertices().find(builtin.velocity)).reshape(-1,3)[:] = np.array([0.,-.1,0.])
+    mesh.vertices().create("fixed_dofs",np.array([1,0,1],dtype=np.int32))
+    point,_=scene.objects().create("guided-point").geometries().create(mesh)
+    _,world,module=start(tmp_path,scene,p,2,lambda _:
+        torch.cat([torch.arange(index(body),index(body)+12,dtype=torch.int32),
+                   torch.arange(index(point),index(point)+3,dtype=torch.int32)]))
+    gradient=check_fd(p,module,torch.linspace(.1,.8,30,dtype=torch.float64),[0])
+    assert abs(gradient.item())>1e-8
+    world.retrieve()
+    np.testing.assert_array_equal(np.asarray(view(point.geometry().positions())).reshape(-1,3)[0,[0,2]],[.13,.07])
 
 
 @pytest.mark.parametrize("mask", [[-1,0,0],[0,2,0]])

@@ -158,14 +158,18 @@ void check_mixed_shape(Float friction, bool multiple_instances = false)
 }
 }  // namespace
 
-TEST_CASE("affine_shape_reaches_fem_losses_through_normal_contact", "[diff][fd][mixed][gpu]")
+TEST_CASE("affine_shape_reaches_fem_losses_through_contact_and_friction", "[diff][fd][mixed][gpu]")
 {
     SECTION("barrier")
     {
         check_mixed_shape(0);
     }
+    SECTION("friction")
+    {
+        check_mixed_shape(0.2);
+    }
     SECTION("multiple affine geometries and instances")
     {
-        check_mixed_shape(0.0, true);
+        check_mixed_shape(0.2, true);
     }
 }

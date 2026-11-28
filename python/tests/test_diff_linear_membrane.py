@@ -12,7 +12,7 @@ pytestmark = pytest.mark.cuda
 
 @pytest.mark.parametrize("kind", ["lambda","mu","linked_rest","fixed_rest"])
 @pytest.mark.parametrize("frames", [1,2,3])
-@pytest.mark.parametrize("contact_pipeline", [False])  # Contact assembly is verified with its adjoint providers.
+@pytest.mark.parametrize("contact_pipeline", [False, True])
 def test_linear_membrane_trajectory_fd(tmp_path,kind,frames,contact_pipeline):
     Logger.set_level(Logger.Level.Warn)
     cfg=Scene.default_config()

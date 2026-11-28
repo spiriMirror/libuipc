@@ -219,10 +219,6 @@ void AdjointMethod::receive_dofs(cuda_tool::BufferView<Float> out_dofs)
 void AdjointMethod::compute_dLdP(cuda_tool::BufferView<Float>  out_dLdP,
                                  cuda_tool::CBufferView<Float> in_dLdx)
 {
-    const auto config = world().scene().config();
-    UIPC_ASSERT_THROW(!config.find<IndexT>("contact/enable")->view()[0]
-                          || !config.find<IndexT>("contact/friction/enable")->view()[0],
-                      "Normal-contact adjoints require friction disabled until friction history providers are available");
     UIPC_ASSERT_THROW(m_impl.using_bdf1,
                       "Backward requires the BDF1 integrator; BDF2 adjoint history is unsupported");
     m_impl.global_diff_sim_manager->validate_configuration();
