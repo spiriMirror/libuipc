@@ -2,6 +2,13 @@
 
 ## pybind structure (`src/pybind/pyuipc/`)
 
+Define differentiable attribute indices before world initialization. A
+nonnegative entry in `diff/<name>` selects a physical parameter, and a
+negative entry leaves that component unchanged. Initialization checks the
+matching floating-point attribute and freezes the index and parameter
+layout. Broadcast validates all connections before updating any value.
+`World.has_scene(scene)` checks scene identity without changing world state.
+
 `PYBIND11_MODULE(pyuipc, m)` in the entry `module.cpp`:
 
 - Submodules: `unit`, `geometry`, `constitution`, `diff_sim`, `core`, `backend`, `builtin`, `usd`. The `usd` module object is created unconditionally, but USD classes are registered only when `UIPC_WITH_USD_SUPPORT` is enabled.

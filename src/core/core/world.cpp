@@ -35,6 +35,11 @@ void World::advance()
     m_internal->advance();
 }
 
+bool World::has_scene(const Scene& scene) const noexcept
+{
+    return m_internal->has_scene(*scene.m_internal);
+}
+
 void World::sync()
 {
     m_internal->sync();

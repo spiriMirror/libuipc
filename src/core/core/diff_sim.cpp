@@ -42,11 +42,10 @@ class DiffSim::Impl
                 vector<std::string> attribute_names = collection.names();
                 std::string_view    prefix          = "diff/";
 
-                auto e = std::ranges::remove_if(attribute_names,
-                                                [prefix](const std::string& name) {
-                                                    return name.find(prefix)
-                                                           == std::string::npos;
-                                                });
+                auto e =
+                    std::ranges::remove_if(attribute_names,
+                                           [prefix](const std::string& name)
+                                           { return !name.starts_with(prefix); });
 
                 attribute_names.erase(e.begin(), e.end());
 
@@ -58,12 +57,14 @@ class DiffSim::Impl
                     auto diff_parm = collection.find(diff_parm_name);
                     auto parm      = collection.find(parm_name);
 
-                    UIPC_ASSERT_THROW(diff_parm, "Diff Parm `{}` not found, why can it happen?", diff_parm_name);
+                    UIPC_ASSERT_THROW(diff_parm,
+                                      "Diff Parm `{}` not found, why can it happen?",
+                                      diff_parm_name);
                     UIPC_ASSERT_THROW(parm,
-                                "Diff Parm `{}` found, but Parm `{}` not, did you forget to create an attribute with name `{}` ?",
-                                diff_parm_name,
-                                parm_name,
-                                parm_name);
+                                      "Diff Parm `{}` found, but Parm `{}` not, did you forget to create an attribute with name `{}` ?",
+                                      diff_parm_name,
+                                      parm_name,
+                                      parm_name);
 
                     // connect diff_parm to parm
                     parameters.connect(diff_parm, parm);
@@ -107,18 +108,7 @@ class DiffSim::Impl
         parameters.broadcast();
     }
 
-    void clear()
-    {
-        H    = diff_sim::SparseCOOView{};
-        pGpP = diff_sim::SparseCOOView{};
-
-        need_backend_clear = true;
-    }
-
     diff_sim::ParameterCollection parameters;
-    diff_sim::SparseCOOView       H;
-    diff_sim::SparseCOOView       pGpP;
-    bool                          need_backend_clear = false;
 };
 
 

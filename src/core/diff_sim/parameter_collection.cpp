@@ -12,6 +12,7 @@ class IConnection
     virtual S<geometry::IAttributeSlot> diff_parm_slot() const             = 0;
     virtual S<geometry::IAttributeSlot> parm_slot() const                  = 0;
     virtual void                        broadcast(span<const Float> parms) = 0;
+    virtual void validate(SizeT parameter_count) const                     = 0;
 };
 
 template <int M, int N>
@@ -24,8 +25,10 @@ class Connection : public IConnection
     Connection(S<geometry::AttributeSlot<ValueI>> diff_parm_slot,
                S<geometry::AttributeSlot<ValueF>> parm_slot)
     {
-        m_diff_parm_slot = diff_parm_slot;
-        m_parm_slot      = parm_slot;
+        m_diff_parm_slot   = diff_parm_slot;
+        m_parm_slot        = parm_slot;
+        const auto indices = m_diff_parm_slot->view();
+        m_indices.assign(indices.begin(), indices.end());
     }
 
     virtual S<geometry::IAttributeSlot> diff_parm_slot() const override
@@ -36,6 +39,36 @@ class Connection : public IConnection
     virtual S<geometry::IAttributeSlot> parm_slot() const override
     {
         return m_parm_slot;
+    }
+
+    void validate(SizeT parameter_count) const override
+    {
+        const auto indices = m_diff_parm_slot->view();
+        UIPC_ASSERT_THROW(indices.size() == m_indices.size()
+                              && m_parm_slot->size() == indices.size(),
+                          "Differentiable binding sizes changed after scene initialization");
+        for(SizeT i = 0; i < indices.size(); ++i)
+        {
+            if constexpr(M == 1 && N == 1)
+            {
+                UIPC_ASSERT_THROW(indices[i] == m_indices[i],
+                                  "Differentiable parameter indices are immutable after scene initialization");
+                UIPC_ASSERT_THROW(indices[i] < 0 || static_cast<SizeT>(indices[i]) < parameter_count,
+                                  "Parameter index {} exceeds parameter count {}",
+                                  indices[i],
+                                  parameter_count);
+            }
+            else
+            {
+                UIPC_ASSERT_THROW((indices[i].array() == m_indices[i].array()).all(),
+                                  "Differentiable parameter indices are immutable after scene initialization");
+                const auto largest = indices[i].maxCoeff();
+                UIPC_ASSERT_THROW(largest < 0 || static_cast<SizeT>(largest) < parameter_count,
+                                  "Parameter index {} exceeds parameter count {}",
+                                  largest,
+                                  parameter_count);
+            }
+        }
     }
 
     virtual void broadcast(span<const Float> parms) override
@@ -69,6 +102,7 @@ class Connection : public IConnection
   private:
     S<geometry::AttributeSlot<ValueI>> m_diff_parm_slot;
     S<geometry::AttributeSlot<ValueF>> m_parm_slot;
+    vector<ValueI>                     m_indices;
 };
 
 template <int M, int N>
@@ -97,11 +131,12 @@ class ParameterCollection::Impl
     vector<Float>          parms;
     list<S<IConnection>>   connection_buffer;
     vector<S<IConnection>> connections;
-    bool                   built                  = false;
-    bool                   need_backend_broadcast = false;
+    bool                   built = false;
 
     void resize(SizeT N, Float default_value)
     {
+        UIPC_ASSERT_THROW(!built || N == parms.size(),
+                          "The differentiable parameter layout is fixed after scene initialization");
         parms.resize(N, default_value);
     }
 
@@ -114,9 +149,9 @@ class ParameterCollection::Impl
         else
         {
             for(auto&& connection : connections)
+                connection->validate(parms.size());
+            for(auto&& connection : connections)
                 connection->broadcast(parms);
-
-            need_backend_broadcast = true;
         }
     }
 
@@ -158,11 +193,11 @@ class ParameterCollection::Impl
 #undef TRY_PUSH_BACK
 
         UIPC_ASSERT_THROW(false,
-                    "Unsupported Diff Parameter Attribute [{}<{}>], [{}<{}>] ",
-                    diff_parm_slot->name(),
-                    diff_parm_slot->type_name(),
-                    parm_slot->name(),
-                    parm_slot->type_name());
+                          "Unsupported Diff Parameter Attribute [{}<{}>], [{}<{}>] ",
+                          diff_parm_slot->name(),
+                          diff_parm_slot->type_name(),
+                          parm_slot->name(),
+                          parm_slot->type_name());
     }
 
     void build()
@@ -216,16 +251,6 @@ void ParameterCollection::connect(S<geometry::IAttributeSlot> diff_parm_slot,
 void ParameterCollection::build()
 {
     m_impl->build();
-}
-
-bool ParameterCollection::need_backend_broadcast() const
-{
-    return m_impl->need_backend_broadcast;
-}
-
-void ParameterCollection::need_backend_broadcast(bool v)
-{
-    m_impl->need_backend_broadcast = v;
 }
 
 span<Float> view(ParameterCollection& collection)

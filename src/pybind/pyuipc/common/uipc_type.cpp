@@ -305,11 +305,25 @@ PyUIPCType::PyUIPCType(py::module& m)
     DEF_MATRIX(Vector9);
     DEF_MATRIX(Vector12);
 
+    DEF_MATRIX(Vector2i);
+    DEF_MATRIX(Vector3i);
+    DEF_MATRIX(Vector4i);
+    DEF_MATRIX(Vector6i);
+    DEF_MATRIX(Vector9i);
+    DEF_MATRIX(Vector12i);
+
     DEF_MATRIX(Matrix2x2);
     DEF_MATRIX(Matrix3x3);
     DEF_MATRIX(Matrix4x4);
     DEF_MATRIX(Matrix6x6);
     DEF_MATRIX(Matrix9x9);
     DEF_MATRIX(Matrix12x12);
+
+    DEF_MATRIX(Matrix2x2i);
+    DEF_MATRIX(Matrix3x3i);
+    DEF_MATRIX(Matrix4x4i);
+    DEF_MATRIX(Matrix6x6i);
+    DEF_MATRIX(Matrix9x9i);
+    DEF_MATRIX(Matrix12x12i);
 }
 }  // namespace pyuipc

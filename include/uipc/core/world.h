@@ -32,6 +32,7 @@ class UIPC_CORE_API World final
     World& operator=(World&&)      = default;
 
     void init(Scene& s);
+    bool has_scene(const Scene& scene) const noexcept;
 
     void advance();
     void sync();

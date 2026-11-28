@@ -9,10 +9,8 @@ Scene::Scene(const geometry::AttributeCollection& config) noexcept
 {
 }
 
-void Scene::init(internal::World& world) noexcept
+void Scene::init(internal::World& world)
 {
-    m_world = &world;
-
     m_constitution_tabular.init(*this);
 
     // If differentiable simulation is enabled initialize it
@@ -22,6 +20,7 @@ void Scene::init(internal::World& world) noexcept
         m_diff_sim.init(*this);
     }
 
+    m_world   = &world;
     m_started = true;
 }
 

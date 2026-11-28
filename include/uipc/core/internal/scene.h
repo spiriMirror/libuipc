@@ -30,7 +30,7 @@ class UIPC_CORE_API Scene : public std::enable_shared_from_this<Scene>
 
     // Lifecycle
 
-    void init(internal::World& world) noexcept;
+    void init(internal::World& world);
     void begin_pending() noexcept;
     void solve_pending();
 
