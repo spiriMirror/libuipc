@@ -15,6 +15,12 @@ backend must explicitly implement. A successful output selection or a
 replaced native tape changes the trajectory version. Raw buffer offsets
 count elements even in nested subviews; strides and element sizes are bytes.
 
+The optional `uipc.torch` adapter is imported explicitly; importing `uipc`
+does not import PyTorch. Its Python-only autograd, output-selection and
+rejected-design tests run against a feature double:
+`python -m unittest discover -s scripts/tests -p test_diff_torch_adapter.py`.
+These checks do not replace a native CUDA trajectory or finite differences.
+
 `PYBIND11_MODULE(pyuipc, m)` in the entry `module.cpp`:
 
 - Submodules: `unit`, `geometry`, `constitution`, `diff_sim`, `core`, `backend`, `builtin`, `usd`. The `usd` module object is created unconditionally, but USD classes are registered only when `UIPC_WITH_USD_SUPPORT` is enabled.
