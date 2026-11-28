@@ -53,6 +53,7 @@ add_subdirectory(common)
 add_subdirectory(sanity_check)
 
 if(UIPC_WITH_CUDA_BACKEND)
+    add_subdirectory(diff_local)
     add_subdirectory(diff_sim)
     add_subdirectory(backends)
     add_subdirectory(sim_case)

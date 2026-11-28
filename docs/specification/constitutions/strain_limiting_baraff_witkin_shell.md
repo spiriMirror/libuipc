@@ -18,7 +18,19 @@ $$
 \mathbf{D}_s = \begin{bmatrix} \mathbf{x}_1 - \mathbf{x}_0 & \mathbf{x}_2 - \mathbf{x}_0 \end{bmatrix} \in \mathbb{R}^{3 \times 2}
 $$
 
-The rest shape matrix $\mathbf{D}_m \in \mathbb{R}^{2 \times 2}$ is obtained by rotating the rest triangle normal toward $+Z$, then extracting the XY in-plane edge vectors. The deformation gradient is:
+Define $\mathbf e_1=\bar{\mathbf x}_1-\bar{\mathbf x}_0$ and
+$\mathbf e_2=\bar{\mathbf x}_2-\bar{\mathbf x}_0$. The first rest edge defines
+the first material coordinate axis, giving
+
+$$
+\mathbf D_m=\begin{bmatrix}
+\|\mathbf e_1\| & \mathbf e_1^T\mathbf e_2/\|\mathbf e_1\|\\
+0 & \|\mathbf e_1\times\mathbf e_2\|/\|\mathbf e_1\|
+\end{bmatrix}.
+$$
+
+This construction requires a nondegenerate rest triangle and is independent
+of its world-space normal direction. The deformation gradient is:
 
 $$
 \mathbf{F} = \mathbf{D}_s \, \mathbf{D}_m^{-1} \in \mathbb{R}^{3 \times 2}
@@ -28,9 +40,13 @@ $$
 
 Given two orthogonal material directions $\hat{\mathbf{a}} = (1, 0)^T$ and $\hat{\mathbf{b}} = (0, 1)^T$, the following invariants are defined:
 
-These directions are fixed in the existing per-triangle rest frame. On a
-rest mesh in XY with $+Z$ normals they coincide with world X and Y. The API
-does not currently accept UV coordinates or an arbitrary fiber orientation.
+These directions are fixed in the edge-aligned per-triangle rest frame.
+The first follows $\mathbf e_1$ and the second is perpendicular to it within
+the rest plane, toward vertex 2. They are not automatically world X/Y or a
+coherent fabric-wide fiber field. Vertex ordering therefore matters for this
+directional material. The API does not currently accept UV coordinates or
+an arbitrary fiber orientation. Rest-shape differentiation includes changes
+in this frame, its inverse matrix and the integration area.
 
 **Stretch invariants:**
 
