@@ -37,6 +37,10 @@ class FEMTimeIntegrator : public TimeIntegrator
         {
             return m_impl->finite_element_method->is_fixed();
         }
+        auto fixed_dofs() const noexcept
+        {
+            return m_impl->finite_element_method->fixed_dofs();
+        }
 
         auto is_dynamic() const noexcept
         {

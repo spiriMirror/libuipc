@@ -26,6 +26,7 @@ class ABDDyTopoEffectReceiver final : public DyTopoEffectReceiver
 
   private:
     friend class ABDLinearSubsystem;
+    friend class AbdDiffContactV2B;
     auto gradients() const noexcept { return m_impl.gradients; }
     auto hessians() const noexcept { return m_impl.hessians; }
     virtual void do_report(GlobalDyTopoEffectManager::ClassifyInfo& info) override;

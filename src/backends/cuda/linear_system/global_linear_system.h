@@ -427,18 +427,38 @@ class GlobalLinearSystem : public SimSystem
 
         DenseVectorView  x() { return m_x; }
         CDenseVectorView b() { return m_b; }
-        void iter_count(SizeT iter_count) { m_iter_count = iter_count; }
+        void  iter_count(SizeT iter_count) { m_iter_count = iter_count; }
+        Float tolerance_override() const { return m_tolerance_override; }
+        SizeT iteration_limit_override() const
+        {
+            return m_iteration_limit_override;
+        }
+        IndexT graph_mode_override() const { return m_graph_mode_override; }
         // The solve was only enqueued and its iteration count is read later
         // through IterativeSolver::do_pending_iter_count().
         void iter_count_pending() { m_iter_count_pending = true; }
 
       private:
         friend class Impl;
+        friend class GlobalLinearSystem;
         DenseVectorView  m_x;
         CDenseVectorView m_b;
-        SizeT            m_iter_count         = 0;
-        bool             m_iter_count_pending = false;
-        Impl*            m_impl               = nullptr;
+        SizeT            m_iter_count               = 0;
+        Float            m_tolerance_override       = -1;
+        SizeT            m_iteration_limit_override = 0;
+        IndexT           m_graph_mode_override      = -1;
+        bool             m_iter_count_pending       = false;
+        Impl*            m_impl                     = nullptr;
+    };
+
+    class CurrentDofInfo
+    {
+      public:
+        DenseVectorView dofs() const { return m_dofs; }
+
+      private:
+        friend class GlobalLinearSystem;
+        DenseVectorView m_dofs;
     };
 
     class SolutionInfo
@@ -530,6 +550,7 @@ class GlobalLinearSystem : public SimSystem
         cuda_tool::LinearSystemContext           ctx;
         cuda_tool::DeviceDenseVector<Float>      x;
         cuda_tool::DeviceDenseVector<Float>      b;
+        cuda_tool::DeviceDenseVector<Float>      selected_state;
         cuda_tool::DeviceTripletMatrix<Float, 3> triplet_A;
         cuda_tool::DeviceBCOOMatrix<Float, 3>    bcoo_A;
         cuda_tool::DeviceDenseMatrix<Float>      debug_A;  // dense A for debug
@@ -688,6 +709,7 @@ class GlobalLinearSystem : public SimSystem
     friend class LocalPreconditioner;
     friend class GlobalPreconditioner;
     friend class GlobalDiffSimManager;
+    friend class AdjointMethod;
     friend class CurrentFrameDiffDofReporter;
     friend class DuplicateLocalPreconditionerTestAccess;
     friend class PreconditionerReuseTestAccess;
@@ -726,6 +748,12 @@ class GlobalLinearSystem : public SimSystem
     // only be called by SimEngine::do_advance(); defer_retrieve: the
     // displacements are collected right after (SolutionInfo::deferred())
     void solve(bool defer_retrieve = false);
+
+    void collect_dofs(cuda_tool::BufferView<Float>   selected,
+                      cuda_tool::CBufferView<IndexT> indices);
+    void prepare_adjoint_system();
+    void solve_adjoint_variable(cuda_tool::DenseVectorView<Float>  lambda,
+                                cuda_tool::CDenseVectorView<Float> rhs);
 
     // only be called by SimEngine::do_advance()
     Float diag_norm();

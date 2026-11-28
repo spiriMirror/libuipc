@@ -4,7 +4,10 @@
 #include <uipc/common/vector.h>
 #include <fmt/printf.h>
 #include <uipc/common/log.h>
+#include <cstdint>
 #include <fstream>
+#include <limits>
+#include <optional>
 
 namespace uipc::backend::cuda
 {
@@ -82,9 +85,23 @@ class BufferDump
      * @return true for success, false for failure
      */
     template <typename T>
+    bool load(std::string_view path, const cuda_tool::DeviceBuffer<T>& expected)
+    {
+        return load_(path, sizeof(T), expected.size());
+    }
+
+    // Preserve the upstream typed variable-length checkpoint API.
+    template <typename T>
     bool load(std::string_view path)
     {
-        return load_(path, sizeof(T));
+        return load_records<T>(path);
+    }
+
+    // Contact candidate counts can change between frames.
+    template <typename T>
+    bool load_records(std::string_view path)
+    {
+        return load_(path, sizeof(T), std::nullopt);
     }
 
     /**
@@ -131,37 +148,48 @@ class BufferDump
         ofs.write((char*)&size_bytes, sizeof(size_bytes));
 
         // 16: Write buffer
-        ofs.write((char*)byte_buffer.data(), size_bytes);
+        if(size_bytes)
+            ofs.write((char*)byte_buffer.data(), size_bytes);
 
         ofs.close();
-        return !ofs.fail();
+        return static_cast<bool>(ofs);
     }
 
-    bool load_(std::string_view path, size_t element_size)
+    bool load_(std::string_view path, size_t stride, std::optional<size_t> expected_count)
     {
-        std::ifstream ifs(std::string{path}, std::ios::binary | std::ios::ate);
-        if(!ifs)
+        std::ifstream file{std::string{path}, std::ios::binary | std::ios::ate};
+        if(!file)
         {
-            logger::warn("Failed to open file {} when loading buffer", path);
+            logger::warn("Failed to open {} for checkpoint recovery", path);
             return false;
         }
-        const std::streamoff file_size = ifs.tellg();
-        ifs.seekg(0);
-        std::size_t magic = 0, size_bytes = 0;
-        constexpr std::streamoff header_size = sizeof(magic) + sizeof(size_bytes);
-        if(!ifs.read(reinterpret_cast<char*>(&magic), sizeof(magic))
-           || !ifs.read(reinterpret_cast<char*>(&size_bytes), sizeof(size_bytes))
-           || magic != magic_number || file_size < header_size
-           || static_cast<std::uintmax_t>(file_size - header_size) != size_bytes
-           || size_bytes % element_size != 0)
+        const std::streamoff length = file.tellg();
+        file.seekg(0);
+        std::size_t              magic = 0, size_bytes = 0;
+        constexpr std::streamoff header_bytes = 2 * sizeof(std::size_t);
+        if(length < header_bytes
+           || !file.read(reinterpret_cast<char*>(&magic), sizeof(magic))
+           || !file.read(reinterpret_cast<char*>(&size_bytes), sizeof(size_bytes))
+           || magic != magic_number
+           || static_cast<std::uintmax_t>(length - header_bytes) != size_bytes
+           || size_bytes % stride != 0
+           || (expected_count && size_bytes / stride != *expected_count)
+           || size_bytes > byte_buffer.max_size()
+           || size_bytes > static_cast<std::uintmax_t>(
+                  std::numeric_limits<std::streamsize>::max()))
         {
-            logger::warn("Invalid header or payload size in checkpoint buffer {}", path);
+            logger::warn("Invalid checkpoint header or payload size in {}", path);
             return false;
         }
         byte_buffer.resize(size_bytes);
-        return size_bytes == 0
-               || static_cast<bool>(
-                   ifs.read(reinterpret_cast<char*>(byte_buffer.data()), size_bytes));
+        if(size_bytes
+           && !file.read(reinterpret_cast<char*>(byte_buffer.data()),
+                         static_cast<std::streamsize>(size_bytes)))
+        {
+            logger::warn("Incomplete checkpoint payload in {}", path);
+            return false;
+        }
+        return true;
     }
 };
 }  // namespace uipc::backend::cuda

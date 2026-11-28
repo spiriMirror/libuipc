@@ -351,6 +351,24 @@ static SceneConfigContract make_scene_config_contract()
         "Initialize differentiable-simulation state.",
         {"src/core/core/diff_sim.cpp", "src/backends/cuda"},
         flag);
+    add("diff_sim/linear_system/tol_rate",
+        Float{1e-14},
+        "number",
+        "Relative preconditioned-residual target for adjoint solves.",
+        {"src/backends/cuda/linear_system/global_linear_system.cu"},
+        Json{{"exclusiveMinimum", 0.0}, {"exclusiveMaximum", 1.0}});
+    add("diff_sim/linear_system/max_iter",
+        IndexT{30000},
+        "integer",
+        "Iteration limit for one frame adjoint solve.",
+        {"src/backends/cuda/linear_system/global_linear_system.cu"},
+        Json{{"minimum", 1}});
+    add("diff_sim/linear_system/use_cuda_graph",
+        IndexT{2},
+        "integer",
+        "Adjoint PCG execution: plain kernels, block replay, or conditional CUDA Graph.",
+        {"src/backends/cuda/linear_system/linear_fused_pcg.cu"},
+        Json{{"enum", Json::array({0, 1, 2})}});
 
     add("extras/debug/dump_surface",
         IndexT{0},

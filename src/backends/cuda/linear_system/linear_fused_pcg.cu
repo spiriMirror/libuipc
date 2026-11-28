@@ -494,6 +494,36 @@ void LinearFusedPCG::do_build(BuildInfo& info)
 
 void LinearFusedPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
 {
+    struct RestoreOptions
+    {
+        Float&  tolerance;
+        IndexT& mode;
+        Float   old_tolerance;
+        IndexT  old_mode;
+        bool    active;
+        ~RestoreOptions()
+        {
+            if(active)
+            {
+                tolerance = old_tolerance;
+                mode      = old_mode;
+            }
+        }
+    } restore{global_tol_rate,
+              m_graph_mode,
+              global_tol_rate,
+              m_graph_mode,
+              info.tolerance_override() > 0 || info.graph_mode_override() >= 0};
+    if(info.tolerance_override() > 0)
+        global_tol_rate = info.tolerance_override();
+    if(info.graph_mode_override() >= 0)
+    {
+        m_graph_mode = info.graph_mode_override() == 0 ? 0 : 1;
+#if CUDA_TOOL_GRAPH_WHILE
+        if(info.graph_mode_override() == 2 && cuda_tool::GraphWhile::runtime_supported())
+            m_graph_mode = 2;
+#endif
+    }
     auto x = info.x();
     auto b = info.b();
 
@@ -523,7 +553,10 @@ void LinearFusedPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
     }
 
     m_while_result_pending = false;
-    auto iter              = fused_pcg(x, b, max_iter_ratio * b.size());
+    const auto max_iter    = info.iteration_limit_override() ?
+                                 info.iteration_limit_override() :
+                                 static_cast<SizeT>(max_iter_ratio * b.size());
+    auto       iter        = fused_pcg(x, b, max_iter);
 
     if(m_while_result_pending)
         info.iter_count_pending();
@@ -929,7 +962,7 @@ bool LinearFusedPCG::while_key_matches(cuda_tool::DenseVectorView<Float>  x,
         return false;
     return m_while_n == x.size() && m_while_max_iter == max_iter
            && m_while_layout_generation == linear_system_layout_generation()
-           && m_while_ptrs == graph_buffer_key(x, b);
+           && m_while_ptrs == graph_buffer_key(x, b) && m_while_tolerance == global_tol_rate;
 }
 
 void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
@@ -1009,6 +1042,7 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
     m_while_n                 = x.size();
     m_while_max_iter          = max_iter;
     m_while_layout_generation = linear_system_layout_generation();
+    m_while_tolerance         = global_tol_rate;
     logger::info("LinearFusedPCG: captured full-GPU while-loop graph (n = {})", x.size());
 }
 #endif

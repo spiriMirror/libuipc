@@ -1,7 +1,10 @@
 #include <finite_element/finite_element_state_accessor_feature.h>
 #include <finite_element/finite_element_method.h>
+#include <utils/auto_device_buffer_utils.h>
 #include <finite_element/finite_element_vertex_reporter.h>
 #include <uipc/builtin/attribute_name.h>
+#include <diff_sim/global_adjoint_method_replayer.h>
+#include <time_integrator/bdf2_flag.h>
 
 namespace uipc::backend::cuda
 {
@@ -11,17 +14,29 @@ void copy_to_buffer_view(cuda_tool::CBufferView<Vector3> src_view,
                          IndexT                          vertex_offset,
                          SizeT                           vertex_count)
 {
-    auto  src_subview = src_view.subview(vertex_offset, vertex_count);
-    auto* dst_ptr =
-        reinterpret_cast<Vector3*>(buffer_view.handle()) + buffer_view.offset();
-    cuda_tool::BufferView<Vector3> dst_muda_view{dst_ptr, vertex_count};
-    dst_muda_view.copy_from(src_subview);
+    if(vertex_count == 0)
+        return;
+    buffer_view = buffer_view.subview(0, vertex_count);
+    auto* dst   = detail::arg_buffer_data<Vector3>(buffer_view);
+    detail::copy_arg_buffer<Vector3>(dst,
+                                     buffer_view.element_stride(),
+                                     src_view.data(vertex_offset),
+                                     sizeof(Vector3),
+                                     vertex_count,
+                                     buffer_view.backend() == builtin::cuda ?
+                                         cudaMemcpyDeviceToDevice :
+                                         cudaMemcpyDeviceToHost);
 }
 
 FiniteElementStateAccessorFeatureOverrider::FiniteElementStateAccessorFeatureOverrider(
-    FiniteElementMethod& fem, FiniteElementVertexReporter& vertex_reporter)
+    FiniteElementMethod&         fem,
+    FiniteElementVertexReporter& vertex_reporter,
+    GlobalAdjointMethodReplayer* replayer,
+    BDF2Flag*                    bdf2)
     : m_fem{fem}
     , m_vertex_reporter{vertex_reporter}
+    , m_replayer{replayer}
+    , m_bdf2{bdf2}
 {
 }
 
@@ -33,9 +48,13 @@ SizeT FiniteElementStateAccessorFeatureOverrider::get_vertex_count()
 void FiniteElementStateAccessorFeatureOverrider::do_copy_from(const geometry::SimplicialComplex& state_geo)
 {
     auto v_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_fem_vertex_offset);
-    UIPC_ASSERT(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
-    auto v_offset = v_offset_attr->view()[0];
-    auto v_count  = state_geo.vertices().size();
+    UIPC_ASSERT_THROW(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
+    auto       v_offset  = v_offset_attr->view()[0];
+    auto       v_count   = state_geo.vertices().size();
+    const auto available = get_vertex_count();
+    UIPC_ASSERT_THROW(v_offset >= 0 && static_cast<SizeT>(v_offset) <= available
+                          && v_count <= available - v_offset,
+                      "State geometry range exceeds available vertex count");
 
 
     // 1. Position
@@ -56,16 +75,26 @@ void FiniteElementStateAccessorFeatureOverrider::do_copy_from(const geometry::Si
         v_subview.copy_from(vel_view.data());
     }
 
-    // request the vertex reporter to update attributes
-    m_vertex_reporter.request_attribute_update();
+    if(v_count && (pos || vel))
+    {
+        if(m_replayer)
+            m_replayer->invalidate();
+        if(m_bdf2)
+            m_bdf2->restart_after_state_write();
+        m_vertex_reporter.request_attribute_update();
+    }
 }
 
 void FiniteElementStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialComplex& state_geo)
 {
     auto v_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_fem_vertex_offset);
-    UIPC_ASSERT(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
-    auto v_offset = v_offset_attr->view()[0];
-    auto v_count  = state_geo.vertices().size();
+    UIPC_ASSERT_THROW(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
+    auto       v_offset  = v_offset_attr->view()[0];
+    auto       v_count   = state_geo.vertices().size();
+    const auto available = get_vertex_count();
+    UIPC_ASSERT_THROW(v_offset >= 0 && static_cast<SizeT>(v_offset) <= available
+                          && v_count <= available - v_offset,
+                      "State geometry range exceeds available vertex count");
 
     // 1. Position
     auto pos = state_geo.vertices().find<Vector3>(builtin::position);

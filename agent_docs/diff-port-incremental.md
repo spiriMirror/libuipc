@@ -36,3 +36,11 @@ sliding particle on a plane, with no parameter bindings or recording.
    current-frame and material terms; exercise both the first and second frame.
 5. Test the ordinary and accelerated reverse linear solve against the same
    numerical target. Do not weaken solver or FD tolerances to pass a gate.
+
+## First native checkpoint
+
+With BDF1 and contact disabled the PyTorch velocity example returned
+positions 0.2 and 0.4, design gradient -0.08 and updated terminal
+position 0.432. The native frame-adjoint and configuration tests and the
+1/2/3-frame PyTorch FD checks pass. All three ordinary forward trajectories
+in the baseline probe matched upstream (maximum absolute difference zero).

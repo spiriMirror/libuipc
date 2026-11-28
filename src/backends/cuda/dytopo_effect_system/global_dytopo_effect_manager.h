@@ -68,6 +68,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
     {
       public:
         bool gradient_only() const noexcept { return m_gradient_only; }
+        bool project_hessian() const noexcept { return m_project_hessian; }
         cuda_tool::DoubletVectorView<Float, 3> gradients() const noexcept
         {
             return m_gradients;
@@ -84,7 +85,8 @@ class GlobalDyTopoEffectManager final : public SimSystem
 
       private:
         friend class Impl;
-        bool                                   m_gradient_only = false;
+        bool                                   m_gradient_only   = false;
+        bool                                   m_project_hessian = true;
         cuda_tool::DoubletVectorView<Float, 3> m_gradients;
         cuda_tool::TripletMatrixView<Float, 3> m_hessians;
         cudaStream_t                           m_stream = nullptr;
@@ -180,6 +182,9 @@ class GlobalDyTopoEffectManager final : public SimSystem
     {
       public:
         void gradient_only(bool v) noexcept { m_gradient_only = v; }
+        // Newton directions use projected blocks. Adjoint derivatives use the
+        // derivative of the contact gradient without this solver modification.
+        void project_hessian(bool v) noexcept { m_project_hessian = v; }
         void component_flags(EnergyComponentFlags v) noexcept
         {
             m_component_flags = v;
@@ -204,6 +209,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
         EnergyComponentFlags  m_component_flags = EnergyComponentFlags::All;
         std::function<void()> m_after_assembly_launch;
         std::function<void()> m_after_leading_launch;
+        bool                  m_project_hessian = true;
     };
 
     class Impl
@@ -285,6 +291,11 @@ class GlobalDyTopoEffectManager final : public SimSystem
         }
     };
 
+    cuda_tool::CBCOOVectorView<Float, 3>    gradients() const noexcept;
+    cuda_tool::CBCOOMatrixView<Float, 3>    hessians() const noexcept;
+    cuda_tool::CDoubletVectorView<Float, 3> raw_gradients() const noexcept;
+    cuda_tool::CTripletMatrixView<Float, 3> raw_hessians() const noexcept;
+
     void compute_dytopo_effect(ComputeDyTopoEffectInfo& info);
 
     // One-warp blocks of the latency-bound assembly kernels the next
@@ -299,6 +310,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
     void init();
 
     friend class SimEngine;
+    friend class AdjointMethod;
     // only be called by SimEngine
     void compute_dytopo_effect();
 

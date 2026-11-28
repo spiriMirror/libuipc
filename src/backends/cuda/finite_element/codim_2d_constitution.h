@@ -51,6 +51,7 @@ class Codim2DConstitution : public FiniteElementConstitution
         cuda_tool::CBufferView<Vector3>  xs() const noexcept;
         cuda_tool::CBufferView<Vector3>  x_bars() const noexcept;
         cuda_tool::CBufferView<Float>    rest_areas() const noexcept;
+        cuda_tool::CBufferView<IndexT>   is_fixed() const noexcept;
         cuda_tool::CBufferView<Float>    thicknesses() const noexcept;
         cuda_tool::CBufferView<Vector3i> indices() const noexcept;
         const FiniteElementMethod::ConstitutionInfo& constitution_info() const noexcept;

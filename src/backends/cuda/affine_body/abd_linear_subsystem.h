@@ -256,12 +256,18 @@ class ABDLinearSubsystem final : public DiagLinearSubsystem
     virtual void do_assemble_late(GlobalLinearSystem::DiagInfo& info) override;
     virtual void do_accuracy_check(GlobalLinearSystem::AccuracyInfo& info) override;
     virtual void do_retrieve_solution(GlobalLinearSystem::SolutionInfo& info) override;
+    void do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info) override;
     virtual Float do_diag_norm(GlobalLinearSystem::DiagNormInfo& info) override;
     virtual Float do_mass_norm(GlobalLinearSystem::DiagNormInfo& info) override;
 
     virtual U64 get_uid() const noexcept override;
 
     friend class ABDLinearSubsystemReporter;
+    friend class AffineBodyConstitutionDiffVolume;
+    auto shape_gradients() const noexcept
+    {
+        return m_impl.body_id_to_shape_gradient.cview();
+    }
     void add_reporter(ABDLinearSubsystemReporter* reporter);  // only be called by ABDLinearSubsystemReporter
 
     Impl m_impl;

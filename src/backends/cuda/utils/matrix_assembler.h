@@ -574,4 +574,33 @@ class TripletMatrixAssembler
 template <typename T, int BlockDim>
 TripletMatrixAssembler(const cuda_tool::TripletMatrixViewer<T, BlockDim>&)
     -> TripletMatrixAssembler<T, BlockDim>;
+
+template <int N>
+inline UIPC_GENERIC IndexT safe_diff_parm(const Vector<IndexT, N>& diff_parm)
+{
+    IndexT index = -1;
+    for(int i = 0; i < N; ++i)
+    {
+        index = diff_parm(i);
+        if(index >= 0)
+            break;
+    }
+    UIPC_KERNEL_ASSERT(index >= 0, "No diff parameter has index >= 0, why can it happen?");
+    return index;
+}
+
+template <int N>
+inline UIPC_GENERIC IndexT max_diff_parm(const Vector<IndexT, N>& diff_parm)
+{
+    IndexT index = -1;
+    for(int i = 0; i < N; ++i)
+    {
+        if(diff_parm(i) > index)
+        {
+            index = diff_parm(i);
+        }
+    }
+    UIPC_KERNEL_ASSERT(index >= 0, "No diff parameter has index >= 0, why can it happen?");
+    return index;
+}
 }  // namespace uipc::backend::cuda

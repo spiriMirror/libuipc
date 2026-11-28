@@ -70,6 +70,14 @@ void LinearPCG::do_build(BuildInfo& info)
 
 void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
 {
+    struct RestoreTolerance
+    {
+        Float& value;
+        Float  previous;
+        ~RestoreTolerance() { value = previous; }
+    } restore{global_tol_rate, global_tol_rate};
+    if(info.tolerance_override() > 0)
+        global_tol_rate = info.tolerance_override();
     auto x = info.x();
     auto b = info.b();
 
@@ -94,7 +102,9 @@ void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
     r0 = r;
 
     auto max_iter = static_cast<SizeT>(max_iter_ratio * static_cast<Float>(b.size()));
-    max_iter  = std::max(max_iter, SizeT{1});
+    max_iter = std::max(max_iter, SizeT{1});
+    if(info.iteration_limit_override())
+        max_iter = info.iteration_limit_override();
     auto iter = pcg(x, b, max_iter);
 
     logger::info("LinearPCG: frame={} newton_iter={} dof={} max_iter={} -> iters={}",

@@ -21,6 +21,14 @@ rejected-design tests run against a feature double:
 `python -m unittest discover -s scripts/tests -p test_diff_torch_adapter.py`.
 These checks do not replace a native CUDA trajectory or finite differences.
 
+The first native acceptance gate is
+`python docs/tutorial/code/differentiable_particle.py`. With velocities
+controlled by a one-dimensional design it checks x positions 0.2 and 0.4,
+the gradient -0.08 and the terminal value 0.432 after an SGD step. The
+independent trajectory tests in `python/tests/test_diff_torch_runtime.py`
+perturb initial position and velocity at two step sizes over one to three
+frames, including the zero-carryover case.
+
 `PYBIND11_MODULE(pyuipc, m)` in the entry `module.cpp`:
 
 - Submodules: `unit`, `geometry`, `constitution`, `diff_sim`, `core`, `backend`, `builtin`, `usd`. The `usd` module object is created unconditionally, but USD classes are registered only when `UIPC_WITH_USD_SUPPORT` is enabled.

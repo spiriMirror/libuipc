@@ -318,6 +318,9 @@ class GlobalVertexManager final : public SimSystem
     friend class MaxTranslationChecker;
     friend class GlobalTrajectoryFilter;
     friend class GlobalActiveSetManager;
+    friend class GlobalVertexAdjointMethodReplayer;
+    friend class GlobalDiffSimManager;
+    friend class PenetrationFreeLearningRate;
 
     // Initialize the global vertex manager
     // - Create the surface mesh

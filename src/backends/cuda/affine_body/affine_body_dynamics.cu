@@ -16,7 +16,12 @@
 #include <kernel_cout.h>
 #include <sim_engine.h>
 #include <uipc/builtin/constitution_type.h>
-
+#include <uipc/geometry/utils/affine_body/compute_dyadic_mass.h>
+#include <uipc/geometry/utils/affine_body/compute_body_force.h>
+#include <affine_body/affine_body_diff_dof_reporter.h>
+#include <affine_body/affine_body_diff_parm_reporter.h>
+#include <affine_body/affine_body_kinetic_diff_parm_reporter.h>
+#include <uipc/builtin/attribute_name.h>
 #include <utils/offset_count_collection.h>
 #include <affine_body/affine_body_kinetic.h>
 #include <affine_body/affine_body_vertex_reporter.h>
@@ -92,18 +97,16 @@ void AffineBodyDynamics::add_constitution(AffineBodyConstitution* constitution)
     m_impl.constitutions.register_sim_system(*constitution);
 }
 
+void AffineBodyDynamics::add_reporter(AffineBodyKineticDiffParmReporter* reporter)
+{
+    check_state(SimEngineState::BuildSystems, "add_reporter()");
+    m_impl.diff_parm_reporter.register_sim_system(*reporter);
+}
+
 void AffineBodyDynamics::add_kinetic(AffineBodyKinetic* kinetic)
 {
     check_state(SimEngineState::BuildSystems, "add_kinetic()");
     m_impl.kinetic.register_sim_system(*kinetic);
-}
-
-void AffineBodyDynamics::add_reporter(AffineBodyKineticDiffParmReporter* reporter)
-{
-    UIPC_ASSERT(false, "NOT IMPL IN THIS VERSION");
-
-    //check_state(SimEngineState::BuildSystems, "add_reporter()");
-    //m_impl.diff_parm_reporter.register_sim_system(*reporter);
 }
 
 void AffineBodyDynamics::init()
@@ -736,22 +739,22 @@ void AffineBodyDynamics::Impl::_init_dof_info()
 
 void AffineBodyDynamics::Impl::_init_diff_reporters()
 {
-    //for(auto&& reporter : diff_parm_reporter.view())
-    //{
-    //    reporter->init();
-    //}
+    for(auto&& reporter : diff_parm_reporter.view())
+    {
+        reporter->init();
+    }
 }
 
 void AffineBodyDynamics::Impl::_download_geometry_to_host()
 {
     using namespace cuda_tool;
 
-    auto aync_copy = []<typename T>(cuda_tool::DeviceBuffer<T>& src, span<T> dst)
+    auto async_copy = []<typename T>(cuda_tool::DeviceBuffer<T>& src, span<T> dst)
     { cuda_tool::BufferLaunch().copy<T>(dst.data(), src.view()); };
 
-    aync_copy(body_id_to_q, span{h_body_id_to_q});
+    async_copy(body_id_to_q, span{h_body_id_to_q});
 
-    cuda_tool::wait_device();
+    cuda_tool::debug_sync_all();
 }
 
 void AffineBodyDynamics::Impl::write_scene(WorldVisitor& world)
@@ -780,13 +783,19 @@ void AffineBodyDynamics::Impl::write_scene(WorldVisitor& world)
 
 IndexT AffineBodyDynamics::Impl::dof_offset(SizeT frame) const
 {
-    UIPC_ASSERT(frame > 0, "frame 0 is not used");
+    UIPC_ASSERT(frame > 0 && frame < frame_to_dof_offset.size()
+                    && frame_to_dof_offset[frame] >= 0,
+                "ABD DoF offset is not recorded for frame {}. Assemble the frame's linear system before reading its layout.",
+                frame);
     return frame_to_dof_offset[frame];
 }
 
 IndexT AffineBodyDynamics::Impl::dof_count(SizeT frame) const
 {
-    UIPC_ASSERT(frame > 0, "frame 0 is not used");
+    UIPC_ASSERT(frame > 0 && frame < frame_to_dof_count.size()
+                    && frame_to_dof_count[frame] >= 0,
+                "ABD DoF count is not recorded for frame {}. Assemble the frame's linear system before reading its layout.",
+                frame);
     return frame_to_dof_count[frame];
 }
 }  // namespace uipc::backend::cuda
@@ -810,9 +819,9 @@ bool AffineBodyDynamics::Impl::try_recover(RecoverInfo& info)
     auto path  = info.dump_path(UIPC_RELATIVE_SOURCE_FILE);
     auto frame = info.frame();
 
-    return dump_q.load<Vector12>(fmt::format("{}q.{}", path, frame))         //
-           && dump_q_v.load<Vector12>(fmt::format("{}q_v.{}", path, frame))  //
-           && dump_q_prev.load<Vector12>(fmt::format("{}q_prev.{}", path, frame));  //
+    return dump_q.load(fmt::format("{}q.{}", path, frame), body_id_to_q)  //
+           && dump_q_v.load(fmt::format("{}q_v.{}", path, frame), body_id_to_q_v)  //
+           && dump_q_prev.load(fmt::format("{}q_prev.{}", path, frame), body_id_to_q_prev);  //
 }
 
 void AffineBodyDynamics::Impl::apply_recover(RecoverInfo& info)

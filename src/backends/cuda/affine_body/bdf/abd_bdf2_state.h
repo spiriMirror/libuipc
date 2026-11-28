@@ -5,6 +5,7 @@
 
 namespace uipc::backend::cuda
 {
+class AffineBodyDynamics;
 class ABDBDF2State final : public SimSystem
 {
   public:
@@ -44,6 +45,7 @@ class ABDBDF2State final : public SimSystem
     void do_clear_recover(RecoverInfo& info) override;
 
     friend class ABDBDF2Integrator;
+    friend class BDF2Flag;
 
     cuda_tool::BufferView<Vector12> q_n_1s() { return m_impl.q_n_1s.view(); }
     cuda_tool::BufferView<Vector12> q_v_n_1s()
@@ -51,7 +53,9 @@ class ABDBDF2State final : public SimSystem
         return m_impl.q_v_n_1s.view();
     }
 
-    Impl m_impl;
+    Impl                m_impl;
+    AffineBodyDynamics* m_owner  = nullptr;
+    bool                m_active = false;
 
     void do_build() override;
 };

@@ -10,6 +10,11 @@ class Codim1DConstitutionDiffParmReporter : public FiniteElementConstitutionDiff
     using Base = FiniteElementConstitutionDiffParmReporter;
     using Base::Base;
 
+    class BuildInfo
+    {
+      public:
+    };
+
     class DiffParmInfo
     {
       public:
@@ -31,8 +36,8 @@ class Codim1DConstitutionDiffParmReporter : public FiniteElementConstitutionDiff
         IndexT dof_offset(SizeT frame) const;
         IndexT dof_count(SizeT frame) const;
 
-        cuda_tool::TripletMatrixView<Float, 1> pGpP() const;
-        Float                                  dt() const;
+        cuda_tool::TripletMatrixView<Float, 3, 1> pGpP() const;
+        Float                                     dt() const;
 
       protected:
         Codim1DConstitutionDiffParmReporter* m_impl = nullptr;
@@ -41,9 +46,13 @@ class Codim1DConstitutionDiffParmReporter : public FiniteElementConstitutionDiff
 
   protected:
     virtual void do_assemble(DiffParmInfo& info) = 0;
+    virtual void do_build(BuildInfo& info)       = 0;
 
   private:
     virtual void do_assemble(Base::DiffParmInfo& info) final override;
+    virtual void do_build(Base::BuildInfo& info) final override;
     IndexT       get_dim() const noexcept final override;
+
+    FiniteElementMethod* fem = nullptr;
 };
 }  // namespace uipc::backend::cuda

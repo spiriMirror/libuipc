@@ -77,9 +77,10 @@ class DiagLinearSubsystem : public SimSystem
     virtual void do_report_late_extent(GlobalLinearSystem::LateExtentInfo& info);
     virtual void do_assemble_late(GlobalLinearSystem::DiagInfo& info);
 
-    virtual Float do_diag_norm(GlobalLinearSystem::DiagNormInfo& info) = 0;
-    virtual Float do_mass_norm(GlobalLinearSystem::DiagNormInfo& info) = 0;
-    virtual U64   get_uid() const noexcept                             = 0;
+    virtual void  do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info) = 0;
+    virtual Float do_diag_norm(GlobalLinearSystem::DiagNormInfo& info)     = 0;
+    virtual Float do_mass_norm(GlobalLinearSystem::DiagNormInfo& info)     = 0;
+    virtual U64   get_uid() const noexcept                                 = 0;
 
   private:
     friend class GlobalLinearSystem;
@@ -99,6 +100,7 @@ class DiagLinearSubsystem : public SimSystem
     void accuracy_check(GlobalLinearSystem::AccuracyInfo& info);
     void retrieve_solution(GlobalLinearSystem::SolutionInfo& info);
 
+    void  report_dofs(GlobalLinearSystem::CurrentDofInfo& info);
     Float diag_norm(GlobalLinearSystem::DiagNormInfo& info);
     Float mass_norm(GlobalLinearSystem::DiagNormInfo& info);
 

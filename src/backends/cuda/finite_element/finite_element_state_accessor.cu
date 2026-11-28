@@ -1,7 +1,9 @@
 #include <sim_system.h>
+#include <time_integrator/bdf2_flag.h>
 #include <finite_element/finite_element_state_accessor_feature.h>
 #include <finite_element/finite_element_method.h>
 #include <finite_element/finite_element_vertex_reporter.h>
+#include <diff_sim/global_adjoint_method_replayer.h>
 
 namespace uipc::backend::cuda
 {
@@ -18,7 +20,10 @@ class FiniteElementStateAccessor final : public SimSystem
 
         // Register the FiniteElementStateAccessorFeature
         auto overrider = std::make_shared<FiniteElementStateAccessorFeatureOverrider>(
-            finite_element_method, finite_element_vertex_reporter);
+            finite_element_method,
+            finite_element_vertex_reporter,
+            find<GlobalAdjointMethodReplayer>(),
+            find<BDF2Flag>());
         auto feature = std::make_shared<core::FiniteElementStateAccessorFeature>(overrider);
         features().insert(feature);
     }

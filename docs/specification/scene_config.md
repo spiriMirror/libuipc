@@ -242,6 +242,9 @@ over the configured fallback bounds.
 | `sanity_check/enable` | flag | `1` | `0`, `1` | Runs pre-initialization intersection and distance checks. A failed check makes the world invalid. |
 | `sanity_check/mode` | string | `"normal"` | `"normal"`, `"quiet"` | `normal` also writes diagnostic geometry when a check fails; `quiet` reports the failure without exporting that geometry. |
 | `diff_sim/enable` | flag | `0` | `0`, `1` | Initializes differentiable-simulation state. Calling non-const `scene.diff_sim()` sets this flag automatically; do so before world initialization. |
+| `diff_sim/linear_system/tol_rate` | float, unitless | `1e-14` | `(0, 1)` | Relative target for the preconditioned adjoint residual measure in each reverse frame. The test is described below. |
+| `diff_sim/linear_system/max_iter` | integer, iterations | `30000` | `>= 1` | Iteration budget for the PCG adjoint solve of one frame. Backward raises an exception if the recomputed residual misses its target. |
+| `diff_sim/linear_system/use_cuda_graph` | integer mode, unitless | `2` | `0`, `1`, `2` | Fused PCG uses plain launches (0), block replay (1), or a conditional WHILE graph (2). Mode 2 falls back to mode 1 when conditional graphs are unavailable. The plain `linear_pcg` solver runs without graph replay. |
 | `extras/debug/dump_surface` | flag | `0` | `0`, `1` | Dumps intermediate surface state during the nonlinear solve. Produces substantial output. |
 | `extras/debug/dump_linear_system` | flag | `0` | `0`, `1` | Dumps assembled global linear systems for diagnosis. |
 | `extras/debug/dump_linear_pcg` | flag | `0` | `0`, `1` | Dumps PCG vectors for `linear_pcg`. `fused_pcg` warns and ignores this option. |

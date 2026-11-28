@@ -338,14 +338,6 @@ void SimEngine::advance()
         return true;
     };
 
-    auto update_diff_parm = [this]()
-    {
-        if(m_global_diff_sim_manager)
-        {
-            Timer timer{"Update Diff Parm"};
-            m_global_diff_sim_manager->update();
-        }
-    };
 
     auto check_line_search_iter = [&](SizeT line_search_iter_after_loop, Float E0, Float last_E)
     {
@@ -432,7 +424,6 @@ void SimEngine::advance()
             world().scene().solve_pending();
 
             // Update the diff parms
-            update_diff_parm();
         }
 
         // Simulation:
@@ -775,6 +766,8 @@ void SimEngine::advance()
                 }
             }
 
+            // Record the converged equation state before the velocity update.
+            record_adjoint_state();
             // The positions are those of the last filter_active.
             record_active_set();
 

@@ -37,7 +37,7 @@ class FiniteElementConstitutionDiffParmReporter : public FiniteElementDiffParmRe
 
     void connect();  // only be called by FiniteElementMethod
 
-    void init();  // only be called by FiniteElementMethod
+    virtual void do_init() final;
 
     FiniteElementConstitution* m_constitution = nullptr;
 };
