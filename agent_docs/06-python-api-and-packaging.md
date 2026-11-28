@@ -9,6 +9,12 @@ matching floating-point attribute and freezes the index and parameter
 layout. Broadcast validates all connections before updating any value.
 `World.has_scene(scene)` checks scene identity without changing world state.
 
+The adjoint feature's two-buffer call is the ordinary trajectory backward.
+The optional third argument requests single-step sensitivities, which a
+backend must explicitly implement. A successful output selection or a
+replaced native tape changes the trajectory version. Raw buffer offsets
+count elements even in nested subviews; strides and element sizes are bytes.
+
 `PYBIND11_MODULE(pyuipc, m)` in the entry `module.cpp`:
 
 - Submodules: `unit`, `geometry`, `constitution`, `diff_sim`, `core`, `backend`, `builtin`, `usd`. The `usd` module object is created unconditionally, but USD classes are registered only when `UIPC_WITH_USD_SUPPORT` is enabled.

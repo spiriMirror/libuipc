@@ -7,6 +7,7 @@
 #include <pyuipc/builtin/constants.h>
 #include <pyuipc/builtin/geometry_type.h>
 #include <pyuipc/builtin/constitution_type.h>
+#include <pyuipc/builtin/backend_name.h>
 
 namespace pyuipc::builtin
 {
@@ -16,6 +17,7 @@ PyModule::PyModule(py::module& m)
     PyConstants{m};
     PyGeometryType{m};
     PyConstitutionType{m};
+    PyBackendName{m};
 
     PyUIDInfo{m};
     PyUIDRegister{m};

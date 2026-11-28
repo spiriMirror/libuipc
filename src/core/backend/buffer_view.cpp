@@ -20,10 +20,10 @@ BufferView::BufferView(HandleT          handle,
     , m_backend(m_backend_name_map[backend_name])
 {
     UIPC_ASSERT_THROW(element_stride >= element_size,
-                "[{}]: Element stride({}) must be greater or equal to element size({}). ",
-                backend_name,
-                element_stride,
-                element_size);
+                      "[{}]: Element stride({}) must be greater or equal to element size({}). ",
+                      backend_name,
+                      element_stride,
+                      element_size);
 }
 
 HandleT BufferView::handle() const noexcept
@@ -68,13 +68,14 @@ BufferView::operator bool() const noexcept
 
 BufferView BufferView::subview(SizeT offset, SizeT size) const
 {
-    UIPC_ASSERT_THROW(offset + size <= m_size,
-                "[{}]: Subview({},{}) out of bounds({}).",
-                m_backend,
-                offset,
-                size,
-                m_size);
+    UIPC_ASSERT_THROW(*this && offset <= m_size && size <= m_size - offset
+                          && offset <= INVALID - m_offset,
+                      "[{}]: Subview({},{}) out of bounds({}).",
+                      m_backend,
+                      offset,
+                      size,
+                      m_size);
 
-    return BufferView{m_handle, m_offset + offset * m_element_stride, size, m_element_size, m_element_stride, m_backend};
+    return BufferView{m_handle, m_offset + offset, size, m_element_size, m_element_stride, m_backend};
 }
 }  // namespace uipc::backend

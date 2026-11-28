@@ -42,14 +42,16 @@ geometry::SimplicialComplex FiniteElementStateAccessorFeature::create_geometry(
     IndexT vertex_offset, SizeT vertex_count) const
 {
     auto total_vert_num = this->vertex_count();
-    UIPC_ASSERT_THROW(vertex_offset <= total_vert_num,
-                "vertex_offset ({}) must not be larger than total vertex number ({})",
-                vertex_offset,
-                total_vert_num);
+    UIPC_ASSERT_THROW(vertex_offset >= 0 && static_cast<SizeT>(vertex_offset) <= total_vert_num,
+                      "vertex_offset ({}) must not be larger than total vertex number ({})",
+                      vertex_offset,
+                      total_vert_num);
 
     if(vertex_count == ~0ull)
         vertex_count = total_vert_num - vertex_offset;
 
+    UIPC_ASSERT_THROW(vertex_count <= total_vert_num - vertex_offset,
+                      "State geometry range exceeds available vertex count");
     return m_impl->do_create_geometry(vertex_offset, vertex_count);
 }
 
@@ -64,45 +66,45 @@ void FiniteElementStateAccessorFeature::copy_to(geometry::SimplicialComplex& sta
 }
 
 void FiniteElementStateAccessorFeature::copy_position_to(backend::BufferView buffer_view,
-                                                          IndexT              vertex_offset,
-                                                          SizeT               vertex_count) const
+                                                         IndexT vertex_offset,
+                                                         SizeT vertex_count) const
 {
     auto total_vert_num = this->vertex_count();
-    UIPC_ASSERT_THROW(vertex_offset <= total_vert_num,
-                "vertex_offset ({}) must not be larger than total vertex number ({})",
-                vertex_offset,
-                total_vert_num);
+    UIPC_ASSERT_THROW(vertex_offset >= 0 && static_cast<SizeT>(vertex_offset) <= total_vert_num,
+                      "vertex_offset ({}) must not be larger than total vertex number ({})",
+                      vertex_offset,
+                      total_vert_num);
 
     if(vertex_count == ~0ull)
         vertex_count = total_vert_num - vertex_offset;
 
-    UIPC_ASSERT_THROW(vertex_offset + vertex_count <= total_vert_num,
-                "The requested range [{}, {}) is out of bounds for total vertices ({})",
-                vertex_offset,
-                vertex_offset + vertex_count,
-                total_vert_num);
+    UIPC_ASSERT_THROW(vertex_count <= total_vert_num - vertex_offset,
+                      "The requested range [{}, {}) is out of bounds for total vertices ({})",
+                      vertex_offset,
+                      vertex_offset + vertex_count,
+                      total_vert_num);
 
     m_impl->do_copy_position_to(buffer_view, vertex_offset, vertex_count);
 }
 
 void FiniteElementStateAccessorFeature::copy_velocity_to(backend::BufferView buffer_view,
-                                                          IndexT              vertex_offset,
-                                                          SizeT               vertex_count) const
+                                                         IndexT vertex_offset,
+                                                         SizeT vertex_count) const
 {
     auto total_vert_num = this->vertex_count();
-    UIPC_ASSERT_THROW(vertex_offset <= total_vert_num,
-                "vertex_offset ({}) must not be larger than total vertex number ({})",
-                vertex_offset,
-                total_vert_num);
+    UIPC_ASSERT_THROW(vertex_offset >= 0 && static_cast<SizeT>(vertex_offset) <= total_vert_num,
+                      "vertex_offset ({}) must not be larger than total vertex number ({})",
+                      vertex_offset,
+                      total_vert_num);
 
     if(vertex_count == ~0ull)
         vertex_count = total_vert_num - vertex_offset;
 
-    UIPC_ASSERT_THROW(vertex_offset + vertex_count <= total_vert_num,
-                "The requested range [{}, {}) is out of bounds for total vertices ({})",
-                vertex_offset,
-                vertex_offset + vertex_count,
-                total_vert_num);
+    UIPC_ASSERT_THROW(vertex_count <= total_vert_num - vertex_offset,
+                      "The requested range [{}, {}) is out of bounds for total vertices ({})",
+                      vertex_offset,
+                      vertex_offset + vertex_count,
+                      total_vert_num);
 
     m_impl->do_copy_velocity_to(buffer_view, vertex_offset, vertex_count);
 }

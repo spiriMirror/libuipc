@@ -7,10 +7,17 @@ namespace uipc::diff_sim
 class UIPC_CORE_API AdjointMethodFeatureOverrider
 {
   public:
+    virtual ~AdjointMethodFeatureOverrider() = default;
     virtual void do_select_dofs(SizeT frame, backend::BufferView in_SDI) = 0;
     virtual void do_receive_dofs(backend::BufferView out_dofs)           = 0;
+    // Legacy backends can keep the two-buffer implementation. Backends with
+    // a replaceable tape must also expose their native version.
+    virtual U64  do_trajectory_version() const { return 0; }
     virtual void do_compute_dLdP(backend::BufferView out_dLdP,
-                                 backend::BufferView in_dLdx)            = 0;
+                                 backend::BufferView in_dLdx) = 0;
+    virtual void do_compute_dLdP(backend::BufferView out_dLdP,
+                                 backend::BufferView in_dLdx,
+                                 bool                static_case);
 };
 
 class UIPC_CORE_API AdjointMethodFeature final : public core::Feature
@@ -40,6 +47,11 @@ class UIPC_CORE_API AdjointMethodFeature final : public core::Feature
      */
     void receive_dofs(backend::BufferView out_Dofs);
 
+    /** @brief Changes when recorded equations, parameters or selected outputs
+     * change. Repeated backward calls on the same trajectory keep the version.
+     */
+    U64 trajectory_version() const;
+
     /**
      * @brief Computes the gradient of the loss with respect to the parameters.
      * 
@@ -47,10 +59,11 @@ class UIPC_CORE_API AdjointMethodFeature final : public core::Feature
      * @param[in] in_dLdX:BufferView<Float> The gradient of the loss with respect to the degrees of freedom.
      */
     void compute_dLdP(backend::BufferView out_dLdP, backend::BufferView in_dLdX);
+    void compute_dLdP(backend::BufferView out_dLdP, backend::BufferView in_dLdX, bool static_case);
 
   private:
     virtual std::string_view         get_name() const final override;
     S<AdjointMethodFeatureOverrider> m_impl;
-    SizeT                            last_calling_frame = 0;
+    U64                              m_selection_version = 0;
 };
 }  // namespace uipc::diff_sim
