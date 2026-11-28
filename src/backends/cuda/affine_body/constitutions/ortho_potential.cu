@@ -26,7 +26,14 @@
 
 #include <utils/material_gradient_hessian_launch.h>
 #include <affine_body/affine_body_constitution.h>
+#include <affine_body/affine_body_dynamics.h>
+#include <uipc/common/enumerate.h>
+#include <affine_body/abd_energy.h>
+#include <affine_body/affine_body_diff_parm_reporter.h>
+#include <affine_body/constitutions/diff_volume_function.h>
 #include <affine_body/constitutions/ortho_potential_function.h>
+#include <utils/make_spd.h>
+#include <sim_engine.h>
 #include <utils/fixed_bank_soa_evd.h>
 
 
@@ -58,7 +65,7 @@ namespace
         shape_energies(i) = E * Vdt2;
     }
 
-    template <bool GradientOnly>
+    template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void ortho_potential_compute_gradient_hessian_kernel(
         cuda_tool::CBufferView<Vector12>   qs,
         cuda_tool::CBufferView<Float>      volumes,
@@ -99,7 +106,10 @@ namespace
 
             Matrix12x12 H              = Matrix12x12::Zero();
             auto        H9x9_projected = H.block<9, 9>(3, 3);
-            make_spd_fixed_bank_shared_upper_fma<9>(H9x9, H9x9_projected);
+            if constexpr(ProjectHessian)
+                make_spd_fixed_bank_shared_upper_fma<9>(H9x9, H9x9_projected);
+            else
+                H9x9_projected = H9x9;
             H9x9_projected *= Vdt2;
             body_hessian(i) = H;
         }
@@ -127,7 +137,9 @@ void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessian
     else
     {
         constexpr int BlockSize = 16;
-        auto k = ortho_potential_compute_gradient_hessian_kernel<false>;
+        auto          k         = info.project_hessian ?
+                                      ortho_potential_compute_gradient_hessian_kernel<false, true> :
+                                      ortho_potential_compute_gradient_hessian_kernel<false, false>;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
     }
@@ -200,7 +212,8 @@ class OrthoPotential final : public AffineBodyConstitution
                                                     kappas.cview(),
                                                     info.dt(),
                                                     info.gradient_only(),
-                                                    info.stream()});
+                                                    info.stream(),
+                                                    !engine().is_backward()});
     }
 };
 

@@ -31,7 +31,11 @@
 #include <affine_body/utils.h>
 #include <kernel_cout.h>
 #include <cuda_tool/eigen.h>
+#include <affine_body/abd_diff_sim_manager.h>
+#include <affine_body/constitutions/diff_mass_function.h>
 #include <affine_body/affine_body_kinetic_diff_parm_reporter.h>
+#include <affine_body/constitutions/diff_mass_function.h>
+#include <affine_body/constitutions/abd_force_function.h>
 #include <affine_body/affine_body_kinetic.h>
 #include <finite_element/finite_element_diff_dof_reporter.h>
 
@@ -193,6 +197,117 @@ namespace
         }
     }
 
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10, typename Capture11, typename Capture12>
+    __global__ void AffineBodyBdf1Kinetic_diff_k5_kernel(int count,
+                                                         Capture0 diff_triangles,
+                                                         Capture1 diff_rest_position,
+                                                         Capture2  Js,
+                                                         Capture3  pGpPs,
+                                                         Capture4  Ms,
+                                                         Capture5  qs,
+                                                         Capture6  q_vs,
+                                                         Capture7  q_tildes,
+                                                         Capture8  q_prevs,
+                                                         Capture9  v2b,
+                                                         Capture10 rhos,
+                                                         Capture11 gravities,
+                                                         Capture12 dt,
+                                                         cuda_tool::CBufferView<IndexT> dynamic,
+                                                         cuda_tool::CBufferView<IndexT> fixed,
+                                                         cuda_tool::CBufferView<IndexT> external)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        Vector3i T = diff_triangles(I);
+
+        Vector9 X0;
+        X0.template segment<3>(0) = Js(T(0)).x_bar();
+        X0.template segment<3>(3) = Js(T(1)).x_bar();
+        X0.template segment<3>(6) = Js(T(2)).x_bar();
+
+        Vector9i diff_X0;
+        diff_X0.template segment<3>(0) = diff_rest_position(T(0));
+        diff_X0.template segment<3>(3) = diff_rest_position(T(1));
+        diff_X0.template segment<3>(6) = diff_rest_position(T(2));
+
+        UIPC_KERNEL_ASSERT(v2b(T(0)) == v2b(T(1)) && v2b(T(0)) == v2b(T(2)),
+                           "Now we only support same body triangle, but got triangle (%d,%d,%d), body (%d,%d,%d)",
+                           T(0),
+                           T(1),
+                           T(2),
+                           v2b(T(0)),
+                           v2b(T(1)),
+                           v2b(T(2)));
+
+        //tex:
+        //$$
+        //\begin{align}
+        //G =& M (q - \tilde{q}) \\
+                    //\frac{\partial G}{\partial \bar{x_i}} =& \frac{\partial M (q - \tilde{q})}{\partial \bar{x_i}} \\
+                    // =& \frac{\partial M}{\partial \bar{x_i}} (q - q^t - \dot{q}^t \cdot \Delta t) - \frac{\partial f}{\partial \bar{x_i}} \Delta t^2
+        //\end{align}
+        //$$
+        IndexT bI = v2b(T(0));
+        if(fixed(bI) || external(bI))
+            return;
+        Vector12 dq = qs(bI) - q_prevs(bI);
+        if(dynamic(bI))
+            dq -= q_vs(bI) * dt;
+
+        Float   rho = rhos(bI);
+        Vector3 Ig  = gravities(bI);
+        // TODO: Now we only assume the external force is gravity
+        // later we need to consider other forces and provide new class
+        // to handle the diff force part (for generality)
+        Vector3 force_density = rho * Ig;
+        // printf("fd: %f %f %f\n", force_density(0), force_density(1), force_density(2));
+
+        Eigen::Matrix<Float, 12, 9> pGpP;
+        sym::diff_m::pGpX0(pGpP, X0, dq, rho);  // left part
+        Eigen::Matrix<Float, 12, 9> df;
+        sym::force::diffF(df, X0, force_density);  // right part
+        Float dt2 = dt * dt;
+        pGpP -= df * dt2;
+
+        auto default_index = safe_diff_parm(diff_X0);
+
+        auto TMU = TripletMatrixUnpacker{pGpPs};
+
+        auto triplet_offset = I * 4 * 9;  // 36 * matrix3x1
+        auto row            = bI * 4;     // 4 = 12 / 3
+
+        // Every time we write a colunm of pGpP
+        for(int i = 0; i < diff_X0.size(); ++i)
+        {
+            IndexT   col;
+            Vector12 pGpP_col;
+            if(diff_X0(i) >= 0)
+            {
+                col      = diff_X0(i);
+                pGpP_col = pGpP.col(i);
+
+                //cout << "Kinetic T:" << T.transpose().eval()
+                //     << "pGpX0[" << diff_X0(i) << "]:\n"
+                //     << pGpP_col.transpose().eval() << "\n";
+            }
+            else
+            {
+                col = default_index;
+                pGpP_col.setZero();
+            }
+
+            // take a range [triplet_offset, triplet_offset + 4) of matrix3x1
+            TMU.template block<4, 1>(triplet_offset)  //
+                .write(row,                           // start row
+                       col,                           // start col
+                       pGpP_col                       // write a column of pGpP
+                );
+
+            triplet_offset += 4;  // go next range
+        }
+    }
 
 }  // namespace
 
@@ -518,6 +633,7 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
     using AffineBodyKineticDiffParmReporter::AffineBodyKineticDiffParmReporter;
 
     AffineBodyDynamics* affine_body_dynamics = nullptr;
+    ABDDiffSimManager*  abd_diff_sim_manager = nullptr;
 
     vector<Vector12i> h_v0_parm_indices;
     vector<IndexT>    h_v0_indices;
@@ -654,4 +770,94 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
 REGISTER_SIM_SYSTEM(AffineBodyBDF1KineticDiffInitVelocity);
 
 
+class AffineBodyBDF1KineticDiffRestPosition final : public AffineBodyKineticDiffParmReporter
+{
+  public:
+    using AffineBodyKineticDiffParmReporter::AffineBodyKineticDiffParmReporter;
+
+    AffineBodyDynamics* affine_body_dynamics = nullptr;
+    ABDDiffSimManager*  abd_diff_sim_manager = nullptr;
+
+    vector<Vector12i> h_mass_parm_indices;
+    vector<IndexT>    h_mass_indices;
+
+    cuda_tool::DeviceBuffer<Vector12i> mass_parm_indices;
+    cuda_tool::DeviceBuffer<IndexT>    mass_indices;
+
+    virtual void do_build(BuildInfo& info) override
+    {
+        // need BDF1 flag for BDF1 time integration
+        require<BDF1Flag>();
+        affine_body_dynamics = &require<AffineBodyDynamics>();
+        abd_diff_sim_manager = &require<ABDDiffSimManager>();
+    }
+
+    virtual void do_init() override {}
+
+    virtual void do_update(DiffParmUpdateInfo& info) override {}
+
+    virtual void do_report_extent(DiffParmExtentInfo& info) override
+    {
+        auto tri_size = info.diff_triangles().size();
+        auto tet_size = info.diff_tetrahedra().size();
+        UIPC_ASSERT(tet_size == 0, "Now we only support diff triangle mesh");
+
+        // a triangle has 3 vertices, each vertex has 3 components, so we have 9 parameters (columns)
+        // M * (q - \tilde{q}) has 12 components (rows)
+        // so the local jacobian is a 12x9 matrix => (4 * matrix3x1) * 9
+
+        SizeT triplet_count = tri_size * 4 * 9;
+        info.triplet_count(triplet_count);
+    }
+
+    virtual void do_assemble(DiffParmInfo& info) override
+    {
+        using namespace cuda_tool;
+        auto diff_triangles = abd_diff_sim_manager->diff_triangles();
+
+        {
+            const int task_count = static_cast<int>(diff_triangles.size());
+            if(task_count > 0)
+            {
+                auto kernel = AffineBodyBdf1Kinetic_diff_k5_kernel<
+                    std::decay_t<decltype(diff_triangles.cviewer())>,
+                    std::decay_t<
+                        decltype(abd_diff_sim_manager->diff_rest_positions().viewer())>,
+                    std::decay_t<decltype(info.Js().viewer())>,
+                    std::decay_t<decltype(info.pGpP().viewer())>,
+                    std::decay_t<decltype(info.body_masses().viewer())>,
+                    std::decay_t<decltype(info.qs().viewer())>,
+                    std::decay_t<decltype(info.q_vs().viewer())>,
+                    std::decay_t<decltype(info.q_tildes().viewer())>,
+                    std::decay_t<decltype(info.q_prevs().viewer())>,
+                    std::decay_t<decltype(info.v2b().viewer())>,
+                    std::decay_t<
+                        decltype(abd_diff_sim_manager->body_mass_density().viewer())>,
+                    std::decay_t<
+                        decltype(abd_diff_sim_manager->instance_gravity().viewer())>,
+                    std::decay_t<decltype(info.dt())>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    diff_triangles.cviewer(),
+                    abd_diff_sim_manager->diff_rest_positions().viewer(),
+                    info.Js().viewer(),
+                    info.pGpP().viewer(),
+                    info.body_masses().viewer(),
+                    info.qs().viewer(),
+                    info.q_vs().viewer(),
+                    info.q_tildes().viewer(),
+                    info.q_prevs().viewer(),
+                    info.v2b().viewer(),
+                    abd_diff_sim_manager->body_mass_density().viewer(),
+                    abd_diff_sim_manager->instance_gravity().viewer(),
+                    info.dt(),
+                    affine_body_dynamics->body_is_dynamic(),
+                    affine_body_dynamics->body_is_fixed(),
+                    affine_body_dynamics->body_external_kinetic());
+            }
+        }
+    }
+};
+
+REGISTER_SIM_SYSTEM(AffineBodyBDF1KineticDiffRestPosition);
 }  // namespace uipc::backend::cuda

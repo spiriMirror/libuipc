@@ -1,6 +1,7 @@
 #pragma once
 #include <diff_sim/diff_parm_reporter.h>
 #include <affine_body/affine_body_dynamics.h>
+#include <affine_body/abd_diff_sim_manager.h>
 #include <diff_sim/global_diff_sim_manager.h>
 
 namespace uipc::backend::cuda
@@ -45,7 +46,13 @@ class AffineBodyDiffParmReporter : public DiffParmReporter
         cuda_tool::CBufferView<ABDJacobiDyadicMass> body_masses() const;
         cuda_tool::CBufferView<Matrix12x12>         body_mass_invs() const;
         cuda_tool::CBufferView<Vector12>            body_gravities() const;
+        cuda_tool::CBufferView<Vector3i>            diff_triangles() const;
+        cuda_tool::CBufferView<Vector4i>            diff_tetrahedra() const;
+        cuda_tool::CBufferView<IndexT>              diff_vertices() const;
+        cuda_tool::CBufferView<IndexT>              diff_bodies() const;
+        cuda_tool::CBufferView<Float>               body_mass_density() const;
         cuda_tool::CBufferView<Float>               body_volumes() const;
+        cuda_tool::CBufferView<Vector3i>            diff_rest_positions() const;
 
 
       private:
@@ -91,6 +98,7 @@ class AffineBodyDiffParmReporter : public DiffParmReporter
     {
       public:
         AffineBodyDynamics* abd                  = nullptr;
+        ABDDiffSimManager*  abd_diff_sim_manager = nullptr;
         Float               dt                   = 0.0;
     };
 

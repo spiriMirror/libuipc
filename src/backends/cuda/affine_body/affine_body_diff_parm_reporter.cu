@@ -12,6 +12,7 @@ void AffineBodyDiffParmReporter::do_build(DiffParmReporter::BuildInfo& info)
 {
     m_impl.abd = &require<AffineBodyDynamics>();
     m_impl.dt  = world().scene().config().find<Float>("dt")->view()[0];
+    m_impl.abd_diff_sim_manager = &require<ABDDiffSimManager>();
 
     BuildInfo this_info;
     do_build(this_info);
@@ -106,9 +107,39 @@ cuda_tool::CBufferView<Vector12> AffineBodyDiffParmReporter::BaseInfo::body_grav
     return m_impl->abd->body_gravities();
 }
 
+cuda_tool::CBufferView<Vector3i> AffineBodyDiffParmReporter::BaseInfo::diff_triangles() const
+{
+    return m_impl->abd_diff_sim_manager->diff_triangles();
+}
+
+cuda_tool::CBufferView<Vector4i> AffineBodyDiffParmReporter::BaseInfo::diff_tetrahedra() const
+{
+    return m_impl->abd_diff_sim_manager->diff_tetrahedra();
+}
+
+cuda_tool::CBufferView<IndexT> AffineBodyDiffParmReporter::BaseInfo::diff_vertices() const
+{
+    return m_impl->abd_diff_sim_manager->diff_vertices();
+}
+
+cuda_tool::CBufferView<IndexT> AffineBodyDiffParmReporter::BaseInfo::diff_bodies() const
+{
+    return m_impl->abd_diff_sim_manager->diff_bodies();
+}
+
+cuda_tool::CBufferView<Float> AffineBodyDiffParmReporter::BaseInfo::body_mass_density() const
+{
+    return m_impl->abd_diff_sim_manager->body_mass_density();
+}
+
 cuda_tool::CBufferView<Float> AffineBodyDiffParmReporter::BaseInfo::body_volumes() const
 {
     return m_impl->abd->body_volumes();
+}
+
+cuda_tool::CBufferView<Vector3i> AffineBodyDiffParmReporter::BaseInfo::diff_rest_positions() const
+{
+    return m_impl->abd_diff_sim_manager->diff_rest_positions();
 }
 
 cuda_tool::TripletMatrixView<Float, 3, 1> AffineBodyDiffParmReporter::DiffParmInfo::pGpP() const
