@@ -20,7 +20,7 @@ We are **actively** developing Libuipc and will continue to add more features an
 - **Easy & Powerful**: Libuipc offers an intuitive and unified approach to creating and accessing vivid simulation scenes, supporting a variety of objects and constraints that can be easily added.
 - **GPU Simulation**: Contact, constitutions and linear algebra run on the GPU, with host-side orchestration and convergence checks. Solver settings and validation status matter for accuracy and robustness.
 - **High Flexibility**: Libuipc provides APIs in both Python and C++ and supports both Linux and Windows systems.
-- **Differentiable Simulation Roadmap**: Selected APIs are available; complete model and contact coverage is not yet a supported guarantee.
+- **Differentiable simulation**: Bind physical inputs, select observations across frames and compute first-order loss gradients. Start with the [PyTorch frontend](tutorial/differentiable_simulation.md) or the [native C++ and Python interfaces](tutorial/differentiable_native.md).
 
 <table>
   <tr>
@@ -39,7 +39,7 @@ We are **actively** developing Libuipc and will continue to add more features an
 - Rigid & Soft Body Strong Coupling Simulation
 - Penetration-Free & Accurate Frictional Contact Handling
 - User Scriptable Animation Control
-- Differentiable Simulation APIs (partial coverage; under development)
+- [Supported differentiable models and input attributes](specification/differentiable_parameters.md)
 
 ## Document Guidance
 

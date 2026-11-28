@@ -2,6 +2,11 @@
 
 This document, referred to as the "Libuipc Specification" defines the behavior of the library.
 
+For differentiable simulation, use the [binding reference](differentiable_parameters.md)
+to find the attribute, entity and component indices for a physical input. The
+[scene configuration reference](scene_config.md#differentiable-simulation)
+lists the adjoint solver settings.
+
 ## Coordinates
 
 The `libuipc` uses 3D coordinates to represent points in space. The coordinates are represented as a tuple of three real numbers `(x, y, z)` with units in meters. The convention used is the right-handed coordinate system.
