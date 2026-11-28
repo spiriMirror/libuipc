@@ -63,6 +63,9 @@ class VertexHalfPlaneNormalContact : public ContactReporter
         Float                                  eps_velocity() const;
         IndexT                                 half_plane_vertex_offset() const;
 
+        // NOTE: No need to provide half plane related information
+        // User can access half plane by require<HalfPlane>() themselves
+
       private:
         friend class VertexHalfPlaneNormalContact;
         Impl* m_impl;

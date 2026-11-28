@@ -1,4 +1,5 @@
 #include <uipc/geometry/utils/factory.h>
+#include <uipc/geometry/utils/distance.h>
 #include <uipc/geometry/details/factory.h>
 #include <uipc/builtin/attribute_name.h>
 #include <uipc/geometry/utils/closure.h>
@@ -72,7 +73,7 @@ SimplicialComplex pointcloud(span<const Vector3> Vs)
     return sc;
 }
 
-ImplicitGeometry halfplane(const Vector3& P, const Vector3& N)
+static ImplicitGeometry make_halfplane(const Vector3& P, const Vector3& unit_normal)
 {
     ImplicitGeometry ig;
     auto             uid = ig.meta().find<U64>(builtin::implicit_geometry_uid);
@@ -81,17 +82,21 @@ ImplicitGeometry halfplane(const Vector3& P, const Vector3& N)
     constexpr auto HalfPlaneUID = 1ull;
     view(*uid)[0]               = HalfPlaneUID;
 
-    ig.instances().create<Vector3>("N", N);
+    ig.instances().create<Vector3>("N", unit_normal);
     ig.instances().create<Vector3>("P", P);
     ig.instances().create<IndexT>(builtin::is_fixed, 1);
 
     return ig;
 }
 
+ImplicitGeometry halfplane(const Vector3& P, const Vector3& N)
+{
+    return make_halfplane(P, unit_halfplane_normal(N));
+}
+
 ImplicitGeometry ground(Float height, const Vector3& N)
 {
-    // Create a half-plane at the given height
-    // P = N * height
-    return halfplane(N * height, N);
+    const Vector3 unit_normal = unit_halfplane_normal(N);
+    return make_halfplane(height * unit_normal, unit_normal);
 }
 }  // namespace uipc::geometry

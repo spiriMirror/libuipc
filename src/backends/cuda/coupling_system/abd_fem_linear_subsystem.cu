@@ -45,6 +45,7 @@ namespace
         cuda_tool::CBufferView<ABDJacobi>          Js,
         cuda_tool::CBufferView<IndexT>             body_is_fixed,
         cuda_tool::CBufferView<IndexT>             vertex_is_fixed,
+        cuda_tool::CBufferView<Vector3i>           fixed_dofs,
         cuda_tool::TripletMatrixView<Float, 3, 3>  L,
         cuda_tool::CTripletMatrixView<Float, 3, 3> abd_fem_dytopo_effect,
         IndexT                                     abd_point_offset,
@@ -77,6 +78,10 @@ namespace
 
             if(body_is_fixed(body_id) || vertex_is_fixed(J_fem_v))
                 H.setZero();
+            else if(fixed_dofs.size())
+                for(int axis = 0; axis < 3; ++axis)
+                    if(fixed_dofs(J_fem_v)(axis))
+                        H.col(axis).setZero();
 
             //for(int k = 0; k < 4; ++k)
             //{
@@ -164,6 +169,7 @@ class ABDFEMLinearSubsystem final : public OffDiagLinearSubsystem
                     affine_body_dynamics->Js().viewer(),
                     affine_body_dynamics->body_is_fixed().viewer(),
                     finite_element_method->is_fixed().viewer(),
+                    finite_element_method->fixed_dofs(),
                     info.lr_hessian().viewer(),
                     abd_fem_dytopo_effect_receiver->hessians().viewer(),
                     affine_body_vertex_reporter->vertex_offset(),

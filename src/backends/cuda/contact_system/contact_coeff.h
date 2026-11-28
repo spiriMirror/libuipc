@@ -11,4 +11,15 @@ class ContactCoeff
     // friction coefficient
     Float mu = 0.0;
 };
+
+// Used in DiffSim:
+// Related to Attribute `diff/resistance` `diff/friction_rate`
+class DiffContactCoeff
+{
+  public:
+    // normal stiffness parm id
+    IndexT diff_kappa = -1;
+    // friction coefficient parm id
+    IndexT diff_mu = -1;
+};
 }  // namespace uipc::backend::cuda

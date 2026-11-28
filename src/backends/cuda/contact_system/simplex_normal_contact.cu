@@ -130,8 +130,9 @@ void SimplexNormalContact::do_report_gradient_hessian_extent(GlobalContactManage
 void SimplexNormalContact::do_assemble(GlobalContactManager::GradientHessianInfo& info)
 {
     ContactInfo this_info{&m_impl};
-    this_info.m_gradient_only = info.gradient_only();
-    this_info.m_stream        = info.stream();
+    this_info.m_gradient_only   = info.gradient_only();
+    this_info.m_project_hessian = info.project_hessian();
+    this_info.m_stream          = info.stream();
     // gradient
     {
         IndexT offset = 0;

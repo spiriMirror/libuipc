@@ -10,9 +10,11 @@ class GlobalAdjointMethodReplayer;
 class GlobalTrajectoryFilter;
 class GlobalContactManager;
 class GlobalDyTopoEffectManager;
+class GlobalDiffContactManager;
 class GradientHessianComputer;
 class AffineBodyDynamics;
 class FiniteElementMethod;
+class ContactAdjointProducts;
 class InitialStateDiff;
 
 class AdjointMethod final : public SimSystem
@@ -44,10 +46,10 @@ class AdjointMethod final : public SimSystem
         GlobalTrajectoryFilter*      global_trajectory_filter       = nullptr;
         GlobalContactManager*        global_contact_manager         = nullptr;
         GlobalDyTopoEffectManager*   global_dytopo_effect_manager   = nullptr;
-
+        GlobalDiffContactManager*    global_diff_contact_manager    = nullptr;
         AffineBodyDynamics*          affine_body_dynamics           = nullptr;
         FiniteElementMethod*         finite_element_method          = nullptr;
-
+        ContactAdjointProducts*      contact_products               = nullptr;
         InitialStateDiff*            initial_states                 = nullptr;
     };
 

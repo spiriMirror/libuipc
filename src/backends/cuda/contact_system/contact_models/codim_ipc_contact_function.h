@@ -1,3 +1,5 @@
+#include <contact_system/contact_coeff.h>
+#include <cuda_tool/eigen.h>
 #pragma once
 #include <type_define.h>
 #include <cuda_tool/cuda_tool.h>
@@ -123,6 +125,110 @@ namespace sym::codim_ipc_contact
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
         Float dBdd = dBdD * 2.0 * d;
         return -dBdd;  // > 0
+    }
+
+
+    inline __device__ void dfdtau(Vector2& R, Float eps_vh, Vector2 tan_rel_x)
+    {
+        Float f1_val;
+        f1_div_rel_dx_norm(tan_rel_x.squaredNorm(), eps_vh, f1_val);
+        R = f1_val * tan_rel_x;
+    }
+
+    inline __device__ void ddfddtau(Matrix2x2& R, Float eps_vh, Vector2 tan_rel_x)
+    {
+        Float sq_norm = tan_rel_x.squaredNorm();
+        Float epsvh2  = eps_vh * eps_vh;
+        Float f1_div_rel_dx_norm_val;
+        f1_div_rel_dx_norm(tan_rel_x.squaredNorm(), eps_vh, f1_div_rel_dx_norm_val);
+
+        if(sq_norm >= epsvh2)
+        {
+            // no SPD projection needed
+            Vector2 ubar(-tan_rel_x[1], tan_rel_x[0]);
+            R = ubar * (f1_div_rel_dx_norm_val / sq_norm) * ubar.transpose();
+        }
+        else
+        {
+            if(sq_norm == 0.0)
+            {
+                // no SPD projection needed
+                R = f1_div_rel_dx_norm_val * Matrix2x2::Identity();
+            }
+            else
+            {
+                Float f2_term_val;
+                f2_term(sq_norm, eps_vh, f2_term_val);
+
+                Float relDXNorm = std::sqrt(sq_norm);
+
+                // only need to project the inner 2x2 matrix to SPD
+                R = tan_rel_x * (f2_term_val / relDXNorm) * tan_rel_x.transpose();
+                R.diagonal().array() += f1_div_rel_dx_norm_val;
+
+                make_spd(R);
+            }
+        }
+    }
+
+    inline __device__ Float d_normal_force_d_kappa(Float d_hat, Float thickness, Float D)
+    {
+        // just set kappa to 1.0, cuz it's a constant multiplier
+        return normal_force(1.0, d_hat, thickness, D);
+    }
+
+    inline __device__ Float d_normal_force_dD(Float kappa, Float d_hat, Float thickness, Float D)
+    {
+        using namespace distance;
+        Float d    = std::sqrt(D);
+        Float dDdd = 2.0 * d;
+        Float dddD = 0.5 / d;
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+        Float dNdD = -2.0 * (ddBddD * d + dBdD * dddD);
+        return dNdD;
+    }
+
+    inline __device__ void d_friction_gradient_d_kappa_mu(Vector2& pGpkappa,
+                                                          Vector2& pGpmu,
+                                                          Float    kappa,
+                                                          Float    mu,
+                                                          const Vector2& tau,
+                                                          Float          eps_vh,
+                                                          Float          d_hat,
+                                                          Float thickness,
+                                                          Float D)
+    {
+        Float lambda = normal_force(kappa, d_hat, thickness, D);
+
+        Vector2 _dfdtau;
+        dfdtau(_dfdtau, eps_vh, tau);
+        //tex:
+        //$$
+        //\frac{\partial G}{\partial \mu} = N^n \frac{\partial f}{\partial \tau}
+        //$$
+        pGpmu = lambda * _dfdtau;
+        //tex:
+        //$$
+        //\frac{\partial G}{\partial \kappa} = \mu \frac{\partial N^n}{\partial \kappa} \frac{\partial f}{\partial \tau}
+        //$$
+        Float dldkappa = d_normal_force_d_kappa(d_hat, thickness, D);
+        pGpkappa       = mu * dldkappa * _dfdtau;
+    }
+
+    inline __device__ Float d_KappaBarrierGradient_d_kappa(Float D, Float d_hat, Float thickness)
+    {
+        Float R;
+        //tex:
+        //$$
+        //\frac{\partial G}{\partial \kappa} = \frac{\partial B}{\partial D} \frac{\partial D}{\partial x}
+        //$$
+        //we just return the $\frac{\partial B}{\partial D}$ here
+        //the caller should multiply the $\frac{\partial D}{\partial x}$ by themselves
+        dKappaBarrierdD(R, 1.0, D, d_hat, thickness);
+        return R;
     }
 }  // namespace sym::codim_ipc_contact
 }  // namespace uipc::backend::cuda

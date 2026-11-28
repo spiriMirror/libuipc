@@ -3,6 +3,7 @@
 #include <diff_sim/adjoint_method_replayer.h>
 #include <sim_engine.h>
 #include <linear_system/global_linear_system.h>
+#include <contact_system/contact_exporter_manager.h>
 
 namespace uipc::backend
 {
@@ -76,6 +77,8 @@ void GlobalAdjointMethodReplayer::end_backward()
     engine().m_current_frame = m_live_frame;
     m_in_backward            = false;
     engine().m_is_backward   = false;
+    if(m_impl.contact_exporter_manager)
+        m_impl.contact_exporter_manager->invalidate_after_replay();
 }
 
 IndexT GlobalAdjointMethodReplayer::dof_offset(SizeT frame) const
@@ -101,6 +104,7 @@ IndexT GlobalAdjointMethodReplayer::dof_count(SizeT frame) const
 void GlobalAdjointMethodReplayer::do_build()
 {
     m_impl.global_linear_system     = &require<GlobalLinearSystem>();
+    m_impl.contact_exporter_manager = find<ContactExporterManager>();
 
     m_impl.frame_dof_counts.reserve(1024);
     m_impl.frame_dof_offsets.reserve(1024);

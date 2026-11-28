@@ -12,6 +12,7 @@
 namespace uipc::backend::cuda
 {
 class ContactExporter;
+class GlobalDyTopoEffectManager;
 
 class ContactExporterManager final : public SimSystem
 {
@@ -33,6 +34,12 @@ class ContactExporterManager final : public SimSystem
     unordered_map<std::string, ContactExporter*> m_exporter_map;
     SimSystemSlotCollection<ContactExporter>     m_contact_exporters;
     vector<std::string>                          m_contact_prim_types;
+    GlobalDyTopoEffectManager* m_dytopo_effect_manager = nullptr;
+    SizeT                      m_replayed_frame        = 0;
+    bool                       m_replay_invalidated    = false;
+
+    friend class GlobalAdjointMethodReplayer;
+    void invalidate_after_replay() noexcept;
 
     friend class ContactExporter;
     void add_exporter(ContactExporter* exporter);

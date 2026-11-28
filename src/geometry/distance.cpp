@@ -621,9 +621,17 @@ namespace detail
 }  // namespace detail
 
 
+Vector3 unit_halfplane_normal(const Vector3& normal)
+{
+    const Float scale = normal.cwiseAbs().maxCoeff();
+    UIPC_ASSERT_THROW(normal.allFinite() && scale > 0,
+                      "Half-plane normal must be finite and nonzero");
+    return (normal / scale).normalized();
+}
+
 Float halfplane_vertex_signed_distance(const Vector3& P, const Vector3& N, const Vector3& V, Float V_thickness)
 {
-    return (V - P).dot(N) - V_thickness;
+    return (V - P).dot(unit_halfplane_normal(N)) - V_thickness;
 }
 
 Float point_point_squared_distance(const Vector3& a, const Vector3& b)

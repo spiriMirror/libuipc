@@ -16,6 +16,7 @@ class DiffParmReporter;
 class GlobalLinearSystem;
 class GlobalAdjointMethodReplayer;
 class GlobalVertexManager;
+class GlobalDiffContactManager;
 
 class GlobalDiffSimManager final : public SimSystem
 {
@@ -122,7 +123,7 @@ class GlobalDiffSimManager final : public SimSystem
         SimEngine*                   sim_engine                     = nullptr;
         GlobalAdjointMethodReplayer* global_adjoint_method_replayer = nullptr;
         GlobalVertexManager*         global_vertex_manager          = nullptr;
-
+        GlobalDiffContactManager*    global_diff_contact_manager    = nullptr;
 
         SimSystemSlotCollection<DiffDofReporter>  diff_dof_reporters;
         SimSystemSlotCollection<DiffParmReporter> diff_parm_reporters;

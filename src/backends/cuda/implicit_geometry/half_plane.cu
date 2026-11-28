@@ -1,4 +1,5 @@
 #include <implicit_geometry/half_plane.h>
+#include <uipc/geometry/utils/distance.h>
 #include <uipc/builtin/geometry_type.h>
 #include <uipc/builtin/attribute_name.h>
 #include <uipc/builtin/implicit_geometry_uid_collection.h>
@@ -77,7 +78,8 @@ void HalfPlane::Impl::_build_geometry()
         },
         [&](const Vector3& normals, const Vector3& positions)
         {
-            h_normals.push_back(normals);
+            // Imported geometry and edited instance attributes can bypass the factory.
+            h_normals.push_back(geometry::unit_halfplane_normal(normals));
             h_positions.push_back(positions);
         });
 

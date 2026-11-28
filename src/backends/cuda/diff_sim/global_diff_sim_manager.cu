@@ -13,6 +13,7 @@
 #include <global_geometry/global_vertex_manager.h>
 #include <diff_sim/update_parameter_feature.h>
 #include <uipc/core/scene.h>
+#include <contact_system/global_diff_contact_manager.h>
 #include <cmath>
 #include <exception>
 
@@ -47,6 +48,7 @@ void GlobalDiffSimManager::do_build()
     m_impl.global_adjoint_method_replayer = &require<GlobalAdjointMethodReplayer>();
     m_impl.global_vertex_manager       = &require<GlobalVertexManager>();
     m_impl.sim_engine                  = &engine();
+    m_impl.global_diff_contact_manager = find<GlobalDiffContactManager>();
 
     {
         auto overrider = uipc::make_shared<EnableGradFeatureOverrider>();
@@ -152,6 +154,10 @@ void GlobalDiffSimManager::Impl::apply_current_parameters()
 
     // 2) Update the diff_parm_reporters
 
+    if(global_diff_contact_manager)
+    {
+        global_diff_contact_manager->update();
+    }
 
     auto action_view = on_parm_update.view();
     for(auto&& f : action_view)

@@ -10,10 +10,12 @@
 #include <collision_detection/global_trajectory_filter.h>
 #include <contact_system/global_contact_manager.h>
 #include <dytopo_effect_system/global_dytopo_effect_manager.h>
+#include <contact_system/global_diff_contact_manager.h>
 #include <cuda/atomic>
 #include <affine_body/affine_body_dynamics.h>
 #include <finite_element/finite_element_method.h>
 #include <cuda_tool/linear_reduction.h>
+#include <contact_system/contact_adjoint_products.h>
 #include <diff_sim/initial_state_diff.h>
 
 namespace uipc::backend::cuda
@@ -124,8 +126,10 @@ void AdjointMethod::do_build()
     m_impl.global_trajectory_filter     = find<GlobalTrajectoryFilter>();
     m_impl.global_contact_manager       = find<GlobalContactManager>();
     m_impl.global_dytopo_effect_manager = find<GlobalDyTopoEffectManager>();
+    m_impl.global_diff_contact_manager  = find<GlobalDiffContactManager>();
     m_impl.affine_body_dynamics         = find<AffineBodyDynamics>();
     m_impl.finite_element_method        = find<FiniteElementMethod>();
+    m_impl.contact_products             = find<ContactAdjointProducts>();
     m_impl.initial_states               = &require<InitialStateDiff>();
 
 
@@ -215,8 +219,10 @@ void AdjointMethod::receive_dofs(cuda_tool::BufferView<Float> out_dofs)
 void AdjointMethod::compute_dLdP(cuda_tool::BufferView<Float>  out_dLdP,
                                  cuda_tool::CBufferView<Float> in_dLdx)
 {
-    UIPC_ASSERT_THROW(!world().scene().config().find<IndexT>("contact/enable")->view()[0],
-                      "Contact adjoints require contact-history providers");
+    const auto config = world().scene().config();
+    UIPC_ASSERT_THROW(!config.find<IndexT>("contact/enable")->view()[0]
+                          || !config.find<IndexT>("contact/friction/enable")->view()[0],
+                      "Normal-contact adjoints require friction disabled until friction history providers are available");
     UIPC_ASSERT_THROW(m_impl.using_bdf1,
                       "Backward requires the BDF1 integrator; BDF2 adjoint history is unsupported");
     m_impl.global_diff_sim_manager->validate_configuration();
@@ -326,6 +332,8 @@ void AdjointMethod::compute_dLdP(cuda_tool::BufferView<Float>  out_dLdP,
         }
 
         m_impl.initial_states->accumulate_inertia(i, lambda_i.cview(), out_dLdP);
+        if(m_impl.contact_products)
+            m_impl.contact_products->accumulate(i, lambda_i.cview(), f.view(), out_dLdP);
         m_impl.global_diff_sim_manager->accumulate_products(
             {i, lambda_i.cview(), f.view(), out_dLdP});
 
@@ -428,6 +436,14 @@ void AdjointMethod::assemble(SizeT frame)
         }
     };
 
+    auto compute_diff_contact = [this]
+    {
+        if(m_impl.global_diff_contact_manager)
+        {
+            Timer timer{"Compute Contact Diff Dof"};
+            m_impl.global_diff_contact_manager->compute_diff_contact();
+        }
+    };
 
     /***************************************************************************************
     *                                  Core Pipeline
@@ -438,6 +454,9 @@ void AdjointMethod::assemble(SizeT frame)
         // 1) detect the DCD candidates and compute the contact
         compute_contact();
         m_impl.global_linear_system->prepare_adjoint_system();
+
+        // 2) compute the diff contact: H and pGpP
+        compute_diff_contact();
 
         // 3) assemble H and pGpP: H[ij] and pG[i]pP
         {

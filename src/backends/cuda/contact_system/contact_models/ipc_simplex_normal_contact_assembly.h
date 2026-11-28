@@ -51,7 +51,8 @@ struct IPCSimplexNormalContactAssemblyLaunchInfo
     Float dt            = 0.0;
     bool  gradient_only = false;
     // every launch goes here (the legacy stream if null)
-    cudaStream_t stream = nullptr;
+    cudaStream_t stream          = nullptr;
+    bool         project_hessian = true;
 };
 
 // Full-Hessian launch: one-warp blocks, each type's range padded to whole

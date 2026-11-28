@@ -7,6 +7,7 @@ namespace uipc::backend::cuda
 class AdjointMethodReplayer;
 class SimEngine;
 class GlobalLinearSystem;
+class ContactExporterManager;
 
 class GlobalAdjointMethodReplayer final : public SimSystem
 {
@@ -40,7 +41,7 @@ class GlobalAdjointMethodReplayer final : public SimSystem
       public:
         SimSystemSlotCollection<AdjointMethodReplayer> replayers;
         GlobalLinearSystem*     global_linear_system     = nullptr;
-
+        ContactExporterManager* contact_exporter_manager = nullptr;
 
         vector<IndexT> frame_dof_offsets;
         vector<IndexT> frame_dof_counts;
