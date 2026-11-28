@@ -1,5 +1,9 @@
 # Handoff — Current State of the Repo
 
+> **Local differentiable port (2026-11-29).** On `diff-port-incremental`,
+> see the [commit map and validation gates](diff-port-incremental.md).
+> The owner handles publication. Do not push this branch.
+
 > **PR #519**. Keep the stride-aware mesh factories and ABD conversions.
 > Raw span consumers check contiguity and alignment; batched in-place
 > `Transform.apply_to` follows the caller's writable view.

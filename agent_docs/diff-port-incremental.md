@@ -44,3 +44,51 @@ positions 0.2 and 0.4, design gradient -0.08 and updated terminal
 position 0.432. The native frame-adjoint and configuration tests and the
 1/2/3-frame PyTorch FD checks pass. All three ordinary forward trajectories
 in the baseline probe matched upstream (maximum absolute difference zero).
+
+## Reviewing the port
+
+| Local commit | Capability to check | What distinguishes the check |
+| --- | --- | --- |
+| `f2e2330d` | CPU/PyTorch parameter map through native frame solves | Independent two-frame particle calculation and finite differences |
+| `cba5717e` | Checkpoint/replay and index limits | Failed restores preserve usable state; successful restores invalidate old outputs. Index limits are tested without huge allocations. |
+| `85998c3d`, `cd768fbf` | Edge-aligned BW, FEM materials and rest shape | Local derivatives plus trajectory FD, including negative-Z normals, explicit versus geometry-derived mass, and changing soft constraints |
+| `ccee0a3f` | ABD rest shape, mass and inertia | Sparse rest edits, rollback and multi-body output order |
+| `64fb94b7` | Joint targets/efforts and position control | Independent, shared and frame-specific controls including active limits |
+| `06fa536d` | Frictionless mixed IPC | Normal resistance/clamping and affine design read through a FEM loss; a friction-enabled backward explicitly fails at this intermediate revision |
+| `47969663` | Lagged friction | Plane and mesh contact, previous-position derivatives, mixed contact materials, inherited coefficients, and initial/earlier-state propagation |
+
+To check reference parity, use separate processes and record the **loaded
+native library** for each. On the integrated FEM checkpoint the two-frame
+BW selected positions and scalar design gradient matched `453052e6`
+(maximum observed absolute difference zero) for in-plane rest shape,
+material, linked tilt, and common rest translation. These comparisons
+complement, not replace, the independent FD checks. Ordinary BDF2 forward
+startup retains the upstream algorithm; native trajectory gradients support
+BDF1. The forward line search and Newton exit criterion were not redesigned.
+
+CTest groups `uipc.diff_local` and `uipc.diff_sim` cover the CUDA operators
+and complete adjoints. The user-facing [native](../docs/tutorial/differentiable_native.md)
+and [PyTorch](../docs/tutorial/differentiable_simulation.md) guides use the
+same implementation as the [inverse-problem examples](../python/examples/diff_sim/README.md).
+
+## Integrated checks on Windows CUDA
+
+The target was built in a private directory against an isolated Python
+build environment. Tests loaded its staged package via `PYTHONPATH`;
+the PyTorch adapter and all 14 native extension/DLL files were checked
+against the target build. The installed comparison fork was not replaced.
+The complete headless Python suite passed 642 tests, skipped Warp and two
+CUDA-tensor PyTorch tests on this machine, and deselected six GUI/example
+tests. The simulation backend itself ran on CUDA. All nine native CTest
+groups passed. Two plastic restart regressions use short workspaces on
+Windows and assert each dump succeeds before testing the resumed trajectory.
+
+The external examples at `3dd8740` passed the design-space finite-difference
+gate at their authored horizons for bunny bump (25 frames), Neo-Hookean
+shell (20), bunny–ground friction (20), and bunny–box friction (30).
+All 21 numbered entry points completed. All 20 optimization tasks lowered
+their loss after one iteration. These entry-point/optimizer results do not
+imply that all 21 examples received independent finite differences. The
+forward baseline and all stage reports for this build are in the private
+`output/port-verify/` directory. Tests do not rely on that directory when
+run on a new checkout.

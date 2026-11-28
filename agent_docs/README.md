@@ -6,6 +6,10 @@ This directory is a structured summary of the libuipc codebase, allowing newly o
 
 ## Document Index
 
+For the optional differentiable pipeline in this branch, start with the
+[incremental port gates](diff-port-incremental.md), then the
+[input/derivative contracts](../docs/specification/differentiable_parameters.md).
+
 | File | Content |
 |---|---|
 | **`rule.md`** | **Owner-mandated working agreements — read first, they override habit** (branch/commit policy, minimal diffs, doc sync, English-only artifacts, CMake+XMake parity, raw kernels, no muda/ccache/geigen) |

@@ -251,6 +251,12 @@ over the configured fallback bounds.
 | `extras/debug/dump_mas_matrices` | flag | `0` | `0`, `1` | Dumps MAS matrices when the MAS FEM preconditioner is active. |
 | `extras/strict_mode/enable` | flag | `0` | `0`, `1` | Converts nonlinear/line-search limit warnings into errors in `engine.status()`. The world then reports `is_valid() == false`. Recommended for automated validation, not exploratory tuning. |
 
+For the adjoint equation $H\lambda=b$, the final check recomputes
+$r=b-H\lambda$ and accepts the frame only when
+$|r^T M^{-1}r|\leq\eta\, b^T M^{-1}b$, where $M^{-1}$ is the applied
+preconditioner and $\eta$ is `diff_sim/linear_system/tol_rate`.
+This is not an absolute tolerance on $\|r\|$.
+
 The three alternate collision selectors are compiled only when
 `UIPC_WITH_CUDA_LEGACY_COLLISION=ON` (CMake, the default) or
 `cuda_legacy_collision=true` (XMake). Builds with the option disabled omit the

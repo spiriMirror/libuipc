@@ -152,6 +152,11 @@ Full guide (incl. Docker and CUDA/driver compatibility notes): [Build & Install]
 
 ## Quick Start (Python)
 
+For gradient-based design or control with a build of this checkout, see
+the [PyTorch example](docs/tutorial/differentiable_simulation.md) and the
+[list of supported physical parameters](docs/specification/differentiable_parameters.md).
+Ordinary forward simulation does not require PyTorch or trajectory recording.
+
 ```python
 from uipc.core import Engine, World, Scene
 from uipc.geometry import SimplicialComplexIO, ground, label_surface, label_triangle_orient, flip_inward_triangles
@@ -232,6 +237,18 @@ If you use **Libuipc** in your project, please cite our works:
       month = may,
       articleno = {31},
       numpages = {20}
+}
+```
+
+```bibtex
+@misc{diffgipc2026,
+      title = {DiffGIPC: Differentiable Mixed-Coordinate Contact Mechanics on GPU},
+      author = {Kemeng Huang and Bowen Ren and Xinyu Lu and Minchen Li and Taku Komura},
+      year = {2026},
+      eprint = {2610.19091},
+      archivePrefix = {arXiv},
+      primaryClass = {cs.GR},
+      url = {https://arxiv.org/abs/2610.19091}
 }
 ```
 
