@@ -71,3 +71,110 @@ def test_parameter_maps_and_first_frames(tmp_path, frames, dynamic):
                     parameter.U()[axis] = value
                     samples.append(module().sum().item())
             assert abs((samples[1] - samples[0]) / (2 * h) - analytical[axis].item()) < 1e-7
+
+
+def test_old_outputs_cannot_read_a_new_native_trajectory(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 2)
+    old = module()
+    module()
+    with pytest.raises(RuntimeError, match="trajectory has been replaced"):
+        old.sum().backward()
+    current = module()
+    # A native forward outside the module must also invalidate the output.
+    world.advance()
+    with pytest.raises(RuntimeError, match="trajectory has been replaced"):
+        current.sum().backward()
+
+
+def test_foreign_scene_with_matching_parameter_count_is_rejected(tmp_path):
+    _, world, parameter, module = particle_module(tmp_path, 1)
+    foreign_scene = Scene(Scene.default_config())
+    foreign = DiffSimParameter(foreign_scene, 2)
+    with torch.no_grad():
+        foreign.U().fill_(9.0)
+    assert world.has_scene(parameter._scene) and not world.has_scene(foreign_scene)
+    before = np.array(view(parameter._scene.diff_sim().parameters()), copy=True)
+    with pytest.raises(ValueError, match="parameter's scene"):
+        DiffSimModule(world, 1, foreign, lambda _: None)
+    assert foreign._world is None
+    np.testing.assert_array_equal(view(parameter._scene.diff_sim().parameters()), before)
+    module().sum().backward()
+    torch.testing.assert_close(parameter.U().grad, torch.tensor([1.0, 0.02], dtype=torch.float64))
+
+
+def test_missing_initial_checkpoint_rejects_forward_and_optimizer_at_frame_zero(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 2)
+    optimizer = torch.optim.SGD(module.parameters(), lr=0.1)
+    scheduler = DiffSimLR(module, optimizer)
+    original = parameter.U().detach().clone()
+    parameters = parameter._scene.diff_sim().parameters()
+    physical = np.array(view(parameters), copy=True)
+    # The engine's frame number is still zero when loading this payload fails.
+    payload, = (p for p in tmp_path.rglob("q_v.0") if "finite_element_method" in str(p))
+    unavailable = payload.with_suffix(".unavailable")
+    payload.rename(unavailable)
+    try:
+        with pytest.raises(RuntimeError, match="recover.*checkpoint"):
+            module()
+        parameter.U().grad = torch.ones_like(parameter.U())
+        with pytest.raises(RuntimeError, match="recover.*checkpoint"):
+            optimizer.step()
+        assert world.is_valid() and world.frame() == 0
+        torch.testing.assert_close(parameter.U(), original)
+        np.testing.assert_array_equal(view(parameters), physical)
+    finally:
+        unavailable.rename(payload)
+        scheduler._hook.remove()
+    optimizer.zero_grad()
+    module().sum().backward()
+    torch.testing.assert_close(parameter.U().grad, torch.tensor([2.0, 0.06], dtype=torch.float64))
+
+
+def test_rejected_sync_before_frame_zero_keeps_valid_gradient(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 2)
+    output = module()
+    version = module._adjoint_method.trajectory_version()
+    with pytest.raises(UIPCException, match="Recover frame 0"):
+        parameter.sync()
+    assert world.frame() == 2
+    assert version == module._adjoint_method.trajectory_version()
+    output.sum().backward()
+    torch.testing.assert_close(parameter.U().grad, torch.tensor([2.0, 0.06], dtype=torch.float64))
+
+
+def test_nonconverged_forward_cannot_silently_produce_an_adjoint(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 1, max_iter=1)
+    output = module()
+    assert not engine.frame_stats()["converged"]
+    with pytest.raises(UIPCException, match="converged recorded trajectory"):
+        output.sum().backward()
+
+
+def test_repeated_optimization_updates_use_new_gradients(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 3)
+    optimizer = torch.optim.SGD(module.parameters(), lr=0.1)
+    scheduler = DiffSimLR(module, optimizer)
+    losses = []
+    for _ in range(10):
+        optimizer.zero_grad()
+        output = module()
+        loss = (output[-1] - 0.25).square()
+        loss.backward()
+        assert torch.isfinite(parameter.U().grad).all()
+        losses.append(loss.item())
+        optimizer.step()
+    assert losses[-1] < 0.2 * losses[0]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA PyTorch is unavailable")
+def test_cuda_loss_and_parameter_map_with_native_gpu_simulation(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 3)
+    module.to("cuda")
+    output = module()
+    assert output.is_cuda
+    output.sum().backward()
+    torch.testing.assert_close(
+        parameter.U().grad,
+        torch.tensor([3.0, 0.12], dtype=torch.float64, device="cuda"),
+        atol=1e-9, rtol=1e-9,
+    )

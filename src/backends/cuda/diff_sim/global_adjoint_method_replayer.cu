@@ -1,4 +1,5 @@
 #include <diff_sim/global_adjoint_method_replayer.h>
+#include <diff_sim/adjoint_index_extent.h>
 #include <diff_sim/adjoint_method_replayer.h>
 #include <sim_engine.h>
 #include <linear_system/global_linear_system.h>
@@ -154,9 +155,11 @@ void GlobalAdjointMethodReplayer::record(bool enable_grad, SizeT frame)
                         || dof_count == m_impl.frame_dof_counts[1],
                     "The differentiated trajectory requires a fixed DoF layout");
 
-        m_impl.frame_dof_offsets.push_back(m_impl.frame_dof_offsets.back()
-                                           + m_impl.frame_dof_counts.back());
-        m_impl.frame_dof_counts.push_back(dof_count);
+        const SizeT offset = static_cast<SizeT>(m_impl.frame_dof_offsets.back())
+                             + static_cast<SizeT>(m_impl.frame_dof_counts.back());
+        checked_adjoint_extent(offset, dof_count, "Stacked trajectory DoFs");
+        m_impl.frame_dof_offsets.push_back(static_cast<IndexT>(offset));
+        m_impl.frame_dof_counts.push_back(static_cast<IndexT>(dof_count));
     }
 
     // 2. Let AdjointMethodReplayers record themselves

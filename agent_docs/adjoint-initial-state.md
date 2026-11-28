@@ -16,3 +16,15 @@ particle is not a validation of either.
 
 The BDF2 integrator remains forward-only for this adjoint. Its forward
 startup follows upstream libuipc, including after the integrator is reset.
+
+Checkpoint publication is independent of tape recording. Use the same scene
+layout and integrator when loading a checkpoint. The latest available frame
+is selected only from completed markers. A failed restore does not publish
+an incomplete state, advance the frame, or invalidate the usable adjoint
+tape. A successful restore discards the old tape; replay requires recording
+a complete trajectory starting from frame zero. See
+`python/tests/test_diff_recovery.py` and `python/tests/test_checkpoint_io.py`.
+
+The stacked DoF, selected-output and parameter dimensions must fit the
+backend's signed 32-bit indices. Oversized concatenations are rejected
+before resizing the adjoint buffers; zero-length selections are valid.

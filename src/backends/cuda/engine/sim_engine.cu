@@ -24,6 +24,7 @@
  */
 
 #include <sim_engine.h>
+#include <time_integrator/time_integrator_manager.h>
 #include <uipc/common/log.h>
 #include <cuda_tool/cuda_tool.h>
 #include <kernel_cout.h>
@@ -285,16 +286,14 @@ void SimEngine::dump_global_surface_pre_ccd(SizeT newton_iter)
 // Dump & Recover:
 namespace uipc::backend::cuda
 {
-bool SimEngine::do_dump(DumpInfo&)
+bool SimEngine::do_dump(DumpInfo& info)
 {
-    // Now just do nothing
-    return true;
+    return m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
-bool SimEngine::do_try_recover(RecoverInfo&)
+bool SimEngine::do_try_recover(RecoverInfo& info)
 {
-    // Now just do nothing
-    return true;
+    return m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
 void SimEngine::do_apply_recover(RecoverInfo& info)

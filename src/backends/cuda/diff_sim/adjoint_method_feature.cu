@@ -1,4 +1,5 @@
 #include <diff_sim/adjoint_method_feature.h>
+#include <diff_sim/adjoint_index_extent.h>
 #include <diff_sim/adjoint_method.h>
 #include <linear_system/global_linear_system.h>
 #include <cuda_tool/cub.h>
@@ -27,8 +28,7 @@ void AdjointMethodFeatureOverrider::do_select_dofs(SizeT frame, backend::BufferV
     UIPC_ASSERT(m_am.is_valid(), "Invalid AdjointMethod SimSystem, why can it happen?");
     InArgBufferView SDI{m_impl.local_SDI};
     const auto      dof_count = m_am.m_impl.global_linear_system->dof_count();
-    UIPC_ASSERT_THROW(in_SDI.size() <= std::numeric_limits<IndexT>::max(),
-                      "Too many selected DoFs in a frame");
+    checked_adjoint_extent(m_am.m_impl.SDI.size(), in_SDI.size(), "Selected trajectory DoFs");
     if(in_SDI.backend() == builtin::none)
     {
         const auto* bytes = detail::arg_buffer_data<IndexT>(in_SDI);

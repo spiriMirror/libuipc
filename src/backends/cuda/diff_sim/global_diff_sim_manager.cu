@@ -1,4 +1,5 @@
 #include <diff_sim/global_diff_sim_manager.h>
+#include <diff_sim/adjoint_index_extent.h>
 #include <diff_sim/derivative_records.h>
 #include <diff_sim/diff_dof_reporter.h>
 #include <diff_sim/diff_parm_reporter.h>
@@ -67,7 +68,7 @@ void GlobalDiffSimManager::Impl::init(WorldVisitor& world)
 {
     auto& diff_sim   = world.scene().diff_sim();
     auto  parm_view  = diff_sim.parameters().view();
-    total_parm_count = parm_view.size();
+    total_parm_count = checked_adjoint_extent(0, parm_view.size(), "Physical parameters");
     committed_parameters.assign(parm_view.begin(), parm_view.end());
 
     // 1) Copy the parameters to the device

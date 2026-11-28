@@ -51,6 +51,12 @@ auto store(int* d, int value)
 }
 }  // namespace
 
+TEST_CASE("An uninstantiated CUDA graph cannot report a successful synchronous replay", "[cuda][graph]")
+{
+    cuda_tool::GraphCapture graph;
+    REQUIRE(graph.launch_sync() == cudaErrorInvalidResourceHandle);
+}
+
 TEST_CASE("GraphCapture recapture replays the launches of the new capture", "[cuda][graph]")
 {
     int* d = nullptr;
@@ -58,11 +64,11 @@ TEST_CASE("GraphCapture recapture replays the launches of the new capture", "[cu
 
     cuda_tool::GraphCapture g;
     REQUIRE(g.recapture(store(d, 1)) == Result::Ok);  // nothing instantiated: capture()
-    g.launch_sync();
+    REQUIRE(g.launch_sync() == cudaSuccess);
     REQUIRE(read_back(d) == 1);
 
     REQUIRE(g.recapture(store(d, 2)) == Result::Ok);  // same topology: updated in place
-    g.launch_sync();
+    REQUIRE(g.launch_sync() == cudaSuccess);
     REQUIRE(read_back(d) == 2);
 
     REQUIRE(g.recapture(
@@ -72,7 +78,7 @@ TEST_CASE("GraphCapture recapture replays the launches of the new capture", "[cu
                     graph_capture_test_store_kernel<<<1, 1, 0, s>>>(d, 4);
                 })
             == Result::Ok);  // new topology: instantiated again
-    g.launch_sync();
+    REQUIRE(g.launch_sync() == cudaSuccess);
     REQUIRE(read_back(d) == 4);
 
     cudaStream_t s = nullptr;
