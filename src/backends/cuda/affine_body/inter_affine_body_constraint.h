@@ -39,6 +39,7 @@ class InterAffineBodyConstraint : public SimSystem
     };
 
     U64 uid() const noexcept;
+    span<const InterAffineBodyAnimator::AnimatedInterGeoInfo> animated_inter_geo_info() const noexcept;
 
   protected:
     virtual void do_build(BuildInfo& info)                            = 0;
@@ -60,8 +61,6 @@ class InterAffineBodyConstraint : public SimSystem
                                            animated_inter_geo_info(),
                                            std::forward<ForEachGeometry>(for_every_geometry));
     }
-
-    span<const InterAffineBodyAnimator::AnimatedInterGeoInfo> animated_inter_geo_info() const noexcept;
 
   private:
     friend class InterAffineBodyAnimator;

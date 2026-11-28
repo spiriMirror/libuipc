@@ -60,6 +60,7 @@ UIPC_DEVICE UIPC_INLINE void compute_absolute_distance_derivative(Eigen::Vector<
                          t_bar.segment<3>(3));
 }
 
+template <bool ProjectHessian = true>
 UIPC_DEVICE UIPC_INLINE void compute_absolute_distance_hessian(Eigen::Matrix<Float, 24, 24>& out_H,
                                                                const Float& dE_dx,
                                                                const Vector6& C_bar,
@@ -81,7 +82,8 @@ UIPC_DEVICE UIPC_INLINE void compute_absolute_distance_hessian(Eigen::Matrix<Flo
     Matrix9x9 ddx_ddF;
     DPJ::ddxdF01(ddx_ddF, F01_q);
     Matrix9x9 H_D = dE_dx * ddx_ddF;
-    make_spd(H_D);
+    if constexpr(ProjectHessian)
+        make_spd(H_D);
 
     Eigen::Matrix<Float, 24, 24> JT_H_J;
     DPJ::J01T_H01_J01<Float>(JT_H_J,

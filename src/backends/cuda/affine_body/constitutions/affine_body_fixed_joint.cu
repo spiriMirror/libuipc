@@ -28,6 +28,7 @@
 #include <uipc/builtin/attribute_name.h>
 #include <utils/make_spd.h>
 #include <utils/matrix_assembler.h>
+#include <affine_body/static_joint_mass_products.h>
 #include <limits>
 
 namespace uipc::backend::cuda
@@ -419,4 +420,13 @@ class AffineBodyFixedJoint final : public InterAffineBodyConstitution
     U64 get_uid() const noexcept override { return ConstitutionUID; }
 };
 REGISTER_SIM_SYSTEM(AffineBodyFixedJoint);
+class FixedJointMassProducts final
+    : public StaticJointMassProducts<AffineBodyFixedJoint, true>
+{
+    using Base = StaticJointMassProducts<AffineBodyFixedJoint, true>;
+
+  public:
+    using Base::Base;
+};
+REGISTER_SIM_SYSTEM(FixedJointMassProducts);
 }  // namespace uipc::backend::cuda
