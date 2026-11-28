@@ -175,7 +175,7 @@ SimulationResult run_case(const std::filesystem::path& workspace,
         sio.write_surface(
             fmt::format("{}scene_surface{}.obj", workspace.string(), world.frame()));
         if(dump_frames)
-            world.dump();
+            REQUIRE(world.dump());
     }
 
     auto       sc            = slot->geometry().as<SimplicialComplex>();
@@ -206,7 +206,8 @@ TEST_CASE("87_stress_plastic_discrete_shell_bending_recover", "[fem][stress_plas
 {
     namespace fs = std::filesystem;
 
-    auto workspace = fs::path(AssetDir::output_path(UIPC_RELATIVE_SOURCE_FILE));
+    // Leave room for the per-system checkpoint filenames in deep Windows checkouts.
+    auto workspace = fs::path(AssetDir::output_path("apps/tests/sim_case/87_recover"));
     clear_dump_dir(workspace);
 
     SECTION("recover_continues_from_dumped_state")
