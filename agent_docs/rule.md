@@ -161,6 +161,14 @@ record it here in the same commit.**
 
 ## Task-scoped (recorded for context, not general policy)
 
+- 2026-11-29 local differentiable port: build an incremental, testable
+  history on `diff-port-incremental` from upstream main. Do not merge the
+  differentiable fork or push any branch, tag, PR, or examples; the owner
+  will publish the result. Use the fork as a comparison, not an accuracy
+    oracle. Keep ordinary forward execution independent of tape recording.
+    For the Baraff-Witkin membrane use the differentiable fork's first-edge
+    rest coordinates in both directions, without a legacy-frame switch.
+
 - 2026-10-03 audit follow-up: prioritize the fourth proposed stage, a matching
   source/runtime performance baseline followed by measured optimizations. Defer
   the first three audit-remediation stages; do not fold their correctness,
