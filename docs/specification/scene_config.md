@@ -140,6 +140,10 @@ extrapolate the previous dynamic position from the initial velocity
 (`x[-1] = x[0] - dt * v[0]`, or the equivalent affine coordinates).
 This preserves uniform free motion from the first frame. Checkpoint recovery
 uses the saved position and velocity history.
+The affine predictor adds the acceleration from applied body forces to gravity.
+For a FEM vertex with a world-axis `fixed_dofs` mask, locked components of
+the predicted position stay at their current values and have zero step-end
+velocity. Free components use the ordinary BDF2 update, including at startup.
 
 ## Newton solve
 

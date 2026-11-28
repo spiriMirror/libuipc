@@ -66,6 +66,13 @@ complement, not replace, the independent FD checks. Ordinary BDF2 forward
 startup retains the upstream algorithm; native trajectory gradients support
 BDF1. The forward line search and Newton exit criterion were not redesigned.
 
+The [BDF2 forward load and mask regression](../python/tests/test_bdf2_loads_and_masks.py)
+checks two exceptions to exact upstream forward parity: applied body-force
+acceleration participates in the ABD predictor, and FEM locked components
+are projected in both prediction and velocity history. The tests retain
+the upstream virtual-history starter, not the comparison fork's initial
+backward-Euler step.
+
 CTest groups `uipc.diff_local` and `uipc.diff_sim` cover the CUDA operators
 and complete adjoints. The user-facing [native](../docs/tutorial/differentiable_native.md)
 and [PyTorch](../docs/tutorial/differentiable_simulation.md) guides use the

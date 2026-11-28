@@ -19,6 +19,7 @@ namespace
         cuda_tool::BufferView<Vector12>  q_v_n_1s,
         cuda_tool::BufferView<Vector12>  q_tildes,
         cuda_tool::CBufferView<Vector12> gravity,
+        cuda_tool::CBufferView<Vector12> external_force_accs,
         Float                            dt,
         bool                             bootstrap,
         int                              n)
@@ -39,7 +40,7 @@ namespace
         Vector12 q_n_1   = q_n_1s(i);
         Vector12 q_v_n   = q_v_ns(i);
         Vector12 q_v_n_1 = q_v_n_1s(i);
-        Vector12 g       = gravity(i);
+        Vector12 g       = gravity(i) + external_force_accs(i);
 
         if(is_fixed(i))
         {
@@ -126,6 +127,7 @@ class ABDBDF2Integrator final : public ABDTimeIntegrator
                 state->q_v_n_1s(),
                 info.q_tildes(),
                 info.gravities().cview(),
+                info.external_force_accs().cview(),
                 info.dt(),
                 bootstrap,
                 n);
