@@ -25,9 +25,13 @@
  */
 
 #include <utils/material_gradient_hessian_launch.h>
+#include <finite_element/finite_element_extra_constitution_diff_parm_reporter.h>
 #include <finite_element/finite_element_extra_constitution.h>
 #include <uipc/builtin/attribute_name.h>
 #include <finite_element/constitutions/discrete_shell_bending_function.h>
+#include <finite_element/constitutions/bending_parameter_derivatives.h>
+#include <finite_element/fem_diff_sim_manager.h>
+#include <sim_engine.h>
 #include <numbers>
 #include <utils/fixed_bank_soa_evd.h>
 #include <utils/matrix_assembler.h>
@@ -50,6 +54,140 @@ struct hash<uipc::Vector2i>
 
 namespace uipc::backend::cuda
 {
+namespace
+{
+    using namespace cuda_tool;
+    namespace DSB = sym::discrete_shell_bending;
+    __global__ void bending_rest_parameters_kernel(
+        cuda_tool::CBufferView<Vector4i>          stencils,
+        cuda_tool::CBufferView<Float>             stiffness,
+        cuda_tool::CBufferView<Vector3i>          parameters,
+        cuda_tool::CBufferView<Vector3>           current,
+        cuda_tool::CBufferView<Vector3>           rest,
+        cuda_tool::CBufferView<IndexT>            fixed,
+        cuda_tool::TripletMatrixView<Float, 3, 1> records,
+        Float                                     dt)
+    {
+        const auto work = blockIdx.x * blockDim.x + threadIdx.x;
+        if(work >= stencils.size() * 12)
+            return;
+        const auto e      = work / 12;
+        const int  column = work % 12;
+        const auto s      = stencils(e);
+        const auto p      = parameters(s(column / 3))(column % 3);
+        if(p < 0)
+            return;
+        Vector12 x, y;
+        for(int v = 0; v < 4; ++v)
+        {
+            x.segment<3>(3 * v) = current(s(v));
+            y.segment<3>(3 * v) = rest(s(v));
+        }
+        const Vector12 derivative =
+            dt * dt * bending_diff::rest_gradient_column(x, y, stiffness(e), column);
+        for(int v = 0; v < 4; ++v)
+        {
+            Vector3 value = derivative.segment<3>(3 * v);
+            if(fixed(s(v)))
+                value.setZero();
+            records(4 * work + v).write(s(v), p, value);
+        }
+    }
+
+    __global__ void DiffDiscreteShellBending_refresh_reference_kernel(
+        cuda_tool::CBufferView<Vector4i> stencils,
+        cuda_tool::CBufferView<Vector3>  rest,
+        cuda_tool::BufferView<Float>     lengths,
+        cuda_tool::BufferView<Float>     heights,
+        cuda_tool::BufferView<Float>     angles,
+        cuda_tool::BufferView<Float>     weights)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= stencils.size())
+            return;
+        const auto s = stencils(i);
+        detail::compute_discrete_shell_bending_reference(lengths(i),
+                                                         heights(i),
+                                                         angles(i),
+                                                         weights(i),
+                                                         rest(s(0)),
+                                                         rest(s(1)),
+                                                         rest(s(2)),
+                                                         rest(s(3)));
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3>
+    __global__ void DiscreteShellBending_diff_k0_kernel(int      count,
+                                                        Capture0 parameters,
+                                                        Capture1 kappa_parm_indices,
+                                                        Capture2 kappa_stencil_indices,
+                                                        Capture3 kappas)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        auto& kappa = kappas(kappa_stencil_indices(I));
+        kappa       = parameters(kappa_parm_indices(I));
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10, typename Capture11, typename Capture12>
+    __global__ void DiscreteShellBending_diff_k1_kernel(int count,
+                                                        Capture0 diff_kappa_stencil,
+                                                        Capture1 diff_kappa_parm_indices,
+                                                        Capture2 stencils,
+                                                        Capture3 bending_stiffnesses,
+                                                        Capture4  theta_bars,
+                                                        Capture5  thicknesses,
+                                                        Capture6  h_bars,
+                                                        Capture7  V_bars,
+                                                        Capture8  L0s,
+                                                        Capture9  xs,
+                                                        Capture10 is_fixed,
+                                                        Capture11 pGpPs,
+                                                        Capture12 dt)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        IndexT stencils_index = diff_kappa_stencil(I);
+        IndexT parm_index     = diff_kappa_parm_indices(I);
+
+        Vector4i idx = stencils(stencils_index);
+
+        Float L0        = L0s(stencils_index);
+        Float h_bar     = h_bars(stencils_index);
+        Float theta_bar = theta_bars(stencils_index);
+        Float V_bar     = V_bars(stencils_index);
+
+        Vector3 x0 = xs(idx[0]);
+        Vector3 x1 = xs(idx[1]);
+        Vector3 x2 = xs(idx[2]);
+        Vector3 x3 = xs(idx[3]);
+
+        Float Vdt2 = V_bar * dt * dt;
+
+        Vector12 pGpKappa;
+        DSB::dEdx(pGpKappa, x0, x1, x2, x3, L0, h_bar, theta_bar, Float{1});
+        pGpKappa *= Vdt2;
+
+        Vector4i ignore = {
+            is_fixed(idx[0]), is_fixed(idx[1]), is_fixed(idx[2]), is_fixed(idx[3])};
+
+        zero_out(pGpKappa, ignore);
+
+        for(int k = 0; k < 4; ++k)  // for each vertex
+        {
+            auto vI = idx(k);
+            auto J  = parm_index;
+
+            pGpPs(I * 4 + k).write(vI, J, pGpKappa.template segment<3>(k * 3));
+        }
+    }
+
+}  // namespace
+
 namespace
 {
     namespace DSB = sym::discrete_shell_bending;
@@ -88,7 +226,7 @@ namespace
         energies(I) = E * V_bar * dt * dt;
     }
 
-    template <bool GradientOnly>
+    template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void DiscreteShellBending_do_compute_gradient_hessian_kernel(
         cuda_tool::BufferView<Vector4i>        stencils,
         cuda_tool::BufferView<Float>           bending_stiffnesses,
@@ -141,11 +279,16 @@ namespace
             DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
 
             H12x12 *= Vdt2;
-            Vector12 eigen_values;
-            selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
+            Vector12               eigen_values;
             TripletMatrixAssembler TMA{H3x3s};
-            TMA.half_block<StencilSize>(I * HalfHessianSize)
-                .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+            if constexpr(ProjectHessian)
+            {
+                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
+                TMA.half_block<StencilSize>(I * HalfHessianSize)
+                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+            }
+            else
+                TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);
         }
     }
 }  // namespace
@@ -174,7 +317,10 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
     }
     else
     {
-        auto k = DiscreteShellBending_do_compute_gradient_hessian_kernel<false>;
+        auto k =
+            info.project_hessian ?
+                DiscreteShellBending_do_compute_gradient_hessian_kernel<false, true> :
+                DiscreteShellBending_do_compute_gradient_hessian_kernel<false, false>;
         constexpr int BlockSize = 16;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.stencils,
@@ -411,10 +557,216 @@ class DiscreteShellBending final : public FiniteElementExtraConstitution
                                              info.dt(),
                                              info.gradient_only(),
                                              {},
-                                             info.stream()});
+                                             info.stream(),
+                                             !engine().is_backward()});
     }
 };
 
 
 REGISTER_SIM_SYSTEM(DiscreteShellBending);
+}  // namespace uipc::backend::cuda
+
+namespace uipc::backend::cuda
+{
+class DiffDiscreteShellBending final : public FiniteElementExtraConstitutionDiffParmReporter
+{
+  public:
+    using Base = FiniteElementExtraConstitutionDiffParmReporter;
+    using Base::Base;
+
+    virtual U64 get_uid() const noexcept override { return 17; }
+
+    FiniteElementMethod* fem_method   = nullptr;
+    FEMDiffSimManager*   rest_manager = nullptr;
+    bool                 has_rest     = false;
+
+    virtual void do_build(BuildInfo& info) override
+    {
+        fem_method   = &require<FiniteElementMethod>();
+        rest_manager = &require<FEMDiffSimManager>();
+    }
+
+    DiscreteShellBending& constitution() noexcept
+    {
+        return static_cast<DiscreteShellBending&>(Base::constitution());
+    }
+
+    vector<IndexT> h_diff_kappa_parm_indices;
+    vector<IndexT> h_diff_kappa_stencil_indices;
+
+    cuda_tool::DeviceBuffer<IndexT> diff_kappa_parm_indices;
+    cuda_tool::DeviceBuffer<IndexT> diff_kappa_stencil_indices;
+
+    virtual void do_init(FilteredInfo& info) override
+    {
+        using ForEachInfo = FiniteElementMethod::ForEachInfo;
+
+        auto geo_slots = world().scene().geometries();
+
+        list<IndexT> diff_kappa_parm_indices_buffer;
+        list<IndexT> diff_kappa_stencil_indices_buffer;
+
+        unordered_map<Vector2i, IndexT> edge_to_stencil;
+        for(auto&& [index, stencil] : enumerate(constitution().h_stencils))
+        {
+            Vector2i edge{stencil(1), stencil(2)};
+            if(edge(0) > edge(1))
+                std::swap(edge(0), edge(1));
+            edge_to_stencil.emplace(edge, static_cast<IndexT>(index));
+        }
+
+        info.for_each(
+            geo_slots,
+            [&](const ForEachInfo& info, geometry::SimplicialComplex& sc) -> auto
+            {
+                auto diff_kappa = sc.edges().find<IndexT>("diff/bending_stiffness");
+                auto topo_view = sc.edges().topo().view();
+
+                if(!diff_kappa)
+                    return;
+
+                for(auto&& [diff_kappa_v, E] : zip(diff_kappa->view(), topo_view))
+                {
+                    Vector2i global_edge = E.array() + info.geo_info().vertex_offset;
+                    if(global_edge(0) > global_edge(1))
+                        std::swap(global_edge(0), global_edge(1));
+                    const auto found = edge_to_stencil.find(global_edge);
+                    if(diff_kappa_v >= 0 && found != edge_to_stencil.end())
+                    {
+                        diff_kappa_stencil_indices_buffer.push_back(found->second);
+                        diff_kappa_parm_indices_buffer.push_back(diff_kappa_v);
+                    }
+                }
+            });
+
+        h_diff_kappa_parm_indices.resize(diff_kappa_parm_indices_buffer.size());
+        h_diff_kappa_stencil_indices.resize(diff_kappa_stencil_indices_buffer.size());
+
+        std::ranges::move(diff_kappa_parm_indices_buffer,
+                          h_diff_kappa_parm_indices.begin());
+        std::ranges::move(diff_kappa_stencil_indices_buffer,
+                          h_diff_kappa_stencil_indices.begin());
+
+        diff_kappa_parm_indices.copy_from(h_diff_kappa_parm_indices);
+        diff_kappa_stencil_indices.copy_from(h_diff_kappa_stencil_indices);
+        info.for_each(world().scene().rest_geometries(),
+                      [&](const ForEachInfo&, geometry::SimplicialComplex& sc)
+                      {
+                          if(auto p = sc.vertices().find<Vector3i>("diff/position"))
+                              for(const auto& indices : p->view())
+                                  has_rest |= indices.maxCoeff() >= 0;
+                      });
+    }
+
+    void do_validate(DiffParmUpdateInfo&) override
+    {
+        const auto p = world().scene().diff_sim().parameters().view();
+        for(auto index : h_diff_kappa_parm_indices)
+            UIPC_ASSERT_THROW(index >= 0 && index < p.size()
+                                  && std::isfinite(p[index]) && p[index] >= 0,
+                              "Bending stiffness must be finite and nonnegative");
+    }
+
+    virtual void do_update(DiffParmUpdateInfo& info) override
+    {
+        using namespace cuda_tool;
+
+        if(has_rest && constitution().stencils.size())
+        {
+            auto kernel = DiffDiscreteShellBending_refresh_reference_kernel;
+            kernel<<<best_grid_dim(constitution().stencils.size(), kernel), best_block_dim(kernel)>>>(
+                constitution().stencils.cview(),
+                fem_method->x_bars(),
+                constitution().rest_lengths.view(),
+                constitution().h_bars.view(),
+                constitution().theta_bars.view(),
+                constitution().V_bars.view());
+        }
+
+        {
+            const int task_count = static_cast<int>(diff_kappa_stencil_indices.size());
+            if(task_count > 0)
+            {
+                auto kernel = DiscreteShellBending_diff_k0_kernel<
+                    std::decay_t<decltype(info.parameters().viewer())>,
+                    std::decay_t<decltype(diff_kappa_parm_indices.viewer())>,
+                    std::decay_t<decltype(diff_kappa_stencil_indices.viewer())>,
+                    std::decay_t<decltype(constitution().bending_stiffnesses.viewer())>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    info.parameters().viewer(),
+                    diff_kappa_parm_indices.viewer(),
+                    diff_kappa_stencil_indices.viewer(),
+                    constitution().bending_stiffnesses.viewer());
+            }
+        }
+    }
+
+    virtual void do_report_extent(DiffParmExtentInfo& info) override
+    {
+        // One stencil has 4 vertices, 12 dof, so 4 * matrix3x1
+        info.triplet_count(4 * diff_kappa_stencil_indices.size()
+                           + (has_rest ? 48 * constitution().stencils.size() : 0));
+    }
+
+    virtual void do_assemble(DiffParmInfo& info) override
+    {
+        using namespace cuda_tool;
+        namespace DSB = sym::discrete_shell_bending;
+
+        if(has_rest && constitution().stencils.size())
+        {
+            const auto count  = 12 * constitution().stencils.size();
+            auto       kernel = bending_rest_parameters_kernel;
+            kernel<<<best_grid_dim(count, kernel), best_block_dim(kernel)>>>(
+                constitution().stencils.cview(),
+                constitution().bending_stiffnesses.cview(),
+                rest_manager->rest_parameter_indices(),
+                info.xs(),
+                info.x_bars(),
+                info.is_fixed(),
+                info.pGpP().subview(4 * diff_kappa_stencil_indices.size(), 4 * count),
+                info.dt());
+        }
+
+        {
+            const int task_count = static_cast<int>(diff_kappa_stencil_indices.size());
+            if(task_count > 0)
+            {
+                auto kernel = DiscreteShellBending_diff_k1_kernel<
+                    std::decay_t<decltype(diff_kappa_stencil_indices.viewer())>,
+                    std::decay_t<decltype(diff_kappa_parm_indices.viewer())>,
+                    std::decay_t<decltype(constitution().stencils.viewer())>,
+                    std::decay_t<decltype(constitution().bending_stiffnesses.viewer())>,
+                    std::decay_t<decltype(constitution().theta_bars.viewer())>,
+                    std::decay_t<decltype(info.thicknesses().viewer())>,
+                    std::decay_t<decltype(constitution().h_bars.viewer())>,
+                    std::decay_t<decltype(constitution().V_bars.viewer())>,
+                    std::decay_t<decltype(constitution().rest_lengths.viewer())>,
+                    std::decay_t<decltype(info.xs().viewer())>,
+                    std::decay_t<decltype(info.is_fixed().viewer())>,
+                    std::decay_t<decltype(info.pGpP().viewer())>,
+                    std::decay_t<decltype(info.dt())>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    diff_kappa_stencil_indices.viewer(),
+                    diff_kappa_parm_indices.viewer(),
+                    constitution().stencils.viewer(),
+                    constitution().bending_stiffnesses.viewer(),
+                    constitution().theta_bars.viewer(),
+                    info.thicknesses().viewer(),
+                    constitution().h_bars.viewer(),
+                    constitution().V_bars.viewer(),
+                    constitution().rest_lengths.viewer(),
+                    info.xs().viewer(),
+                    info.is_fixed().viewer(),
+                    info.pGpP().viewer(),
+                    info.dt());
+            }
+        }
+    }
+};
+
+REGISTER_SIM_SYSTEM(DiffDiscreteShellBending);
+
 }  // namespace uipc::backend::cuda

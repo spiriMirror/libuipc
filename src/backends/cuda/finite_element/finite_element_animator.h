@@ -41,6 +41,7 @@ class FiniteElementAnimator final : public Animator
     using Animator::Animator;
 
     using AnimatedGeoInfo = FiniteElementMethod::GeoInfo;
+    void refresh_extents();
 
     class Impl;
 
@@ -168,6 +169,7 @@ class FiniteElementAnimator final : public Animator
       public:
         void init(backend::WorldVisitor& world);
         void step();
+        void refresh_extents();
 
         FiniteElementMethod*       finite_element_method = nullptr;
         FiniteElementMethod::Impl& fem() const noexcept

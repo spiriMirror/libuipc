@@ -23,6 +23,7 @@
  * limitations under the License.
  */
 
+#include <finite_element/constitutions/shell_diff_reporter.h>
 #include <finite_element/codim_2d_constitution.h>
 #include <finite_element/constitutions/strain_limiting_baraff_witkin_shell_2d.h>
 #include <kernel_cout.h>
@@ -31,6 +32,7 @@
 #include <utils/codim_thickness.h>
 #include <utils/matrix_assembler.h>
 #include <utils/make_spd.h>
+#include <sim_engine.h>
 
 namespace uipc::backend::cuda
 {
@@ -101,6 +103,7 @@ namespace
         energies(I) = E * V * dt * dt;
     }
 
+    template <bool ProjectHessian>
     __global__ void StrainLimitingBaraffWitkinShell2D_do_compute_gradient_hessian_kernel(
         cuda_tool::CBufferView<Float>          mus,
         cuda_tool::CBufferView<Float>          lambdas,
@@ -164,7 +167,11 @@ namespace
             return;
 
         Matrix6x6 ddEddF;
-        BWS::ddEddF(ddEddF, F, anisotropic_a, anisotropic_b, lambda, stretch_bs(I), mu, strain_rate);
+        if constexpr(ProjectHessian)
+            BWS::ddEddF(ddEddF, F, anisotropic_a, anisotropic_b, lambda, stretch_bs(I), mu, strain_rate);
+        else
+            ddEddF = shell_diff::bw_exact_stress_hessian(
+                F, Vector4{lambda, mu, stretch_bs(I), strain_rate});
 
         ddEddF *= Vdt2;
 
@@ -321,7 +328,10 @@ class StrainLimitingBaraffWitkinShell2D final : public Codim2DConstitution
 
     virtual void do_compute_gradient_hessian(ComputeGradientHessianInfo& info) override
     {
-        auto k = StrainLimitingBaraffWitkinShell2D_do_compute_gradient_hessian_kernel;
+        auto k =
+            engine().is_backward() ?
+                StrainLimitingBaraffWitkinShell2D_do_compute_gradient_hessian_kernel<false> :
+                StrainLimitingBaraffWitkinShell2D_do_compute_gradient_hessian_kernel<true>;
         int n = (int)info.indices().size();
         if(n > 0)
         {
@@ -346,4 +356,17 @@ class StrainLimitingBaraffWitkinShell2D final : public Codim2DConstitution
 };
 
 REGISTER_SIM_SYSTEM(StrainLimitingBaraffWitkinShell2D);
+}  // namespace uipc::backend::cuda
+
+namespace uipc::backend::cuda
+{
+class DiffStrainLimitingBaraffWitkinShell2D final
+    : public ShellDiffReporter<StrainLimitingBaraffWitkinShell2D, shell_diff::Model::StrainLimitingBaraffWitkin>
+{
+  public:
+    using Base =
+        ShellDiffReporter<StrainLimitingBaraffWitkinShell2D, shell_diff::Model::StrainLimitingBaraffWitkin>;
+    using Base::Base;
+};
+REGISTER_SIM_SYSTEM(DiffStrainLimitingBaraffWitkinShell2D);
 }  // namespace uipc::backend::cuda

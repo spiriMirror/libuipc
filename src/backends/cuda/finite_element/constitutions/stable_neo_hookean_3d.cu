@@ -34,6 +34,8 @@
 #include <cuda_tool/cuda_tool.h>
 #include <Eigen/Dense>
 #include <utils/matrix_assembler.h>
+#include <finite_element/constitutions/tet_diff_reporter.h>
+#include <sim_engine.h>
 
 namespace uipc::backend::cuda
 {
@@ -83,7 +85,7 @@ namespace
     // to the global gradient (FEMLinearSubsystem::AssembleInfo::
     // direct_gradients(), skipping fixed vertices as the doublet addition
     // does) instead of written as doublets; the arithmetic is the same.
-    template <bool Direct>
+    template <bool Direct, bool ProjectHessian = true>
     __device__ __forceinline__ void StableNeoHookean3D_gradient_hessian(
         int                                    I,
         cuda_tool::CBufferView<Float>          mus,
@@ -147,7 +149,10 @@ namespace
         // analytically SPD-projected 9x9 energy Hessian (Stiff SNK1);
         // scaling by the positive Vdt2 commutes with the projection
         Matrix9x9 ddEddF;
-        SNH::ddEddF_spd(ddEddF, mu, lambda, F);
+        if constexpr(ProjectHessian)
+            SNH::ddEddF_spd(ddEddF, mu, lambda, F);
+        else
+            ddEddF = tet_diff::exact_hessian(F, mu, lambda);
         ddEddF *= Vdt2;
 
         // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
@@ -228,6 +233,7 @@ namespace
         }
     }
 
+    template <bool ProjectHessian = true>
     __global__ void StableNeoHookean3D_do_compute_gradient_hessian_kernel(
         cuda_tool::CBufferView<Float>          mus,
         cuda_tool::CBufferView<Float>          lambdas,
@@ -244,7 +250,7 @@ namespace
         int I = blockIdx.x * blockDim.x + threadIdx.x;
         if(I >= n)
             return;
-        StableNeoHookean3D_gradient_hessian<false>(
+        StableNeoHookean3D_gradient_hessian<false, ProjectHessian>(
             I, mus, lambdas, indices, xs, Dm_invs, G3s, {}, {}, H3x3s, volumes, dt, gradient_only);
     }
 
@@ -387,12 +393,13 @@ class StableNeoHookean3D final : public FEM3DConstitution
     virtual void do_compute_gradient_hessian(ComputeGradientHessianInfo& info) override
     {
         int n = (int)info.indices().size();
-        if(n > 0 && info.direct_gradients_available() && !info.gradient_only())
+        if(n > 0 && !engine().is_backward() && info.direct_gradients_available()
+           && !info.gradient_only())
         {
             // same launch shape as the doublet kernel, within the grid cap
             auto k = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
-            auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel;
-            int  grid = cuda_tool::best_grid_dim(n, d);
+            auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
+            int grid = cuda_tool::best_grid_dim(n, d);
             if(info.block_cap() > 0 && grid > info.block_cap())
             {
                 // the narrowest width (a warp at a time) that covers the
@@ -450,7 +457,9 @@ class StableNeoHookean3D final : public FEM3DConstitution
             info.gradients_added_directly();
             return;
         }
-        auto k = StableNeoHookean3D_do_compute_gradient_hessian_kernel;
+        auto k = engine().is_backward() ?
+                     StableNeoHookean3D_do_compute_gradient_hessian_kernel<false> :
+                     StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
         if(n > 0)
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
@@ -470,4 +479,11 @@ class StableNeoHookean3D final : public FEM3DConstitution
 };
 
 REGISTER_SIM_SYSTEM(StableNeoHookean3D);
+
+class DiffStableNeoHookean3D final : public TetDiffReporter<StableNeoHookean3D>
+{
+  public:
+    using TetDiffReporter::TetDiffReporter;
+};
+REGISTER_SIM_SYSTEM(DiffStableNeoHookean3D);
 }  // namespace uipc::backend::cuda

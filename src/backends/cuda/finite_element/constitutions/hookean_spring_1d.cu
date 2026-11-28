@@ -38,6 +38,81 @@ namespace uipc::backend::cuda
 {
 namespace
 {
+    using namespace cuda_tool;
+    namespace NS = sym::hookean_spring_1d;
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3>
+    __global__ void HookeanSpring1d_diff_k0_kernel(int      count,
+                                                   Capture0 parameters,
+                                                   Capture1 edge_indices,
+                                                   Capture2 kappas,
+                                                   Capture3 diff_parm_indices)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        // Get the data from the parameters and update the kappa
+        auto& kappa = kappas(edge_indices(I));
+        kappa       = parameters(diff_parm_indices(I));
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10, typename Capture11>
+    __global__ void HookeanSpring1d_diff_k1_kernel(int       count,
+                                                   Capture0  diff_parm_indices,
+                                                   Capture1  edge_indices,
+                                                   Capture2  pGpP,
+                                                   Capture3  kappas,
+                                                   Capture4  rest_lengths,
+                                                   Capture5  thicknesses,
+                                                   Capture6  indices,
+                                                   Capture7  xs,
+                                                   Capture8  x_bars,
+                                                   Capture9  is_fixed,
+                                                   Capture10 dt,
+                                                   Capture11 Pi)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        auto edge_index = edge_indices(I);
+        auto parm_index = diff_parm_indices(I);
+
+        Vector6  X;
+        Vector2i idx = indices(edge_index);
+        for(int k = 0; k < 2; ++k)
+            X.template segment<3>(3 * k) = xs(idx(k));
+
+        Float L0 = rest_lengths(edge_index);
+        Float r  = edge_thickness(thicknesses(idx(0)), thicknesses(idx(1)));
+
+        Float kappa = kappas(edge_index);
+
+        Float Vdt2 = L0 * r * r * Pi * dt * dt;
+
+        Vector6 pGpk;
+        NS::pGpk(pGpk, kappa, X, L0);
+        pGpk *= Vdt2;
+
+        Vector2i ignore = {is_fixed(idx(0)), is_fixed(idx(1))};
+
+        zero_out(pGpk, ignore);
+
+        // cout << "pGpk: " << pGpk.transpose().eval() << "\n";
+
+        for(int k = 0; k < 2; ++k)
+        {
+            auto vI = idx(k);  // 3 dof per vertex
+            auto J  = parm_index;
+
+            pGpP(I * 2 + k).write(vI, J, pGpk.template segment<3>(3 * k));
+        }
+    }
+
+}  // namespace
+
+namespace
+{
     namespace NS = sym::hookean_spring_1d;
 
     constexpr SizeT StencilSize     = 2;
@@ -215,5 +290,146 @@ class HookeanSpring1D final : public Codim1DConstitution
     }
 };
 
+class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
+{
+  public:
+    using Base = Codim1DConstitutionDiffParmReporter;
+    using Base::Base;
+
+    virtual U64 get_uid() const noexcept override { return 12ull; }
+
+    virtual void do_build(BuildInfo& info) override {}
+
+    vector<IndexT> h_diff_parm_indices;
+    vector<IndexT> h_edge_indices;
+
+    cuda_tool::DeviceBuffer<IndexT> diff_parm_indices;  // I -> diff_parm_index
+    cuda_tool::DeviceBuffer<IndexT> edge_indices;       // I -> edge_index
+
+
+    HookeanSpring1D& constitution() noexcept
+    {
+        return dynamic_cast<HookeanSpring1D&>(Base::constitution());
+    }
+
+    virtual void do_init(FiniteElementMethod::FilteredInfo& info) override
+    {
+        using ForEachInfo = FiniteElementMethod::ForEachInfo;
+
+        auto geo_slots = world().scene().geometries();
+
+        auto prim_count = info.primitive_count();
+
+
+        h_diff_parm_indices.reserve(prim_count);
+        h_edge_indices.reserve(prim_count);
+
+        info.for_each(
+            geo_slots,
+            [](geometry::SimplicialComplex& sc) -> auto
+            {
+                auto diff_kappa = sc.edges().find<IndexT>("diff/kappa");
+                return diff_kappa ? diff_kappa->view() : span<const IndexT>{};
+            },
+            [&](const ForEachInfo& I, IndexT diff_kappa)
+            {
+                if(diff_kappa >= 0)
+                {
+                    h_diff_parm_indices.push_back(diff_kappa);
+                    h_edge_indices.push_back(I.global_index());
+                }
+            });
+
+        h_diff_parm_indices.shrink_to_fit();
+        h_edge_indices.shrink_to_fit();
+
+        diff_parm_indices.resize(h_diff_parm_indices.size());
+        diff_parm_indices.view().copy_from(h_diff_parm_indices.data());
+
+        edge_indices.resize(h_edge_indices.size());
+        edge_indices.view().copy_from(h_edge_indices.data());
+    }
+
+    virtual void do_update(DiffParmUpdateInfo& info) override
+    {
+        using namespace cuda_tool;
+
+        {
+            const int task_count = static_cast<int>(diff_parm_indices.size());
+            if(task_count > 0)
+            {
+                auto kernel = HookeanSpring1d_diff_k0_kernel<
+                    std::decay_t<decltype(info.parameters().viewer())>,
+                    std::decay_t<decltype(edge_indices.cviewer())>,
+                    std::decay_t<decltype(constitution().kappas.viewer())>,
+                    std::decay_t<decltype(diff_parm_indices.cviewer())>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    info.parameters().viewer(),
+                    edge_indices.cviewer(),
+                    constitution().kappas.viewer(),
+                    diff_parm_indices.cviewer());
+            }
+        }
+    }
+
+
+    virtual void do_report_extent(DiffParmExtentInfo& info) override
+    {
+        // every kappa related to 2 vertices, pGpkappa is 2 matrix3x3
+        auto stencil_dim   = 2;
+        auto parm_count    = diff_parm_indices.size();
+        auto triplet_count = stencil_dim * parm_count;
+
+        info.triplet_count(triplet_count);
+    }
+
+    virtual void do_assemble(DiffParmInfo& info) override
+    {
+        using namespace cuda_tool;
+        namespace NS = sym::hookean_spring_1d;
+
+        auto pGpP = info.pGpP();
+
+        auto N = diff_parm_indices.size();
+
+        {
+            const int task_count = static_cast<int>(N);
+            if(task_count > 0)
+            {
+                auto kernel = HookeanSpring1d_diff_k1_kernel<
+                    std::decay_t<decltype(diff_parm_indices.cviewer())>,
+                    std::decay_t<decltype(edge_indices.cviewer())>,
+                    std::decay_t<decltype(pGpP.viewer())>,
+                    std::decay_t<decltype(constitution().kappas.viewer())>,
+                    std::decay_t<decltype(info.rest_lengths().viewer())>,
+                    std::decay_t<decltype(info.thicknesses().viewer())>,
+                    std::decay_t<decltype(info.indices().viewer())>,
+                    std::decay_t<decltype(info.xs().viewer())>,
+                    std::decay_t<decltype(info.x_bars().viewer())>,
+                    std::decay_t<decltype(info.is_fixed().viewer())>,
+                    std::decay_t<decltype(info.dt())>,
+                    std::decay_t<decltype(std::numbers::pi)>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    diff_parm_indices.cviewer(),
+                    edge_indices.cviewer(),
+                    pGpP.viewer(),
+                    constitution().kappas.viewer(),
+                    info.rest_lengths().viewer(),
+                    info.thicknesses().viewer(),
+                    info.indices().viewer(),
+                    info.xs().viewer(),
+                    info.x_bars().viewer(),
+                    info.is_fixed().viewer(),
+                    info.dt(),
+                    std::numbers::pi);
+            }
+        }
+    }
+};
+
 REGISTER_SIM_SYSTEM(HookeanSpring1D);
+
+REGISTER_SIM_SYSTEM(DiffHookeanSpring1D);
 }  // namespace uipc::backend::cuda

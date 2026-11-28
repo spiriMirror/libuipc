@@ -6,6 +6,7 @@
 #include <pyuipc/constitution/particle.h>
 #include <pyuipc/constitution/hookean_spring.h>
 #include <pyuipc/constitution/neo_hookean_shell.h>
+#include <pyuipc/constitution/linear_elastic_shell.h>
 #include <pyuipc/constitution/strain_limiting_baraff_witkin.h>
 #include <pyuipc/constitution/stable_neo_hookean.h>
 #include <pyuipc/constitution/affine_body_constitution.h>
@@ -72,6 +73,7 @@ PyModule::PyModule(py::module& m)
     PyParticle{m};
     PyHookeanSpring{m};
     PyNeoHookeanShell{m};
+    PyLinearElasticShell{m};
     PyStrainLimitingBaraffWitkinShell{m};
     PyStableNeoHookean{m};
     PyARAP{m};

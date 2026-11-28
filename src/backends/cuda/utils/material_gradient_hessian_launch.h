@@ -37,6 +37,7 @@ struct BendingGradientHessianLaunchInfo
     bool                                   gradient_only = false;
     cuda_tool::BufferView<Float>           yield_stresses;
     cudaStream_t                           stream = nullptr;  // every launch
+    bool                                   project_hessian = true;
 };
 UIPC_BACKEND_API void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessianLaunchInfo&);
 UIPC_BACKEND_API void launch_stress_plastic_bending_gradient_hessian(const BendingGradientHessianLaunchInfo&);
@@ -54,6 +55,7 @@ struct NeoHookeanShellGradientHessianLaunchInfo
     Float                                  dt            = 0;
     bool                                   gradient_only = false;
     cudaStream_t                           stream = nullptr;  // every launch
+    bool                                   project_hessian = true;
 };
 UIPC_BACKEND_API void launch_neo_hookean_shell_gradient_hessian(const NeoHookeanShellGradientHessianLaunchInfo&);
 
@@ -64,9 +66,10 @@ struct OrthoPotentialGradientHessianLaunchInfo
     cuda_tool::BufferView<Vector12>    gradients;
     cuda_tool::BufferView<Matrix12x12> hessians;
     cuda_tool::CBufferView<Float>      kappas;
-    Float                              dt            = 0;
-    bool                               gradient_only = false;
-    cudaStream_t                       stream        = nullptr;
+    Float                              dt              = 0;
+    bool                               gradient_only   = false;
+    cudaStream_t                       stream          = nullptr;
+    bool                               project_hessian = true;
 };
 UIPC_BACKEND_API void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessianLaunchInfo&);
 }  // namespace uipc::backend::cuda
