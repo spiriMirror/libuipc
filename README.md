@@ -54,11 +54,7 @@ libuipc is organized in three layers: a friendly scene API on top, a reusable si
 
 ## News
 
-**2026-11-29**: **Libuipc v1.0 is done！** Libuipc simulates rigid and
-deformable bodies, including cloth and rods, in one GPU solver with frictional
-contact and articulated joints. Its differentiable CUDA backend supports
-optimization of rest shapes, material properties, friction coefficients,
-initial states, and joint controls through PyTorch, NumPy, or native C++.
+![2026-11-29: Libuipc v1.0 is done！ Libuipc simulates rigid and deformable bodies, including cloth and rods, in one GPU solver with frictional contact and articulated joints. Its differentiable CUDA backend supports optimization of rest shapes, material properties, friction coefficients, initial states, and joint controls through PyTorch, NumPy, or native C++.](docs/media/readme-v1-news.svg)
 
 **2026-11-24**: Many thanks to [NVIDIA](https://www.nvidia.cn/) for contributing the CUDA optimizations in PRs #512–#517. Their work substantially improved libuipc’s end-to-end simulation performance.
 

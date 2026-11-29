@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="98" viewBox="0 0 760 98">
+  <title>Libuipc v1.0 is done！</title>
+  <style>
+    text { fill: #cf222e; font-family: system-ui, "Segoe UI", Arial, sans-serif; font-size: 16px; }
+    @media (prefers-color-scheme: dark) { text { fill: #ff7b72; } }
+  </style>
+  <text x="2" y="17"><tspan font-weight="700">2026-11-29: Libuipc v1.0 is done！</tspan> Libuipc simulates rigid and deformable bodies,</text>
+  <text x="2" y="41">including cloth and rods, in one GPU solver with frictional contact and articulated joints.</text>
+  <text x="2" y="65">Its differentiable CUDA backend supports optimization of rest shapes, material properties,</text>
+  <text x="2" y="89">friction coefficients, initial states, and joint controls through PyTorch, NumPy, or native C++.</text>
+</svg>
