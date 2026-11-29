@@ -23,6 +23,7 @@ We are **actively** developing Libuipc. Feedback and contributions are welcome!
   - [Table of Contents](#table-of-contents)
   - [What is libuipc?](#what-is-libuipc)
     - [Why libuipc](#why-libuipc)
+  - [News](#news)
   - [Catalogue](#catalogue)
     - [Stiff-GIPC Benchmark Suite (46–51)](#stiff-gipc-benchmark-suite-4651)
     - [Robotics](#robotics)
@@ -33,7 +34,6 @@ We are **actively** developing Libuipc. Feedback and contributions are welcome!
     - [From Source](#from-source)
   - [Quick Start (Python)](#quick-start-python)
   - [Contributing \& Support](#contributing--support)
-  - [News](#news)
   - [License \& Acknowledgments](#license--acknowledgments)
   - [Citation](#citation)
 
@@ -51,6 +51,30 @@ libuipc is organized in three layers: a friendly scene API on top, a reusable si
 - **Fast & Robust**: Libuipc is designed to run fully in parallel on the GPU, achieving high performance and enabling large-scale simulations. It features a robust and accurate frictional contact model that effectively handles complex frictional scenarios without penetration.
 - **High Flexibility**: Libuipc provides APIs in both Python and C++ and supports both Linux and Windows systems.
 - **Differentiable simulation**: This source tree computes first-order gradients through coupled FEM and affine-body simulations on CUDA. Optimize rest shapes, material parameters, initial states or joint controls using [PyTorch](docs/tutorial/differentiable_simulation.md) or the [native C++ and NumPy interfaces](docs/tutorial/differentiable_native.md).
+
+## News
+
+**2026-11-29**: **Libuipc v1.0 is done！** Libuipc simulates rigid and
+deformable bodies, including cloth and rods, in one GPU solver with frictional
+contact and articulated joints. Its differentiable CUDA backend supports
+optimization of rest shapes, material properties, friction coefficients,
+initial states, and joint controls through PyTorch, NumPy, or native C++.
+
+**2026-11-24**: Many thanks to [NVIDIA](https://www.nvidia.cn/) for contributing the CUDA optimizations in PRs #512–#517. Their work substantially improved libuipc’s end-to-end simulation performance.
+
+**2026-8-24**: We preliminarily optimized the CUDA backend, improving the framework's simulation performance across the board — and **Libuipc v1.0 will be ready soon**!
+
+**2026-3-29**: Thanks [Genesis AI](https://genesis-embodied-ai.github.io/) for contributing [AL-IPC](https://simulation-intelligence.github.io/barrier-free/) (Augmented Lagrangian IPC) integration, a Minimal Coordinate Articulated Joint System (ExternalArticulationConstraint) for affine bodies, and the CIBuildWheel cross-platform PyPI packaging pipeline.
+
+**2026-2-13**: [Cursor](https://www.cursor.com/) AI-assisted development support — see `.cursor/` for built-in commands and rules.
+
+**2026-2-7**: `pip install pyuipc` on PyPI (Win/Linux, Python 3.10–3.13, CUDA 12.8).
+
+**2025-11-01**: The prototype implementation of Libuipc was open-sourced ([Stiff-GIPC](https://github.com/KemengHuang/Stiff-GIPC)) as our performance benchmark reference.
+
+**2025-5-23**: [StiffGIPC](https://dl.acm.org/doi/10.1145/3735126) presented at SIGGRAPH 2025.
+
+**2024-11-25**: Libuipc v0.9.0 (Alpha) published — feedback welcome via [Issues](https://github.com/spiriMirror/libuipc/issues) and [PRs](https://github.com/spiriMirror/libuipc/pulls)!
 
 ## Catalogue
 
@@ -197,24 +221,6 @@ Reference](https://spirimirror.github.io/libuipc-doc/specification/scene_config/
 - **Bugs & features**: file an [Issue](https://github.com/spiriMirror/libuipc/issues); questions and ideas go to [Discussions](https://github.com/spiriMirror/libuipc/discussions).
 - **Pull requests** are welcome — CI runs the full simulation suite, please keep it green.
 - **For maintainers**: `.cursor/` holds AI-assisted build/test/commit/PR commands and style rules; `agent_docs/` documents the architecture.
-
-## News
-
-**2026-11-24**: Many thanks to [NVIDIA](https://www.nvidia.cn/) for contributing the CUDA optimizations in PRs #512–#517. Their work substantially improved libuipc’s end-to-end simulation performance.
-
-**2026-8-24**: We preliminarily optimized the CUDA backend, improving the framework's simulation performance across the board — and **Libuipc v1.0 will be ready soon**!
-
-**2026-3-29**: Thanks [Genesis AI](https://genesis-embodied-ai.github.io/) for contributing [AL-IPC](https://simulation-intelligence.github.io/barrier-free/) (Augmented Lagrangian IPC) integration, a Minimal Coordinate Articulated Joint System (ExternalArticulationConstraint) for affine bodies, and the CIBuildWheel cross-platform PyPI packaging pipeline.
-
-**2026-2-13**: [Cursor](https://www.cursor.com/) AI-assisted development support — see `.cursor/` for built-in commands and rules.
-
-**2026-2-7**: `pip install pyuipc` on PyPI (Win/Linux, Python 3.10–3.13, CUDA 12.8).
-
-**2025-11-01**: The prototype implementation of Libuipc was open-sourced ([Stiff-GIPC](https://github.com/KemengHuang/Stiff-GIPC)) as our performance benchmark reference.
-
-**2025-5-23**: [StiffGIPC](https://dl.acm.org/doi/10.1145/3735126) presented at SIGGRAPH 2025.
-
-**2024-11-25**: Libuipc v0.9.0 (Alpha) published — feedback welcome via [Issues](https://github.com/spiriMirror/libuipc/issues) and [PRs](https://github.com/spiriMirror/libuipc/pulls)!
 
 ## License & Acknowledgments
 
