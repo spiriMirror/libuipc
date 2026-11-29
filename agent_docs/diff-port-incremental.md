@@ -133,3 +133,19 @@ matched the upstream baseline. Direct density/thickness and the
 section-dependent rest mass of affine shells and rods require additional
 forward data and derivative paths; do not treat the closed-solid mass
 formulas as a substitute.
+
+### Unsupported bindings
+
+Native CUDA initialization checks selected `diff/` input rows against the
+model and collection rules in `src/backends/cuda/diff_sim/binding_support.cpp`
+and its FEM/ABD rule headers. A typed binding to an existing attribute is
+not sufficient. Multiple fields sharing a parameter index are checked
+independently. Index rows copied to unused geometry by `create(mesh)`
+are accepted if the used side supports the same row; selected rest
+positions are always validated as reference geometry.
+
+`python/tests/test_diff_unsupported_bindings.py` covers the diagnostic
+location, unsupported fields and types of model, shared indices, and
+valid controls. Extend the support rules and these tests when adding a
+new derivative. Do not classify valid currently inactive contributions
+as unsupported.

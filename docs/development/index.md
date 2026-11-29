@@ -29,5 +29,9 @@ Keep derivative-only work out of ordinary forward runs. A new binding is
 not complete until a local derivative check and an end-to-end finite
 difference on converged trajectories agree with the adjoint.
 
-Use the [parameter binding reference](../specification/differentiable_parameters.md)
-to document model-specific inputs and limits.
+Register each differentiable input in the CUDA binding support rules under
+`src/backends/cuda/diff_sim/`. Match its constitution, collection, and
+current/rest side. Add a validation test for a supported input and for a
+similar but unsupported selection. Use the
+[parameter binding reference](../specification/differentiable_parameters.md)
+to document the inputs and limits.

@@ -257,7 +257,8 @@ void ABDDiffSimManager::Impl::init(backend::WorldVisitor& world)
 
             // 3. Record the triangles or tetrahedra
             UIPC_ASSERT_THROW(sc.dim() == 2 && geometry::is_trimesh_closed(sc),
-                              "Affine rest derivatives require a closed triangular volume boundary");
+                              "Unsupported differentiable binding `diff/position` on geometry {} rest collection `vertices`: affine rest derivatives require a closed triangular volume boundary.",
+                              rest_geo_slots[geo_info.geo_slot_index]->id());
             if(sc.dim() == 2)  // record the triangles
             {
                 const auto raw_faces = sc.triangles().topo().view();
@@ -288,7 +289,8 @@ void ABDDiffSimManager::Impl::init(backend::WorldVisitor& world)
                                                  reference_matrix.cwiseAbs().maxCoeff());
                     UIPC_ASSERT_THROW(
                         scale > 0 && (actual - reference_matrix).cwiseAbs().maxCoeff() <= 1e-9 * scale,
-                        "Rest-shape mass updates require geometry-derived mass; explicit/proxy mass differs on body {}",
+                        "Unsupported differentiable binding `diff/position` on geometry {} rest collection `vertices`: rest-shape mass updates require geometry-derived mass; explicit/proxy mass differs on body {}.",
+                        rest_geo_slots[geo_info.geo_slot_index]->id(),
                         body);
                     const Float volume =
                         affine_body_dynamics->m_impl.h_body_id_to_volume[body];

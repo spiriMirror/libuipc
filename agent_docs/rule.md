@@ -172,6 +172,10 @@ record it here in the same commit.**
   support. Add local derivative checks and at least one end-to-end
   finite-difference test on converged forward trajectories before declaring
   support.
+- CUDA initialization must reject unsupported selected `diff/` bindings.
+  Keep the model-specific support rules in `src/backends/cuda/diff_sim/`
+  aligned with the derivative implementation. A valid binding with no
+  selected components or a legitimate zero gradient must not be rejected.
 
 ## Task-scoped (recorded for context, not general policy)
 

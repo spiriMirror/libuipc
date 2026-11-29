@@ -24,7 +24,22 @@ selector address simulation outputs in a separate coordinate system.
 The native adjoint needs a derivative implementation for the selected field
 and constitution. The table lists the parameter families covered by the
 CUDA trajectory tests. Adding a matching `diff/` attribute establishes a
-value binding. Derivative support depends on the model.
+value binding. Derivative support also depends on the model, the attribute
+collection (such as vertices or edges), and whether the field belongs to the
+current or rest geometry.
+
+When differentiable simulation is enabled, CUDA rejects a selected
+unsupported binding during `world.init(scene)`. The error names the
+`diff/` attribute and its location. For example, a selected
+`diff/thickness` now raises an error rather than returning zero. A
+well-formed binding with all indices set to `-1` selects nothing. An
+identical index row copied from the current geometry to the rest geometry,
+or vice versa, is allowed when one side has the intended derivative.
+An explicitly selected rest vertex position is always checked as a
+reference-geometry input, even if it shares the current-position binding.
+Each distinct selected field must be supported even if several fields share
+one physical parameter index. A supported binding may still return zero
+when the selected output is insensitive to it.
 
 | Quantity | Attribute collection and binding | Interpretation |
 | --- | --- | --- |

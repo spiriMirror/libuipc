@@ -2,7 +2,7 @@ local components = {
     runtime = {
         "*.cpp",
         "animator/**.cu",
-        "diff_sim/**.cu",
+        "diff_sim/**.cu", "diff_sim/**.cpp",
         "engine/**.cu",
         "external_force/**.cu",
         "global_geometry/**.cu",

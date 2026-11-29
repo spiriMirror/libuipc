@@ -13,6 +13,7 @@
 #include <linear_system/global_linear_system.h>
 #include <diff_sim/global_adjoint_method_replayer.h>
 #include <diff_sim/initial_state_diff.h>
+#include <diff_sim/binding_support.h>
 #include <affine_body/affine_body_dynamics.h>
 #include <finite_element/finite_element_method.h>
 #include <global_geometry/global_body_manager.h>
@@ -158,6 +159,10 @@ void SimEngine::do_init(InitInfo& info)
 {
     try
     {
+        auto scene = world().scene();
+        if(scene.config().find<IndexT>("diff_sim/enable")->view()[0])
+            validate_differentiable_bindings(scene);
+
         // 1. Build all the systems and their dependencies
         m_state = SimEngineState::BuildSystems;
         build();
