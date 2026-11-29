@@ -50,7 +50,7 @@ libuipc is organized in three layers: a friendly scene API on top, a reusable si
 - **Easy & Powerful**: Libuipc provides an intuitive and unified way to create and access vivid simulation scenes. It supports a variety of object types, including threads, cloth, shells, soft bodies, rigid bodies and fluids (coming soon), and constraints can be added with ease.
 - **Fast & Robust**: Libuipc is designed to run fully in parallel on the GPU, achieving high performance and enabling large-scale simulations. It features a robust and accurate frictional contact model that effectively handles complex frictional scenarios without penetration.
 - **High Flexibility**: Libuipc provides APIs in both Python and C++ and supports both Linux and Windows systems.
-- **Differentiable simulation**: This source tree computes first-order gradients through coupled FEM and affine-body simulations on CUDA. Optimize rest shapes, material parameters, initial states or joint controls using [PyTorch](docs/tutorial/differentiable_simulation.md) or the [native C++ and NumPy interfaces](docs/tutorial/differentiable_native.md).
+- **Differentiable simulation**: libuipc computes parameter gradients efficiently on the GPU and supports the optimization of rest shapes, material parameters, initial states, and joint controls using [PyTorch](docs/tutorial/differentiable_simulation.md) or the [native C++ and NumPy interfaces](docs/tutorial/differentiable_native.md).
 
 ## News
 
