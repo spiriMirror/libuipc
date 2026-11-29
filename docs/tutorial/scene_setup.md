@@ -24,6 +24,12 @@ The important boundary is step 10. Backend systems discover constitutions,
 copy topology, compute rest-state data, and cache configuration during
 `world.init(scene)`. Finish initial scene construction before that call.
 
+For a differentiable run, also register the physical parameters and their
+`diff/` attributes before initialization. Read the output DoF offsets and
+construct the PyTorch simulation module **after** initialization, at frame
+zero. The [PyTorch tutorial](differentiable_simulation.md) shows both steps.
+An ordinary forward scene needs neither.
+
 === "C++"
 
     ```cpp

@@ -20,6 +20,7 @@ void FiniteElementMethod::_for_each(span<const GeoInfo>             geo_infos,
 
         if constexpr(std::is_invocable_v<ForEachGeometry, const ForEachInfo&, geometry::SimplicialComplex&>)
         {
+            foreach_info.m_geo_info = &geo_info;
             for_every_geometry(foreach_info, *sc);
             ++foreach_info.m_global_index;
         }
@@ -92,5 +93,13 @@ void FiniteElementMethod::FilteredInfo::for_each(span<S<geometry::GeometrySlot>>
                                             geo_slots,
                                             std::forward<ViewGetter>(view_getter),
                                             std::forward<ForEach>(for_each_action));
+}
+
+template <typename ForEachGeometry>
+void FiniteElementMethod::FilteredInfo::for_each(span<S<geometry::GeometrySlot>> geo_slots,
+                                                 ForEachGeometry&& for_each) const
+{
+    FiniteElementMethod::template _for_each(
+        geo_infos(), geo_slots, std::forward<ForEachGeometry>(for_each));
 }
 }  // namespace uipc::backend::cuda

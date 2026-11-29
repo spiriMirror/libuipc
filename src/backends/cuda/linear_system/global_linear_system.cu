@@ -52,6 +52,72 @@
 
 namespace uipc::backend::cuda
 {
+namespace
+{
+    __global__ void GlobalLinearSystem_select_dofs_kernel(
+        cuda_tool::BufferView<Float>       selected,
+        cuda_tool::CBufferView<IndexT>     indices,
+        cuda_tool::CDenseVectorView<Float> state)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= indices.size())
+            return;
+        const auto index = indices(i);
+        UIPC_KERNEL_ASSERT(index >= 0 && index < state.size(),
+                           "Selected DoF %d is outside [0, %d)",
+                           index,
+                           state.size());
+        selected(i) = state(index);
+    }
+}  // namespace
+
+void GlobalLinearSystem::collect_dofs(cuda_tool::BufferView<Float>   selected,
+                                      cuda_tool::CBufferView<IndexT> indices)
+{
+    UIPC_ASSERT(selected.size() == indices.size(), "Selected DoF size mismatch");
+    m_impl.selected_state.resize(m_impl.x.size());
+    const auto offsets = m_impl.diag_dof_offsets_counts.offsets();
+    const auto counts  = m_impl.diag_dof_offsets_counts.counts();
+    for(auto&& [i, subsystem] : enumerate(m_impl.diag_subsystems.view()))
+    {
+        CurrentDofInfo info;
+        info.m_dofs = m_impl.selected_state.view().subview(offsets[i], counts[i]);
+        subsystem->report_dofs(info);
+    }
+    if(indices.size())
+    {
+        auto kernel = GlobalLinearSystem_select_dofs_kernel;
+        kernel<<<cuda_tool::best_grid_dim(indices.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
+            selected, indices, m_impl.selected_state.cview());
+    }
+}
+
+void GlobalLinearSystem::prepare_adjoint_system()
+{
+    m_impl.build_linear_system();
+}
+
+void GlobalLinearSystem::solve_adjoint_variable(cuda_tool::DenseVectorView<Float> lambda,
+                                                cuda_tool::CDenseVectorView<Float> rhs)
+{
+    UIPC_ASSERT(lambda.size() == dof_count() && rhs.size() == dof_count(),
+                "Adjoint dimensions do not match the current frame");
+    if(m_impl.empty_system)
+        return;
+    UIPC_ASSERT(m_impl.iterative_solver, "An iterative solver is required for adjoints");
+    SolvingInfo info{&m_impl};
+    info.m_b           = rhs;
+    info.m_x           = lambda;
+    const auto& config = world().scene().config();
+    info.m_tolerance_override =
+        config.find<Float>("diff_sim/linear_system/tol_rate")->view()[0];
+    info.m_iteration_limit_override =
+        config.find<IndexT>("diff_sim/linear_system/max_iter")->view()[0];
+    info.m_graph_mode_override =
+        config.find<IndexT>("diff_sim/linear_system/use_cuda_graph")->view()[0];
+    m_impl.iterative_solver->solve(info);
+}
+
 REGISTER_SIM_SYSTEM(GlobalLinearSystem);
 
 GlobalLinearSystem::~GlobalLinearSystem()

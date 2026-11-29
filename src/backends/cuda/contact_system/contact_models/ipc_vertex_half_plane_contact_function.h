@@ -84,7 +84,7 @@ namespace sym::ipc_vertex_half_contact
         using namespace codim_ipc_contact;
 
         Vector3 trial = Vector3::UnitX();
-        if(N.dot(trial) > 0.9)
+        if(std::abs(N.dot(trial)) > 0.9)
         {
             trial = Vector3::UnitZ();
             e1    = trial.cross(N).normalized();
@@ -167,12 +167,12 @@ namespace sym::ipc_vertex_half_contact
         H = J.transpose() * H2x2 * J;
     }
 
-    inline __device__ void PH_friction_gradient(Vector3&   G,
-                                                Float      kappa,
-                                                Float      d_hat,
-                                                Float      thickness,
-                                                Float      mu,
-                                                Float      eps_vh,
+    inline __device__ void PH_friction_gradient(Vector3&       G,
+                                                Float          kappa,
+                                                Float          d_hat,
+                                                Float          thickness,
+                                                Float          mu,
+                                                Float          eps_vh,
                                                 const Vector3& prev_v,
                                                 const Vector3& v,
                                                 const Vector3& P,
@@ -199,6 +199,68 @@ namespace sym::ipc_vertex_half_contact
         dTRdx(J, v, prev_v, e1, e2);
 
         G = J.transpose() * G2;
+    }
+
+    inline __device__ void PH_friction_pGpkappa_pGpmu(Vector3&       pGpkappa,
+                                                      Vector3&       pGpmu,
+                                                      Float          kappa,
+                                                      Float          mu,
+                                                      const Vector3& prev_x,
+                                                      const Vector3& x,
+                                                      const Vector3& P,
+                                                      const Vector3& N,
+                                                      Float          d_hat,
+                                                      Float          thickness,
+                                                      Float          eps_vh)
+    {
+        namespace CIC = codim_ipc_contact;
+        Vector2 dfdmu;
+        Vector3 dx = x - prev_x;
+        Vector3 e1, e2;
+        compute_tan_basis(e1, e2, N);
+
+        Float D;
+        HalfPlaneD(D, prev_x, P, N);
+
+
+        Matrix<Float, 2, 3> T;
+        T.row(0)    = e1.transpose();
+        T.row(1)    = e2.transpose();
+        Vector2 tau = T * dx;
+
+        Vector2 pGpkappa2, pGpmu2;
+        CIC::d_friction_gradient_d_kappa_mu(
+            pGpkappa2, pGpmu2, kappa, mu, tau, eps_vh, d_hat, thickness, D);
+
+        pGpkappa = pGpkappa2.transpose() * T;
+        pGpmu    = pGpmu2.transpose() * T;
+    }
+
+    inline __device__ void PH_barrier_pGpkappa(Vector3&       pGpkappa,
+                                               Float          kappa,
+                                               const Vector3& x,
+                                               const Vector3& P,
+                                               const Vector3& N,
+                                               Float          d_hat,
+                                               Float          thickness)
+    {
+        namespace CIC = codim_ipc_contact;
+
+        Float D;
+        HalfPlaneD(D, x, P, N);
+        Vector3 dDdx;
+        dHalfPlaneDdx(dDdx, x, P, N);
+
+        //tex:
+        //$$
+        //G = \frac{\partial(\kappa B)} {\partial x} = \kappa \frac{\partial B} {\partial x}
+        //$$
+        //
+        //$$
+        //\frac{\partial G}{\partial \kappa} = \frac{\partial B}{\partial x} = (\frac{\partial B}{\partial D}) \frac{\partial D}{\partial x}
+        //$$
+        Float dBdD = CIC::d_KappaBarrierGradient_d_kappa(D, d_hat, thickness);
+        pGpkappa   = dBdD * dDdx;
     }
 }  // namespace sym::ipc_vertex_half_contact
 }  // namespace uipc::backend::cuda

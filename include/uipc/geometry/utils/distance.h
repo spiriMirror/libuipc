@@ -4,6 +4,9 @@
 
 namespace uipc::geometry
 {
+/// Normalize a finite, nonzero half-plane normal, independent of its scale.
+Vector3 UIPC_GEOMETRY_API unit_halfplane_normal(const Vector3& normal);
+
 /**
  * @brief Compute the distance between a half-plane (P, N) and a vertex V (with thickness V_thickness).
  * 

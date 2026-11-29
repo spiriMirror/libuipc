@@ -35,6 +35,8 @@ class TimeIntegratorManager final : public SimSystem
       public:
         SimSystemSlotCollection<TimeIntegrator> time_integrators;
         S<const geometry::AttributeSlot<Float>> dt_attr;
+        Float                                   initial_dt = 0;
+        bool                                    uses_bdf2  = false;
     };
 
   private:
@@ -42,6 +44,8 @@ class TimeIntegratorManager final : public SimSystem
     virtual void do_build() override;
     void         init();
 
+    void validate_time_step() const;
+    bool matches_checkpoint(const Json& metadata) const;
     void predict_dof();
     void update_state();
 

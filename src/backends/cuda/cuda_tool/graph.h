@@ -164,8 +164,10 @@ class GraphCapture
         reset_graph();
 
         cudaError_t err = details::create_blocking_stream(m_capture_stream);
-        if(err == cudaSuccess)
-            err = cudaStreamBeginCapture(m_capture_stream, cudaStreamCaptureModeThreadLocal);
+        if(err != cudaSuccess)
+            return fail(Result::BeginCaptureFailed);
+
+        err = cudaStreamBeginCapture(m_capture_stream, cudaStreamCaptureModeThreadLocal);
         if(err != cudaSuccess)
         {
             cudaGetLastError();
@@ -272,7 +274,9 @@ class GraphCapture
     // per-thread default stream) explicitly before replay.
     cudaError_t launch_sync()
     {
-        cudaError_t err = details::create_blocking_stream(m_launch_stream);
+        if(!ready())
+            return cudaErrorInvalidResourceHandle;
+        auto err = details::create_blocking_stream(m_launch_stream);
         if(err == cudaSuccess)
             err = launch(m_launch_stream);
         return err == cudaSuccess ? cudaStreamSynchronize(m_launch_stream) : err;
@@ -510,7 +514,9 @@ class GraphWhile
     // the host does not.
     cudaError_t launch()
     {
-        cudaError_t err = details::create_blocking_stream(m_launch_stream);
+        if(!ready())
+            return cudaErrorInvalidResourceHandle;
+        const auto err = details::create_blocking_stream(m_launch_stream);
         return err == cudaSuccess ? cudaGraphLaunch(m_exec, m_launch_stream) : err;
     }
 

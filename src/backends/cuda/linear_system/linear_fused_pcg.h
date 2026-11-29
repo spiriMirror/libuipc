@@ -153,6 +153,7 @@ class LinearFusedPCG : public IterativeSolver
     SizeT                               m_while_n                 = 0;
     SizeT                               m_while_max_iter          = 0;
     SizeT                               m_while_layout_generation = 0;
+    Float                               m_while_tolerance         = 0;
     bool while_key_matches(cuda_tool::DenseVectorView<Float>  x,
                            cuda_tool::CDenseVectorView<Float> b,
                            SizeT                              max_iter) const;

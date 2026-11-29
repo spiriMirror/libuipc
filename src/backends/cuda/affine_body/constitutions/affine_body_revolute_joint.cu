@@ -40,6 +40,10 @@
 #include <affine_body/utils.h>
 #include <affine_body/affine_body_external_force_reporter.h>
 #include <joint_dof_system/joint_dof_reporter.h>
+#include <affine_body/joint_index_mapping.h>
+#include <affine_body/frame_control.h>
+#include <affine_body/joint_adjoint_replayer.h>
+#include <sim_engine.h>
 #include <cuda_tool/cuda_tool.h>
 
 
@@ -190,6 +194,7 @@ namespace
         DVA.segment<StencilSize>(StencilSize * I).write(bids, G24);
     }
 
+    template <bool ProjectHessian>
     __global__ void affine_body_revolute_joint_compute_gradient_hessian_k2_kernel(
         cuda_tool::CBufferView<Vector2i>            body_ids,
         cuda_tool::CBufferView<Vector12>            rest_positions,
@@ -221,7 +226,7 @@ namespace
         // replayed while K is unchanged; do_init, the only writer of the rest
         // positions, clears the cache.
         Matrix24x24 H24;
-        if(cached_Ks(I) == K)
+        if(ProjectHessian && cached_Ks(I) == K)
         {
             H24 = cached_hessians(I);
         }
@@ -237,13 +242,17 @@ namespace
             // Fill Body Hessian
             Matrix6x6 ddEddF;
             RJ::ddEaxisddFaxis<Float>(ddEddF, K, F);
-            make_spd(ddEddF);
+            if constexpr(ProjectHessian)
+                make_spd(ddEddF);
 
             // Map Hessian back to ABD space: H24 = J^T * ddEddF * J
             RJ::JaxisT_Haxis_Jaxis<Float>(H24, ddEddF, qi0_bar, qi1_bar, qj0_bar, qj1_bar);
 
-            cached_hessians(I) = H24;
-            cached_Ks(I)       = K;
+            if constexpr(ProjectHessian)
+            {
+                cached_hessians(I) = H24;
+                cached_Ks(I)       = K;
+            }
         }
 
         TripletMatrixAssembler TMA{H12x12s};
@@ -371,6 +380,7 @@ namespace
         DVA.segment<StencilSize>(StencilSize * I).write(bids, J01T_G01);
     }
 
+    template <bool ProjectHessian>
     __global__ void affine_body_driving_revolute_joint_compute_gradient_hessian_k2_kernel(
         cuda_tool::CBufferView<Vector2i>            body_ids,
         cuda_tool::CBufferView<Vector6>             l_basis,
@@ -426,7 +436,8 @@ namespace
         Matrix12x12 H01;
         DRJ::ddEddF01<Float>(H01, kappa, F01_q, theta_tilde);
         // H01 SPD to ensure the Hessian is positive definite
-        make_spd(H01);
+        if constexpr(ProjectHessian)
+            make_spd(H01);
         Matrix24x24 J01T_H01_J01;
         DRJ::J01T_H01_J01<Float>(J01T_H01_J01,
                                  H01,
@@ -442,6 +453,7 @@ namespace
     __global__ void affine_body_revolute_joint_external_force_step_kernel(
         cuda_tool::BufferView<Vector12>  external_forces,
         cuda_tool::CBufferView<Vector2i> body_ids,
+        cuda_tool::CBufferView<IndexT>   joint_indices,
         cuda_tool::CBufferView<Float>    torques,
         cuda_tool::CBufferView<Vector12> rest_positions,
         cuda_tool::CBufferView<IndexT>   constrained_flags,
@@ -454,10 +466,11 @@ namespace
         if(constrained_flags(i) == 0)
             return;
 
-        Vector2i bids = body_ids(i);
-        Float    tau  = torques(i);
+        const auto joint = joint_indices(i);
+        Vector2i   bids  = body_ids(joint);
+        Float      tau   = torques(i);
 
-        const Vector12& X_bar = rest_positions(i);
+        const Vector12& X_bar = rest_positions(joint);
 
         Vector12 q_i = qs(bids(0));
         Vector12 q_j = qs(bids(1));
@@ -583,6 +596,7 @@ namespace
     // J^T H J map to 24x24) is computed by all lanes together, see
     // utils/warp_spd.h. The scalar terms and the generated derivative code run
     // redundantly on every lane, which costs no more than on one.
+    template <bool ProjectHessian>
     __global__ void __launch_bounds__(JointWarpSize)
         affine_body_revolute_joint_limit_compute_gradient_hessian_k2_kernel(
             cuda_tool::CBufferView<Vector2i>        body_ids,
@@ -666,7 +680,12 @@ namespace
                         A[e] = dE_dx * ddx_ddF(e % 12, e / 12);
             }
             __syncwarp();
-            warp_make_spd<12>(A, A2, V, V2, rot, part, P, lane);
+            if constexpr(ProjectHessian)
+                warp_make_spd<12>(A, A2, V, V2, rot, part, P, lane);
+            else
+                for(int e = lane; e < 144; e += 32)
+                    P[e] = A[e];
+            __syncwarp();
 
             // H += J^T H_F J
             for(int e = lane; e < 576; e += 32)
@@ -992,7 +1011,10 @@ Edge             = ({}, {}))",
 
         if(n > 0)
         {
-            auto k = affine_body_revolute_joint_compute_gradient_hessian_k2_kernel;
+            auto k =
+                engine().is_backward() ?
+                    affine_body_revolute_joint_compute_gradient_hessian_k2_kernel<false> :
+                    affine_body_revolute_joint_compute_gradient_hessian_k2_kernel<true>;
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 body_ids.cview(),
                 rest_positions.cview(),
@@ -1101,7 +1123,8 @@ Edge             = ({}, {}))",
         auto path  = info.dump_path(UIPC_RELATIVE_SOURCE_FILE);
         auto frame = info.frame();
 
-        return curr_angles_dump.load<Float>(fmt::format("{}rj_current_angle.{}", path, frame));
+        return curr_angles_dump.load(fmt::format("{}rj_current_angle.{}", path, frame),
+                                     current_angles);
     }
 
     void do_apply_recover(RecoverInfo& info) override
@@ -1187,10 +1210,11 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
     // (see sanity check in do_init).
     OffsetCountCollection<IndexT> h_geo_joint_offsets_counts;
 
-    vector<IndexT> h_is_constrained;
-    vector<Float>  h_strength_ratios;
-    vector<IndexT> h_is_passive;
-    vector<Float>  h_aim_angles;
+    vector<IndexT>       h_is_constrained;
+    vector<Float>        h_strength_ratios;
+    vector<IndexT>       h_is_passive;
+    vector<Float>        h_aim_angles;
+    vector<FrameControl> frame_controls;
 
     // Device
     cuda_tool::DeviceBuffer<IndexT> is_constrained;
@@ -1272,6 +1296,7 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
 
                 auto aim_angles = sc->edges().find<Float>("aim_angle");
                 UIPC_ASSERT(aim_angles, "AffineBodyDrivingRevoluteJoint: Geometry must have 'aim_angles' attribute on `edges`");
+                frame_controls.emplace_back(geo, "edges", "aim_angle");
                 std::ranges::copy(aim_angles->view(), std::back_inserter(aim_angles_list));
 
                 joint_offset++;
@@ -1347,7 +1372,8 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
 
                 auto aim_angles = sc->edges().find<Float>("aim_angle");
                 UIPC_ASSERT(aim_angles, "AffineBodyDrivingRevoluteJoint: Geometry must have 'aim_angle' attribute on `edges`");
-                std::ranges::copy(aim_angles->view(),
+                std::ranges::copy(frame_controls[geo_joint_index].values(
+                                      engine().frame(), aim_angles->view()),
                                   span{h_aim_angles}.subspan(offset, count).begin());
 
                 ++geo_joint_index;
@@ -1422,7 +1448,10 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
 
         if(n > 0)
         {
-            auto k = affine_body_driving_revolute_joint_compute_gradient_hessian_k2_kernel;
+            auto k =
+                engine().is_backward() ?
+                    affine_body_driving_revolute_joint_compute_gradient_hessian_k2_kernel<false> :
+                    affine_body_driving_revolute_joint_compute_gradient_hessian_k2_kernel<true>;
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 revolute_joint->body_ids.cview(),
                 revolute_joint->l_basis.cview(),
@@ -1458,11 +1487,13 @@ class AffineBodyRevoluteJointExternalForceConstraint final : public InterAffineB
 
     SimSystemSlot<AffineBodyRevoluteJoint> revolute_joint;
 
-    vector<Float>  h_torques;
-    vector<IndexT> h_is_constrained;
+    vector<Float>        h_torques;
+    vector<FrameControl> frame_controls;
+    vector<IndexT>       h_is_constrained;
 
     cuda_tool::DeviceBuffer<Float>  torques;
     cuda_tool::DeviceBuffer<IndexT> is_constrained;
+    cuda_tool::DeviceBuffer<IndexT> joint_indices;
 
     void do_build(BuildInfo& info) override
     {
@@ -1489,6 +1520,7 @@ class AffineBodyRevoluteJointExternalForceConstraint final : public InterAffineB
 
                 auto external_torque = sc->edges().find<Float>("external_torque");
                 UIPC_ASSERT(external_torque, "AffineBodyRevoluteJointExternalForceConstraint: Geometry must have 'external_torque' attribute on `edges`");
+                frame_controls.emplace_back(geo, "edges", "external_torque");
                 auto external_torque_view = external_torque->view();
 
                 for(SizeT i = 0; i < sc->edges().size(); ++i)
@@ -1501,6 +1533,11 @@ class AffineBodyRevoluteJointExternalForceConstraint final : public InterAffineB
         SizeT N = h_torques.size();
         if(N > 0)
         {
+            const auto indices =
+                joint_indices_for_constraints(*revolute_joint.view(),
+                                              info.anim_inter_geo_infos());
+            UIPC_ASSERT_THROW(indices.size() == N, "Joint torque layout mismatch");
+            joint_indices.copy_from(indices);
             torques.copy_from(h_torques);
             is_constrained.copy_from(h_is_constrained);
         }
@@ -1510,7 +1547,8 @@ class AffineBodyRevoluteJointExternalForceConstraint final : public InterAffineB
     {
         auto geo_slots = world().scene().geometries();
 
-        SizeT offset = 0;
+        SizeT offset         = 0;
+        SizeT geometry_index = 0;
         info.for_each(
             geo_slots,
             [&](const InterAffineBodyConstitutionManager::ForEachInfo& I, geometry::Geometry& geo)
@@ -1525,7 +1563,8 @@ class AffineBodyRevoluteJointExternalForceConstraint final : public InterAffineB
 
                 auto external_torque = sc->edges().find<Float>("external_torque");
                 UIPC_ASSERT(external_torque, "AffineBodyRevoluteJointExternalForceConstraint: Geometry must have 'external_torque' attribute on `edges`");
-                auto external_torque_view = external_torque->view();
+                auto external_torque_view = frame_controls[geometry_index++].values(
+                    engine().frame(), external_torque->view());
 
                 auto Es = sc->edges().topo().view();
                 for(auto&& [i, e] : enumerate(Es))
@@ -1597,6 +1636,7 @@ class AffineBodyRevoluteJointExternalForce final : public AffineBodyExternalForc
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             info.external_forces(),
             constraint->revolute_joint->body_ids.cview(),
+            constraint->joint_indices.cview(),
             constraint->torques.cview(),
             constraint->revolute_joint->rest_positions.cview(),
             constraint->is_constrained.cview(),
@@ -1765,7 +1805,10 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
 
         if(n > 0)
         {
-            auto k = affine_body_revolute_joint_limit_compute_gradient_hessian_k2_kernel;
+            auto k =
+                engine().is_backward() ?
+                    affine_body_revolute_joint_limit_compute_gradient_hessian_k2_kernel<false> :
+                    affine_body_revolute_joint_limit_compute_gradient_hessian_k2_kernel<true>;
             k<<<n, JointWarpSize, 0, info.stream()>>>(
                 revolute_joint->body_ids.cview(),
                 revolute_joint->l_basis.cview(),
@@ -1789,5 +1832,16 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
     bool do_leads_assembly() const noexcept override { return true; }
 };
 REGISTER_SIM_SYSTEM(AffineBodyRevoluteJointLimit);
+
+class RevoluteJointAdjoint final
+    : public JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, AffineBodyRevoluteJointLimit, true>
+{
+    using Base =
+        JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, AffineBodyRevoluteJointLimit, true>;
+
+  public:
+    using Base::Base;
+};
+REGISTER_SIM_SYSTEM(RevoluteJointAdjoint);
 
 }  // namespace uipc::backend::cuda

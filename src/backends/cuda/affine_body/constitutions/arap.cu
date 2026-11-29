@@ -24,6 +24,7 @@
 
 #include <sim_system.h>
 #include <affine_body/constitutions/arap_function.h>
+#include <affine_body/constitutions/shape_stiffness_adjoint.h>
 #include <affine_body/affine_body_constitution.h>
 #include <affine_body/affine_body_dynamics.h>
 #include <uipc/common/enumerate.h>
@@ -36,6 +37,14 @@ namespace uipc::backend::cuda
 namespace
 {
     namespace abd_arap = sym::abd_arap;
+
+    struct ArapGradient
+    {
+        __device__ static void gradient(Vector9& out, const Vector12& q)
+        {
+            abd_arap::dEdq(out, Float{1}, q);
+        }
+    };
 
     __global__ void arap_compute_energy_kernel(cuda_tool::BufferView<Float> shape_energies,
                                                cuda_tool::CBufferView<Vector12> qs,
@@ -108,7 +117,19 @@ class ARAP final : public AffineBodyConstitution
 
     cuda_tool::DeviceBuffer<Float> kappas;
 
-    virtual void do_build(AffineBodyConstitution::BuildInfo& info) override {}
+    AffineShapeStiffnessAdjoint<ArapGradient> stiffness_adjoint;
+
+    virtual void do_build(AffineBodyConstitution::BuildInfo& info) override
+    {
+        if(auto* manager = find<GlobalDiffSimManager>())
+            stiffness_adjoint.register_callbacks(
+                *manager,
+                *this,
+                require<AffineBodyDynamics>(),
+                kappas,
+                world().scene().dt(),
+                [this] { return world().scene().diff_sim().parameters().view(); });
+    }
 
     U64 get_uid() const override { return ConstitutionUID; }
 
@@ -129,6 +150,7 @@ class ARAP final : public AffineBodyConstitution
             { h_kappas[I.global_index()] = kappa; });
 
         _build_on_device();
+        stiffness_adjoint.init(info, world());
     }
 
     void _build_on_device()

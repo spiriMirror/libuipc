@@ -113,4 +113,20 @@ UIPC_GENERIC void eval_penalty_derivatives(
     T E = static_cast<T>(0);
     detail::eval_penalty_impl<false, true>(x, lower, upper, strength, E, dE_dx, d2E_dx2);
 }
+
+// Mixed derivatives of the state gradient with respect to the authored bounds.
+// The collapsed interval uses a different native energy and is not a smooth
+// extension of this normalized penalty. Only call this for positive widths.
+inline UIPC_GENERIC Vector2 eval_penalty_bound_derivatives(Float x, Float lower, Float upper, Float strength)
+{
+    if(x >= lower && x <= upper)
+        return Vector2::Zero();
+    const bool  above       = x > upper;
+    const Float inv_width   = Float{1} / (upper - lower);
+    const Float r           = (above ? x - upper : lower - x) * inv_width;
+    const Float factor      = Float{3} * strength * inv_width * inv_width;
+    const Float width_term  = factor * Float{3} * r * r;
+    const Float active_term = -factor * Float{2} * r - width_term;
+    return above ? Vector2{width_term, active_term} : Vector2{active_term, width_term};
+}
 }  // namespace uipc::backend::cuda::joint_limit

@@ -160,6 +160,16 @@ void FiniteElementAnimator::Impl::step()
         constraint->step(info);
     }
 
+    refresh_extents();
+}
+
+void FiniteElementAnimator::refresh_extents()
+{
+    m_impl.refresh_extents();
+}
+
+void FiniteElementAnimator::Impl::refresh_extents()
+{
     span<IndexT> constraint_energy_counts = constraint_energy_offsets_counts.counts();
     span<IndexT> constraint_gradient_counts = constraint_gradient_offsets_counts.counts();
     span<IndexT> constraint_hessian_counts = constraint_hessian_offsets_counts.counts();

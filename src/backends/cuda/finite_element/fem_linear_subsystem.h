@@ -295,6 +295,7 @@ class FEMLinearSubsystem final : public DiagLinearSubsystem
     virtual void do_assemble(GlobalLinearSystem::DiagInfo& info) override;
     virtual void do_accuracy_check(GlobalLinearSystem::AccuracyInfo& info) override;
     virtual void do_retrieve_solution(GlobalLinearSystem::SolutionInfo& info) override;
+    void do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info) override;
     virtual Float do_diag_norm(GlobalLinearSystem::DiagNormInfo& info) override;
     virtual Float do_mass_norm(GlobalLinearSystem::DiagNormInfo& info) override;
     virtual void do_report_init_extent(GlobalLinearSystem::InitDofExtentInfo& info) override;

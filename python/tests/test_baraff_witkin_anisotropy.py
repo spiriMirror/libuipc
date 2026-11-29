@@ -18,7 +18,10 @@ def moduli(young, poisson=0.3):
 def patch():
     return trimesh(
         np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]]),
-        np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32),
+        # First rest edges are +X and -X. The paper chart therefore aligns
+        # the two material axes with X/Y on both triangles. Cyclically
+        # reordering the second face preserves its geometry and winding.
+        np.array([[0, 1, 2], [2, 3, 0]], dtype=np.int32),
     )
 
 

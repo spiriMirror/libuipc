@@ -1,8 +1,10 @@
 #include <sim_system.h>
+#include <time_integrator/bdf2_flag.h>
 #include <affine_body/affine_body_state_accessor_feature.h>
 #include <affine_body/affine_body_dynamics.h>
 #include <affine_body/affine_body_vertex_reporter.h>
 #include <joint_dof_system/global_joint_dof_manager.h>
+#include <diff_sim/global_adjoint_method_replayer.h>
 
 namespace uipc::backend::cuda
 {
@@ -20,7 +22,11 @@ class AffineBodyStateAccessor final : public SimSystem
 
         // Register the AffineBodyStateAccessorFeature
         auto overrider = std::make_shared<AffineBodyStateAccessorFeatureOverrider>(
-            affine_body_dynamics, affine_body_vertex_reporter, global_joint_dof_manager);
+            affine_body_dynamics,
+            affine_body_vertex_reporter,
+            global_joint_dof_manager,
+            find<GlobalAdjointMethodReplayer>(),
+            find<BDF2Flag>());
 
         auto feature = std::make_shared<core::AffineBodyStateAccessorFeature>(overrider);
         features().insert(feature);

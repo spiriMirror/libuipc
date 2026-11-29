@@ -17,6 +17,12 @@ void FiniteElementDiffDofReporter::do_assemble(GlobalDiffSimManager::DiffDofInfo
     do_assemble(this_info);
 }
 
+void FiniteElementDiffDofReporter::do_report_extent(GlobalDiffSimManager::DiffDofExtentInfo& info)
+{
+    DiffDofExtentInfo this_info{&m_impl, info};
+    do_report_extent(this_info);
+}
+
 SizeT FiniteElementDiffDofReporter::DiffDofInfo::frame() const
 {
     return m_global_info.frame();
@@ -34,7 +40,23 @@ IndexT FiniteElementDiffDofReporter::DiffDofInfo::dof_count(SizeT frame) const
     return m_impl->fem->dof_count(frame);
 }
 
-cuda_tool::TripletMatrixView<Float, 1> FiniteElementDiffDofReporter::DiffDofInfo::H() const
+SizeT FiniteElementDiffDofReporter::DiffDofExtentInfo::frame() const
+{
+    return m_global_extent_info.frame();
+}
+
+IndexT FiniteElementDiffDofReporter::DiffDofExtentInfo::dof_count(SizeT frame) const
+{
+    // FEM Dof Count => Frame FEM Dof Count
+    return m_impl->fem->dof_count(frame);
+}
+
+void FiniteElementDiffDofReporter::DiffDofExtentInfo::triplet_count(SizeT count)
+{
+    m_global_extent_info.triplet_count(count);
+}
+
+cuda_tool::TripletMatrixView<Float, 3, 3> FiniteElementDiffDofReporter::DiffDofInfo::H() const
 {
     return m_global_info.H();
 }

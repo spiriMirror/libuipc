@@ -23,12 +23,44 @@
  */
 
 #include <finite_element/finite_element_constraint.h>
+#include <finite_element/fem_diff_sim_manager.h>
+#include <diff_sim/adjoint_method_replayer.h>
+#include <diff_sim/frame_history.h>
+#include <diff_sim/global_diff_sim_manager.h>
+#include <animator/global_animator.h>
 #include <uipc/builtin/attribute_name.h>
 
 namespace uipc::backend::cuda
 {
 namespace
 {
+    __global__ void soft_position_parameter_products(
+        cuda_tool::CBufferView<IndexT>     active,
+        cuda_tool::CBufferView<Vector3>    targets,
+        cuda_tool::CBufferView<Float>      strengths,
+        cuda_tool::CBufferView<Vector4i>   bindings,
+        cuda_tool::CBufferView<Vector3>    positions,
+        cuda_tool::CBufferView<Float>      masses,
+        cuda_tool::CDenseVectorView<Float> adjoint,
+        cuda_tool::BufferView<Float>       gradient,
+        IndexT                             offset)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= active.size())
+            return;
+        const auto vertex = active(i);
+        const auto bind   = bindings(vertex);
+        const auto mass   = masses(vertex);
+        const Vector3 lambda = adjoint.segment<3>(offset + 3 * vertex).as_eigen();
+        for(int axis = 0; axis < 3; ++axis)
+            if(bind(axis) >= 0)
+                cuda_tool::atomic_add(&gradient(bind(axis)),
+                                      mass * strengths(i) * lambda(axis));
+        if(bind(3) >= 0)
+            cuda_tool::atomic_add(&gradient(bind(3)),
+                                  -mass * lambda.dot(positions(vertex) - targets(i)));
+    }
+
     __global__ void SoftPositionConstraint_do_compute_energy_kernel(
         Float                           substep_ratio,
         cuda_tool::BufferView<IndexT>   indices,
@@ -206,13 +238,13 @@ class SoftPositionConstraint final : public FiniteElementConstraint
 
     void do_report_extent(FiniteElementAnimator::ReportExtentInfo& info) override
     {
-        info.energy_count(h_constrained_vertices.size());
-        info.gradient_count(h_constrained_vertices.size());
+        info.energy_count(constrained_vertices.size());
+        info.gradient_count(constrained_vertices.size());
 
         if(info.gradient_only())
             return;
 
-        info.hessian_count(h_constrained_vertices.size());
+        info.hessian_count(constrained_vertices.size());
     }
 
     void do_compute_energy(FiniteElementAnimator::ComputeEnergyInfo& info) override
@@ -272,4 +304,139 @@ class SoftPositionConstraint final : public FiniteElementConstraint
 };
 
 REGISTER_SIM_SYSTEM(SoftPositionConstraint);
+
+// The animation callback is not rerun during differentiation. Replay the
+// controls actually used by the converged frame, not those of the last frame.
+class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
+{
+  public:
+    using AdjointMethodReplayer::AdjointMethodReplayer;
+
+  private:
+    void do_build(BuildInfo&) override
+    {
+        m_owner     = &require<SoftPositionConstraint>();
+        m_animator  = &require<FiniteElementAnimator>();
+        m_animation = &require<GlobalAnimator>();
+        m_rest      = &require<FEMDiffSimManager>();
+        m_fem       = &require<FiniteElementMethod>();
+        auto& diff  = require<GlobalDiffSimManager>();
+        diff.on_initialize(this, [this] { init_bindings(); });
+        diff.on_adjoint_product(this,
+                                [this](const auto& info) { accumulate(info); });
+    }
+
+    void init_bindings()
+    {
+        vector<Vector4i> bindings;
+        const auto       scene = world().scene();
+        for(const auto& slot : scene.geometries())
+        {
+            const auto* sc = slot->geometry().as<geometry::SimplicialComplex>();
+            if(!sc)
+                continue;
+            auto offset = sc->meta().find<IndexT>(builtin::backend_fem_vertex_offset);
+            if(!offset)
+                continue;
+            auto uids = sc->meta().find<VectorXu64>(builtin::constraint_uids);
+            if(!uids || !(uids->view()[0].array() == m_owner->uid()).any())
+                continue;
+            auto targets   = sc->vertices().find<Vector3i>("diff/aim_position");
+            auto strengths = sc->vertices().find<IndexT>("diff/strength_ratio");
+            if(!targets && !strengths)
+                continue;
+            if(bindings.empty())
+                bindings.resize(m_fem->xs().size(), -Vector4i::Ones());
+            for(SizeT i = 0; i < sc->vertices().size(); ++i)
+            {
+                auto& ids = bindings[offset->view()[0] + i];
+                if(targets)
+                    ids.head<3>() = targets->view()[i];
+                if(strengths)
+                    ids(3) = strengths->view()[i];
+            }
+        }
+        m_bindings.copy_from(bindings);
+    }
+
+    void accumulate(const GlobalDiffSimManager::AdjointProductInfo& info)
+    {
+        const auto active = m_owner->constrained_vertices.cview();
+        if(!m_bindings.size() || !active.size())
+            return;
+        auto k = soft_position_parameter_products;
+        k<<<cuda_tool::best_grid_dim(active.size(), k), cuda_tool::best_block_dim(k)>>>(
+            active,
+            m_owner->aim_positions.cview(),
+            m_owner->strength_ratios.cview(),
+            m_bindings.cview(),
+            m_fem->xs(),
+            m_fem->masses(),
+            info.adjoint,
+            info.parameter_gradient,
+            m_fem->dof_offset(info.frame));
+    }
+
+    void do_record(RecordInfo& info) override
+    {
+        UIPC_ASSERT_THROW(m_animation->substep_ratio() == 1,
+                          "Differentiable FEM soft positions require completed animation substeps");
+        m_vertices.record(info.frame(), m_owner->constrained_vertices.cview());
+        m_targets.record(info.frame(), m_owner->aim_positions.cview());
+        m_strengths.record(info.frame(), m_owner->strength_ratios.cview());
+    }
+
+    void restore(cuda_tool::CBufferView<IndexT>  vertices,
+                 cuda_tool::CBufferView<Vector3> targets,
+                 cuda_tool::CBufferView<Float>   strengths)
+    {
+        m_owner->constrained_vertices.resize_discard(vertices.size());
+        m_owner->aim_positions.resize_discard(targets.size());
+        m_owner->strength_ratios.resize_discard(strengths.size());
+        m_owner->constrained_vertices.view().copy_from(vertices);
+        m_owner->aim_positions.view().copy_from(targets);
+        m_owner->strength_ratios.view().copy_from(strengths);
+        m_animator->refresh_extents();
+    }
+
+    void do_replay(ReplayInfo& info) override
+    {
+        restore(m_vertices.at(info.frame()),
+                m_targets.at(info.frame()),
+                m_strengths.at(info.frame()));
+        m_rest->set_soft_position_constraints(m_owner->constrained_vertices.cview(),
+                                              m_owner->aim_positions.cview(),
+                                              m_owner->strength_ratios.cview());
+    }
+
+    void do_capture_live() override
+    {
+        m_vertices.capture_live(m_owner->constrained_vertices.cview());
+        m_targets.capture_live(m_owner->aim_positions.cview());
+        m_strengths.capture_live(m_owner->strength_ratios.cview());
+    }
+
+    void do_restore_live() override
+    {
+        restore(m_vertices.live(), m_targets.live(), m_strengths.live());
+    }
+
+    void do_clear() override
+    {
+        m_vertices.clear();
+        m_targets.clear();
+        m_strengths.clear();
+    }
+
+    SoftPositionConstraint*           m_owner     = nullptr;
+    FiniteElementAnimator*            m_animator  = nullptr;
+    GlobalAnimator*                   m_animation = nullptr;
+    FEMDiffSimManager*                m_rest      = nullptr;
+    FiniteElementMethod*              m_fem       = nullptr;
+    cuda_tool::DeviceBuffer<Vector4i> m_bindings;
+    FrameHistory<IndexT>              m_vertices;
+    FrameHistory<Vector3>             m_targets;
+    FrameHistory<Float>               m_strengths;
+};
+REGISTER_SIM_SYSTEM(SoftPositionConstraintReplayer);
 }  // namespace uipc::backend::cuda

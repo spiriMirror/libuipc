@@ -4,7 +4,10 @@
 #include <joint_dof_system/global_joint_dof_manager.h>
 #include <uipc/builtin/attribute_name.h>
 #include <affine_body/utils.h>
+#include <utils/auto_device_buffer_utils.h>
 #include <cuda_tool/cuda_tool.h>
+#include <diff_sim/global_adjoint_method_replayer.h>
+#include <time_integrator/bdf2_flag.h>
 
 namespace uipc::backend::cuda
 {
@@ -27,13 +30,50 @@ namespace
             return;
         dst(i) = q_v_to_transform_v(q_in(i));
     }
+    template <typename Kernel>
+    void export_matrices(Kernel                              kernel,
+                         cuda_tool::CBufferView<Vector12>    values,
+                         backend::BufferView                 destination,
+                         cuda_tool::DeviceBuffer<Matrix4x4>& scratch)
+    {
+        if(values.size() == 0)
+            return;
+        destination  = destination.subview(0, values.size());
+        auto* data   = detail::arg_buffer_data<Matrix4x4>(destination);
+        bool  direct = destination.backend() == builtin::cuda
+                      && destination.element_stride() == sizeof(Matrix4x4)
+                      && reinterpret_cast<uintptr_t>(data) % alignof(Matrix4x4) == 0;
+        if(!direct)
+            scratch.resize_discard(values.size());
+        cuda_tool::BufferView<Matrix4x4> output{
+            direct ? reinterpret_cast<Matrix4x4*>(data) : scratch.view().data(),
+            values.size()};
+        int n = static_cast<int>(values.size());
+        kernel<<<cuda_tool::best_grid_dim(n, kernel), cuda_tool::best_block_dim(kernel), 0, nullptr>>>(
+            values, output, n);
+        if(!direct)
+            detail::copy_arg_buffer<Matrix4x4>(data,
+                                               destination.element_stride(),
+                                               output.data(),
+                                               sizeof(Matrix4x4),
+                                               values.size(),
+                                               destination.backend() == builtin::cuda ?
+                                                   cudaMemcpyDeviceToDevice :
+                                                   cudaMemcpyDeviceToHost);
+    }
 }  // namespace
 
 AffineBodyStateAccessorFeatureOverrider::AffineBodyStateAccessorFeatureOverrider(
-    AffineBodyDynamics& abd, AffineBodyVertexReporter& vertex_reporter, GlobalJointDofManager& joint_dof_manager)
+    AffineBodyDynamics&          abd,
+    AffineBodyVertexReporter&    vertex_reporter,
+    GlobalJointDofManager&       joint_dof_manager,
+    GlobalAdjointMethodReplayer* replayer,
+    BDF2Flag*                    bdf2)
     : m_abd{abd}
     , m_vertex_reporter{vertex_reporter}
     , m_joint_dof_manager{joint_dof_manager}
+    , m_replayer{replayer}
+    , m_bdf2{bdf2}
 {
 }
 
@@ -45,9 +85,13 @@ SizeT AffineBodyStateAccessorFeatureOverrider::get_body_count()
 void AffineBodyStateAccessorFeatureOverrider::do_copy_from(const geometry::SimplicialComplex& state_geo)
 {
     auto q_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_abd_body_offset);
-    UIPC_ASSERT(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
-    auto q_offset = q_offset_attr->view()[0];
-    auto q_count  = state_geo.instances().size();
+    UIPC_ASSERT_THROW(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
+    auto       q_offset  = q_offset_attr->view()[0];
+    auto       q_count   = state_geo.instances().size();
+    const auto available = get_body_count();
+    UIPC_ASSERT_THROW(q_offset >= 0 && static_cast<SizeT>(q_offset) <= available
+                          && q_count <= available - q_offset,
+                      "State geometry range exceeds available body count");
 
     // 1. Transform
     auto trans = state_geo.instances().find<Matrix4x4>(builtin::transform);
@@ -70,8 +114,14 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_from(const geometry::Simpl
         q_v_subview.copy_from(m_buffer.data());
     }
 
-    // request the vertex reporter to update attributes
-    m_vertex_reporter.request_attribute_update();
+    if(q_count && (trans || vel))
+    {
+        if(m_replayer)
+            m_replayer->invalidate();
+        if(m_bdf2)
+            m_bdf2->restart_after_state_write();
+        m_vertex_reporter.request_attribute_update();
+    }
     // re-sync persistent per-joint DOF state (e.g. revolute current_angles)
     // synchronously so it stays consistent with the freshly written body q.
     m_joint_dof_manager.update_dof_attributes();
@@ -80,9 +130,13 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_from(const geometry::Simpl
 void AffineBodyStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialComplex& state_geo)
 {
     auto q_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_abd_body_offset);
-    UIPC_ASSERT(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
-    auto q_offset = q_offset_attr->view()[0];
-    auto q_count  = state_geo.instances().size();
+    UIPC_ASSERT_THROW(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
+    auto       q_offset  = q_offset_attr->view()[0];
+    auto       q_count   = state_geo.instances().size();
+    const auto available = get_body_count();
+    UIPC_ASSERT_THROW(q_offset >= 0 && static_cast<SizeT>(q_offset) <= available
+                          && q_count <= available - q_offset,
+                      "State geometry range exceeds available body count");
 
     // 1. Transform
     auto trans = state_geo.instances().find<Matrix4x4>(builtin::transform);
@@ -110,39 +164,19 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialCom
 void AffineBodyStateAccessorFeatureOverrider::do_copy_transform_to(
     backend::BufferView buffer_view, IndexT body_offset, SizeT body_count)
 {
-    auto q_view    = m_abd.qs();
-    auto q_subview = q_view.subview(body_offset, body_count);
-
-    auto* dst_ptr =
-        reinterpret_cast<Matrix4x4*>(buffer_view.handle()) + buffer_view.offset();
-    cuda_tool::BufferView<Matrix4x4> dst_view{dst_ptr, body_count};
-
-    int n = (int)body_count;
-    if(n > 0)
-    {
-        auto k = affine_body_state_accessor_feature_copy_transform_to_kernel;
-        k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
-            q_subview.cview(), dst_view, n);
-    }
+    export_matrices(affine_body_state_accessor_feature_copy_transform_to_kernel,
+                    m_abd.qs().subview(body_offset, body_count),
+                    buffer_view,
+                    m_export_matrices);
 }
 
 void AffineBodyStateAccessorFeatureOverrider::do_copy_velocity_to(backend::BufferView buffer_view,
                                                                   IndexT body_offset,
                                                                   SizeT body_count)
 {
-    auto q_v_view    = m_abd.q_vs();
-    auto q_v_subview = q_v_view.subview(body_offset, body_count);
-
-    auto* dst_ptr =
-        reinterpret_cast<Matrix4x4*>(buffer_view.handle()) + buffer_view.offset();
-    cuda_tool::BufferView<Matrix4x4> dst_view{dst_ptr, body_count};
-
-    int n = (int)body_count;
-    if(n > 0)
-    {
-        auto k = affine_body_state_accessor_feature_copy_velocity_to_kernel;
-        k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
-            q_v_subview.cview(), dst_view, n);
-    }
+    export_matrices(affine_body_state_accessor_feature_copy_velocity_to_kernel,
+                    m_abd.q_vs().subview(body_offset, body_count),
+                    buffer_view,
+                    m_export_matrices);
 }
 }  // namespace uipc::backend::cuda

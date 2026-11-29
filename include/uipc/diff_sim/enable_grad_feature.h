@@ -7,6 +7,8 @@ namespace uipc::diff_sim
 class UIPC_CORE_API EnableGradFeatureOverrider
 {
   public:
+    virtual ~EnableGradFeatureOverrider() = default;
+
     virtual void do_no_grad()                = 0;
     virtual void do_with_grad()              = 0;
     virtual bool get_is_grad_enabled() const = 0;

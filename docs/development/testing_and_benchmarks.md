@@ -39,7 +39,8 @@ runner is complementary coverage, not a replacement for the aggregate.
 [`benchmarks/manifest.json`](https://github.com/spiriMirror/libuipc/blob/main/benchmarks/manifest.json)
 is the repository-owned registry for portable performance workloads. Implementations
 and assets remain in the tracked `libuipc-samples` submodule, avoiding a second
-copy in the core repository.
+copy in the core repository. The benchmark entry points are under
+`libuipc-samples/examples/forward/`.
 
 ```shell
 python scripts/run_benchmark.py list

@@ -111,7 +111,7 @@ TEST_CASE("cuda_tool GraphCapture ends a capture whose body throws", "[cuda][gra
         REQUIRE_FALSE(g.disabled());
         // the capture stream left capture mode: the next capture works
         REQUIRE(g.capture(store(7)) == Result::Ok);
-        g.launch_sync();
+        REQUIRE(g.launch_sync() == cudaSuccess);
         REQUIRE(read_back(d) == 7);
     }
 
@@ -128,7 +128,7 @@ TEST_CASE("cuda_tool GraphCapture ends a capture whose body throws", "[cuda][gra
         // no stream was left capturing: another instance captures and replays
         cuda_tool::GraphCapture next;
         REQUIRE(next.capture(store(5)) == Result::Ok);
-        next.launch_sync();
+        REQUIRE(next.launch_sync() == cudaSuccess);
         REQUIRE(read_back(d) == 5);
     }
 

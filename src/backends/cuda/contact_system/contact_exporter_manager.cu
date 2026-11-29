@@ -2,6 +2,7 @@
 #include <contact_system/contact_exporter_manager.h>
 #include <contact_system/contact_system_feature.h>
 #include <contact_system/contact_exporter.h>
+#include <dytopo_effect_system/global_dytopo_effect_manager.h>
 #include <sim_engine.h>
 
 namespace uipc::backend::cuda
@@ -10,11 +11,18 @@ REGISTER_SIM_SYSTEM(ContactExporterManager);
 
 void ContactExporterManager::do_build()
 {
+    m_dytopo_effect_manager = find<GlobalDyTopoEffectManager>();
     auto overrider = std::make_shared<ContactSystemFeatureOverrider>(this);
     auto feature   = std::make_shared<core::ContactSystemFeature>(overrider);
     features().insert(feature);
 
     on_init_scene([&] { init(); });
+}
+
+void ContactExporterManager::invalidate_after_replay() noexcept
+{
+    m_replayed_frame     = engine().frame();
+    m_replay_invalidated = true;
 }
 
 void ContactExporterManager::init()
@@ -90,7 +98,23 @@ ContactExporter* ContactExporterManager::prepare_export(std::string_view prim_ty
     {
         _create_prim_type_on_geo(prim_type, geo);
         if(engine().frame_completed())
+        {
+            if(m_replay_invalidated)
+            {
+                // Replay reassembles earlier frames into the exporters' shared
+                // buffers. Restore their live-frame values only when queried.
+                // A subsequent completed advance already rebuilt these buffers.
+                if(m_replayed_frame == engine().frame())
+                {
+                    UIPC_ASSERT(m_dytopo_effect_manager,
+                                "Contact diagnostics require the DyTopo manager");
+                    GlobalDyTopoEffectManager::ComputeDyTopoEffectInfo info;
+                    m_dytopo_effect_manager->compute_dytopo_effect(info);
+                }
+                m_replay_invalidated = false;
+            }
             return it->second;
+        }
 
         // Checkpoints restore the simulation state. Contact diagnostics are
         // populated by a completed advance.

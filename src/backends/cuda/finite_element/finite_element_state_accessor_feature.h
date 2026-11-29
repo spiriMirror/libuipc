@@ -7,12 +7,16 @@ namespace uipc::backend::cuda
 {
 class FiniteElementMethod;
 class FiniteElementVertexReporter;
+class GlobalAdjointMethodReplayer;
+class BDF2Flag;
 
 class FiniteElementStateAccessorFeatureOverrider final : public core::FiniteElementStateAccessorFeatureOverrider
 {
   public:
     FiniteElementStateAccessorFeatureOverrider(FiniteElementMethod& fem,
-                                               FiniteElementVertexReporter& vertex_reporter);
+                                               FiniteElementVertexReporter& vertex_reporter,
+                                               GlobalAdjointMethodReplayer* replayer,
+                                               BDF2Flag* bdf2);
 
     SizeT get_vertex_count() override;
     void  do_copy_from(const geometry::SimplicialComplex& state_geo) override;
@@ -28,5 +32,7 @@ class FiniteElementStateAccessorFeatureOverrider final : public core::FiniteElem
   private:
     FiniteElementMethod&         m_fem;
     FiniteElementVertexReporter& m_vertex_reporter;
+    GlobalAdjointMethodReplayer* m_replayer;
+    BDF2Flag*                    m_bdf2;
 };
 }  // namespace uipc::backend::cuda

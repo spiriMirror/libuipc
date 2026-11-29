@@ -540,5 +540,67 @@ namespace sym::codim_ipc_simplex_contact
 
         G = dBdD * GradD;
     }
+
+    inline __device__ void PT_barrier_pGpkappa(
+        Vector12& pGpkappa, Float kappa, const Vector12& X, Float d_hat, Float thickness)
+    {
+        namespace CIC = codim_ipc_contact;
+        Float D;
+        distance::point_triangle_distance2<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), X.segment<3>(9), D);
+        Vector12 dDdx;
+        distance::point_triangle_distance2_gradient<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), X.segment<3>(9), dDdx);
+        Float dBdD = CIC::d_KappaBarrierGradient_d_kappa(D, d_hat, thickness);
+        pGpkappa   = dBdD * dDdx;
+    }
+
+    inline __device__ void EE_barrier_pGpkappa(
+        Vector12& pGpkappa, Float kappa, const Vector12& X, Float d_hat, Float thickness)
+    {
+        namespace CIC = codim_ipc_contact;
+        Float D;
+        distance::edge_edge_distance2<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), X.segment<3>(9), D);
+        Vector12 dDdx;
+        distance::edge_edge_distance2_gradient<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), X.segment<3>(9), dDdx);
+        Float dBdD = CIC::d_KappaBarrierGradient_d_kappa(D, d_hat, thickness);
+        pGpkappa   = dBdD * dDdx;
+    }
+
+    inline __device__ void PE_barrier_pGpkappa(
+        Vector9& pGpkappa, Float kappa, const Vector9& X, Float d_hat, Float thickness)
+    {
+        namespace CIC = codim_ipc_contact;
+        Float D;
+        distance::point_edge_distance2<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), D);
+        Vector9 dDdx;
+        distance::point_edge_distance2_gradient<Float>(
+            X.segment<3>(0), X.segment<3>(3), X.segment<3>(6), dDdx);
+        Float dBdD = CIC::d_KappaBarrierGradient_d_kappa(D, d_hat, thickness);
+        pGpkappa   = dBdD * dDdx;
+    }
+
+    inline __device__ void PP_barrier_pGpkappa(
+        Vector6& pGpkappa, Float kappa, const Vector6& X, Float d_hat, Float thickness)
+    {
+        namespace CIC = codim_ipc_contact;
+        Float D;
+        distance::point_point_distance2<Float>(X.segment<3>(0), X.segment<3>(3), D);
+        Vector6 dDdx;
+        distance::point_point_distance2_gradient<Float>(X.segment<3>(0), X.segment<3>(3), dDdx);
+        //tex:
+        //$$
+        //G = \frac{\partial(\kappa B)} {\partial x} = \kappa \frac{\partial B} {\partial x}
+        //$$
+        //
+        //$$
+        //\frac{\partial G}{\partial \kappa} = \frac{\partial B}{\partial x} = (\frac{\partial B}{\partial D}) \frac{\partial D}{\partial x}
+        //$$
+        Float dBdD = CIC::d_KappaBarrierGradient_d_kappa(D, d_hat, thickness);
+        pGpkappa   = dBdD * dDdx;
+    }
 }  // namespace sym::codim_ipc_simplex_contact
 }  // namespace uipc::backend::cuda

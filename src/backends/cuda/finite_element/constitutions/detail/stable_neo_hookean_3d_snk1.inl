@@ -13,6 +13,12 @@
 template <typename T>
 __host__ __device__ void E(T& R, const T& mu, const T& lambda, const Eigen::Matrix<T, 3, 3>& F)
 {
+    // E = 0 yields two zero moduli: the element retains mass but no elasticity.
+    if(lambda == T(0) && mu == T(0))
+    {
+        R = T(0);
+        return;
+    }
     T J  = F.determinant();
     T Ic = F.squaredNorm();
     T Jm = J - 1 - mu / lambda;
@@ -102,6 +108,11 @@ __host__ __device__ void ddEddF_spd(Eigen::Matrix<T, 9, 9>&       H,
                                     const Eigen::Matrix<T, 3, 3>& F)
 {
     using M3 = Eigen::Matrix<T, 3, 3, Eigen::ColMajor>;
+    if(lambda == T(0) && mu == T(0))
+    {
+        H.setZero();
+        return;
+    }
 
     const T J = F.determinant();
 

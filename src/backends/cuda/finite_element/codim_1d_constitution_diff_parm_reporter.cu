@@ -8,6 +8,13 @@ void Codim1DConstitutionDiffParmReporter::do_assemble(Base::DiffParmInfo& info)
     do_assemble(this_info);
 }
 
+void Codim1DConstitutionDiffParmReporter::do_build(Base::BuildInfo& info)
+{
+    fem = &require<FiniteElementMethod>();
+    BuildInfo this_info;
+    do_build(this_info);
+}
+
 IndexT Codim1DConstitutionDiffParmReporter::get_dim() const noexcept
 {
     return 1;
@@ -15,34 +22,34 @@ IndexT Codim1DConstitutionDiffParmReporter::get_dim() const noexcept
 
 cuda_tool::CBufferView<Vector3> Codim1DConstitutionDiffParmReporter::DiffParmInfo::xs() const noexcept
 {
-    return m_impl->fem().xs.view();  // must return full buffer, because the indices index into the full buffer
+    return m_impl->fem->xs();  // must return full buffer, because the indices index into the full buffer
 }
 
 cuda_tool::CBufferView<Vector3> Codim1DConstitutionDiffParmReporter::DiffParmInfo::x_bars() const noexcept
 {
-    return m_impl->fem().x_bars.view();  // must return full buffer, because the indices index into the full buffer
+    return m_impl->fem->x_bars();  // must return full buffer, because the indices index into the full buffer
 }
 
 cuda_tool::CBufferView<Float> Codim1DConstitutionDiffParmReporter::DiffParmInfo::rest_lengths() const noexcept
 {
     auto& info = constitution_info();
-    return m_impl->fem().rest_lengths.view(info.primitive_offset, info.primitive_count);
+    return m_impl->fem->rest_lengths().subview(info.primitive_offset, info.primitive_count);
 }
 
 cuda_tool::CBufferView<Float> Codim1DConstitutionDiffParmReporter::DiffParmInfo::thicknesses() const noexcept
 {
-    return m_impl->fem().thicknesses.view();
+    return m_impl->fem->thicknesses();
 }
 
 cuda_tool::CBufferView<IndexT> Codim1DConstitutionDiffParmReporter::DiffParmInfo::is_fixed() const noexcept
 {
-    return m_impl->fem().is_fixed.view();  // must return full buffer, because the indices index into the full buffer
+    return m_impl->fem->is_fixed();  // must return full buffer, because the indices index into the full buffer
 }
 
 cuda_tool::CBufferView<Vector2i> Codim1DConstitutionDiffParmReporter::DiffParmInfo::indices() const noexcept
 {
     auto& info = constitution_info();
-    return m_impl->fem().codim_1ds.view(info.primitive_offset, info.primitive_count);
+    return m_impl->fem->codim_1ds().subview(info.primitive_offset, info.primitive_count);
 }
 
 const FiniteElementMethod::ConstitutionInfo& Codim1DConstitutionDiffParmReporter::DiffParmInfo::constitution_info() const noexcept
@@ -63,7 +70,7 @@ IndexT Codim1DConstitutionDiffParmReporter::DiffParmInfo::dof_count(SizeT frame)
     return m_diff_parm_info.dof_count(frame);
 }
 
-cuda_tool::TripletMatrixView<Float, 1> Codim1DConstitutionDiffParmReporter::DiffParmInfo::pGpP() const
+cuda_tool::TripletMatrixView<Float, 3, 1> Codim1DConstitutionDiffParmReporter::DiffParmInfo::pGpP() const
 {
     return m_diff_parm_info.pGpP();
 }

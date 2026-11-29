@@ -245,10 +245,11 @@ class FiniteElementMethod final : public SimSystem
         vector<IndexT> h_vertex_subscene_contact_element_ids;
         vector<Float>  h_vertex_d_hat;
 
-        vector<IndexT>  h_vertex_is_fixed;
-        vector<IndexT>  h_vertex_is_dynamic;
-        vector<IndexT>  h_vertex_body_id;
-        vector<Vector3> h_gravities;
+        vector<IndexT>   h_vertex_is_fixed;
+        vector<Vector3i> h_fixed_dofs;
+        vector<IndexT>   h_vertex_is_dynamic;
+        vector<IndexT>   h_vertex_body_id;
+        vector<Vector3>  h_gravities;
 
         vector<Vector3> h_positions;
         vector<Vector3> h_rest_positions;
@@ -284,9 +285,11 @@ class FiniteElementMethod final : public SimSystem
 
         // Vertex Attributes:
 
-        cuda_tool::DeviceBuffer<IndexT>  is_fixed;    // Vertex IsFixed
-        cuda_tool::DeviceBuffer<IndexT>  is_dynamic;  // Vertex IsDynamic
-        cuda_tool::DeviceBuffer<Vector3> gravities;   // Vertex Gravity
+        cuda_tool::DeviceBuffer<IndexT> is_fixed;  // Vertex IsFixed
+        // Optional, initialization-time world-coordinate constraints.
+        cuda_tool::DeviceBuffer<Vector3i> fixed_dofs;
+        cuda_tool::DeviceBuffer<IndexT>   is_dynamic;  // Vertex IsDynamic
+        cuda_tool::DeviceBuffer<Vector3>  gravities;   // Vertex Gravity
 
         cuda_tool::DeviceBuffer<Vector3> x_bars;  // Rest Positions
         cuda_tool::DeviceBuffer<Vector3> xs;      // Positions
@@ -342,6 +345,7 @@ class FiniteElementMethod final : public SimSystem
     auto tets() const noexcept { return m_impl.tets.view(); }
 
     auto is_fixed() const noexcept { return m_impl.is_fixed.view(); }
+    auto fixed_dofs() const noexcept { return m_impl.fixed_dofs.cview(); }
     auto is_dynamic() const noexcept { return m_impl.is_dynamic.view(); }
     auto x_bars() const noexcept { return m_impl.x_bars.view(); }
     auto xs() const noexcept { return m_impl.xs.view(); }
@@ -353,6 +357,7 @@ class FiniteElementMethod final : public SimSystem
     auto dxs() const noexcept { return m_impl.dxs.view(); }
     auto x_temps() const noexcept { return m_impl.x_temps.view(); }
     auto vs() const noexcept { return m_impl.vs.view(); }
+    auto gravities() const noexcept { return m_impl.gravities.view(); }
     auto x_tildes() const noexcept { return m_impl.x_tildes.view(); }
     auto x_prevs() const noexcept { return m_impl.x_prevs.view(); }
     auto masses() const noexcept { return m_impl.masses.view(); }
@@ -361,7 +366,6 @@ class FiniteElementMethod final : public SimSystem
     auto rest_areas() const noexcept { return m_impl.rest_areas.view(); }
     auto rest_lengths() const noexcept { return m_impl.rest_lengths.view(); }
     auto Dm3x3_invs() const noexcept { return m_impl.Dm3x3_invs.view(); }
-    auto gravities() const noexcept { return m_impl.gravities.view(); }
     auto vertex_external_forces() const noexcept
     {
         return m_impl.vertex_external_forces.view();
@@ -432,9 +436,11 @@ class FiniteElementMethod final : public SimSystem
     friend class FEMMASPreconditioner;
 
     friend class FiniteElementDiffDofReporter;
-    friend class FiniteElementKineticDiffParmReporter;
+    friend class FiniteElementBDF1KineticDiffParmReporter;
     friend class FEMAdjointMethodReplayer;
     friend class FEMTimeIntegrator;
+    friend class FEMDiffSimManager;
+    friend class InitialStateDiff;
 
     friend class FiniteElementStateAccessorFeatureOverrider;
     friend class FEMExternalForceManager;
@@ -457,7 +463,6 @@ class FiniteElementMethod final : public SimSystem
 
     friend class FiniteElementDiffParmReporter;
     void add_kinetic_reporter(FiniteElementDiffParmReporter* reporter);  // only called by FiniteElementKineticDiffParmReporter
-
 
     // Internal:
 

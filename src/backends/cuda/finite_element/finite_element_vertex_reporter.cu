@@ -24,6 +24,7 @@
  */
 
 #include <finite_element/finite_element_vertex_reporter.h>
+#include <global_geometry/vertex_update_checkpoint.h>
 #include <global_geometry/global_vertex_manager.h>
 #include <kernel_cout.h>
 #include <cuda_tool/cuda_tool.h>
@@ -63,6 +64,26 @@ void FiniteElementVertexReporter::do_build(BuildInfo& info)
 {
     m_impl.finite_element_method = &require<FiniteElementMethod>();
     m_impl.body_reporter         = &require<FiniteElementBodyReporter>();
+}
+
+bool FiniteElementVertexReporter::do_dump(DumpInfo& info)
+{
+    return dump_vertex_update_flag(
+        fmt::format("{}update.{}", info.dump_path(UIPC_RELATIVE_SOURCE_FILE), info.frame()),
+        m_impl.require_update_attributes);
+}
+
+bool FiniteElementVertexReporter::do_try_recover(RecoverInfo& info)
+{
+    return load_vertex_update_flag(
+        fmt::format("{}update.{}", info.dump_path(UIPC_RELATIVE_SOURCE_FILE), info.frame()),
+        info.config(),
+        m_recovered_update);
+}
+
+void FiniteElementVertexReporter::do_apply_recover(RecoverInfo&)
+{
+    m_impl.require_update_attributes = m_recovered_update;
 }
 
 void FiniteElementVertexReporter::request_attribute_update() noexcept

@@ -19,6 +19,8 @@ Args:
     N: New size.
     default_value: Default value for new parameters (default: 0.0).)");
 
+    class_ParameterCollection.def("size", &ParameterCollection::size);
+
     class_ParameterCollection.def("broadcast",
                                   &ParameterCollection::broadcast,
                                   R"(Broadcast parameter values across all instances.)");
@@ -30,11 +32,6 @@ Args:
         R"(Get a view of the parameters as a numpy array.
 Returns:
     numpy.ndarray: Array view of parameters.)");
-
-    //m.def(
-    //    "view",
-    //    [](ParameterCollection& pc) { return as_numpy(view(pc), py::cast(pc)); },
-    //    py::arg("pc"));
 
     top_module().def(
         "view",

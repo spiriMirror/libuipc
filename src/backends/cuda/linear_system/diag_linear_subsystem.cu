@@ -146,6 +146,10 @@ void DiagLinearSubsystem::retrieve_solution(GlobalLinearSystem::SolutionInfo& in
 {
     do_retrieve_solution(info);
 }
+void DiagLinearSubsystem::report_dofs(GlobalLinearSystem::CurrentDofInfo& info)
+{
+    do_report_dofs(info);
+}
 
 Float DiagLinearSubsystem::diag_norm(GlobalLinearSystem::DiagNormInfo& info)
 {

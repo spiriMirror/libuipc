@@ -178,7 +178,8 @@ class VertexHalfPlaneTrajectoryFilter : public TrajectoryFilter
     virtual void do_clear_recover(RecoverInfo& info) override;
 
   private:
-    Impl         m_impl;
+    Impl m_impl;
+    friend class ContactAdjointMethodReplayer;
     virtual void do_build() override final;
 
     virtual void do_detect(GlobalTrajectoryFilter::DetectInfo& info) override final;

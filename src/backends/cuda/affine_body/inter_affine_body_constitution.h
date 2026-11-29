@@ -44,7 +44,8 @@ class InterAffineBodyConstitution : public SimSystem
         InterAffineBodyConstitutionManager::GradientHessianExtentInfo;
     using ComputeGradientHessianInfo = InterAffineBodyConstitutionManager::GradientHessianInfo;
 
-    U64 uid() const noexcept;
+    U64                      uid() const noexcept;
+    span<const InterGeoInfo> inter_geo_info() const noexcept;
 
   protected:
     virtual void do_build(BuildInfo& info)   = 0;
@@ -61,8 +62,6 @@ class InterAffineBodyConstitution : public SimSystem
     // True for a long gradient/Hessian chain (per-joint eigensolves): a
     // prelaunched assembly starts it first, on a stream of its own.
     virtual bool do_leads_assembly() const noexcept { return false; }
-
-    span<const InterGeoInfo> inter_geo_info() const noexcept;
 
     template <typename ForEachGeometry>
     void for_each(span<S<geometry::GeometrySlot>> geo_slots, ForEachGeometry&& for_every_geometry)

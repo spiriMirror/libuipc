@@ -46,11 +46,12 @@ class GlobalLinearSystem;
 class GlobalAnimator;
 class GlobalExternalForceManager;
 class GlobalDiffSimManager;
+
+class GlobalAdjointMethodReplayer;
 class AffineBodyDynamics;
 class FiniteElementMethod;
 class InterAffineBodyConstitutionManager;
 class NewtonToleranceManager;
-
 
 class SimEngine final : public backend::SimEngine
 {
@@ -70,6 +71,11 @@ class SimEngine final : public backend::SimEngine
     SimEngine& operator=(const SimEngine&) = delete;
 
     SimEngineState state() const noexcept;
+    bool           is_backward() const noexcept { return m_is_backward; }
+    bool           has_diff_system() const noexcept
+    {
+        return m_global_diff_sim_manager != nullptr;
+    }
     bool frame_completed() const noexcept { return m_frame_completed; }
 
     SizeT newton_iter() const noexcept;
@@ -113,7 +119,6 @@ class SimEngine final : public backend::SimEngine
 
   private:
     // Aware Top Systems
-
     GlobalVertexManager* m_global_vertex_manager = nullptr;
     GlobalSimplicialSurfaceManager* m_global_simplicial_surface_manager = nullptr;
     GlobalBodyManager*         m_global_body_manager          = nullptr;
@@ -121,24 +126,22 @@ class SimEngine final : public backend::SimEngine
     GlobalDyTopoEffectManager* m_global_dytopo_effect_manager = nullptr;
     GlobalTrajectoryFilter*    m_global_trajectory_filter     = nullptr;
 
-    // Newton Solver Systems
     TimeIntegratorManager*  m_time_integrator_manager  = nullptr;
     LineSearcher*           m_line_searcher            = nullptr;
     GlobalLinearSystem*     m_global_linear_system     = nullptr;
     NewtonToleranceManager* m_newton_tolerance_manager = nullptr;
 
-    GlobalAnimator*             m_global_animator               = nullptr;
-    GlobalExternalForceManager* m_global_external_force_manager = nullptr;
-    GlobalDiffSimManager*       m_global_diff_sim_manager       = nullptr;
-    GlobalActiveSetManager*     m_global_active_set_manager     = nullptr;
-    //GlobalDiffContactManager*    m_global_diff_contact_manager    = nullptr;
-    //GlobalAdjointMethodReplayer* m_global_adjoint_method_replayer = nullptr;
-    AffineBodyDynamics* m_affine_body_dynamics = nullptr;
+    GlobalAnimator*              m_global_animator                = nullptr;
+    GlobalExternalForceManager*  m_global_external_force_manager  = nullptr;
+    GlobalDiffSimManager*        m_global_diff_sim_manager        = nullptr;
+    GlobalActiveSetManager*      m_global_active_set_manager      = nullptr;
+    GlobalAdjointMethodReplayer* m_global_adjoint_method_replayer = nullptr;
+    AffineBodyDynamics*          m_affine_body_dynamics           = nullptr;
     InterAffineBodyConstitutionManager* m_inter_affine_body_constitution_manager = nullptr;
-    //ABDDiffSimManager*           m_abd_diff_sim_manager           = nullptr;
     FiniteElementMethod* m_finite_element_method = nullptr;
 
     SizeT m_current_frame    = 0;
+    bool  m_is_backward      = false;
     SizeT m_newton_iter      = 0;
     SizeT m_line_search_iter = 0;
 
@@ -172,5 +175,8 @@ class SimEngine final : public backend::SimEngine
     CAS<IndexT> m_strict_mode;
     CAS<Float>  m_ccd_tol;
     CAS<IndexT> m_dump_surface;
+
+    friend class GlobalAdjointMethodReplayer;
+    void record_adjoint_state();
 };
 }  // namespace uipc::backend::cuda

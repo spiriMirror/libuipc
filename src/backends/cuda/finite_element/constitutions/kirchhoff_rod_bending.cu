@@ -24,6 +24,9 @@
  */
 
 #include <finite_element/finite_element_extra_constitution.h>
+#include <finite_element/finite_element_extra_constitution_diff_parm_reporter.h>
+#include <finite_element/fem_diff_sim_manager.h>
+#include <sim_engine.h>
 #include <uipc/builtin/attribute_name.h>
 #include <finite_element/constitutions/kirchhoff_rod_bending_function.h>
 #include <numbers>
@@ -88,6 +91,7 @@ namespace
         Float                                  dt,
         Float                                  Pi,
         bool                                   gradient_only,
+        bool                                   project_hessian,
         int                                    n)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
@@ -125,9 +129,92 @@ namespace
         KRB::ddEddX(H, k, X, L0, r, Pi);
 
         H *= dt2;
-        make_spd(H);
+        if(project_hessian)
+            make_spd(H);
         TripletMatrixAssembler TMA{H3x3s};
         TMA.half_block<StencilSize>(I * HalfHessianSize).write(hinge, H);
+    }
+
+    __global__ void kirchhoff_bending_update_parameters(cuda_tool::CBufferView<Vector2i> bindings,
+                                                        cuda_tool::CBufferView<Float> parameters,
+                                                        cuda_tool::BufferView<Float> stiffness)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i < bindings.size())
+        {
+            const auto item    = bindings(i);
+            stiffness(item(0)) = parameters(item(1));
+        }
+    }
+
+    template <bool Rest>
+    __global__ void kirchhoff_bending_parameter_products(
+        cuda_tool::CBufferView<Vector3i>          hinges,
+        cuda_tool::CBufferView<Vector2i>          bindings,
+        cuda_tool::CBufferView<Float>             stiffness,
+        cuda_tool::CBufferView<Float>             thicknesses,
+        cuda_tool::CBufferView<Vector3>           current,
+        cuda_tool::CBufferView<Vector3>           rest,
+        cuda_tool::CBufferView<IndexT>            fixed,
+        cuda_tool::CBufferView<Vector3i>          rest_indices,
+        cuda_tool::TripletMatrixView<Float, 3, 1> products,
+        Float                                     dt)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= (Rest ? hinges.size() : bindings.size()))
+            return;
+        IndexT hinge = i;
+        if constexpr(!Rest)
+            hinge = bindings(i)(0);
+        const auto vertices = hinges(hinge);
+        if constexpr(Rest)
+        {
+            if(rest_indices(vertices(0)).maxCoeff() < 0
+               && rest_indices(vertices(1)).maxCoeff() < 0
+               && rest_indices(vertices(2)).maxCoeff() < 0)
+                return;
+        }
+        const Vector3 ea = rest(vertices(1)) - rest(vertices(0));
+        const Vector3 eb = rest(vertices(2)) - rest(vertices(1));
+        const Float   la = ea.norm(), lb = eb.norm(), rest_length = la + lb;
+        Vector9       x, grad;
+        for(int v = 0; v < 3; ++v)
+            x.segment<3>(3 * v) = current(vertices(v));
+        KRB::dEdX(grad,
+                  Rest ? stiffness(hinge) : Float{1},
+                  x,
+                  rest_length,
+                  thicknesses(vertices(1)),
+                  Float{std::numbers::pi});
+        grad *= dt * dt;
+        if constexpr(Rest)
+        {
+            // The forward curvature uses only the sum of the two rest lengths;
+            // in particular it has no rest turning angle.
+            grad *= -Float{1} / rest_length;
+            const Vector3 dL[] = {-ea / la, ea / la - eb / lb, eb / lb};
+            for(int v = 0; v < 3; ++v)
+                if(!fixed(vertices(v)))
+                    for(int p = 0; p < 3; ++p)
+                        for(int axis = 0; axis < 3; ++axis)
+                        {
+                            const auto parameter = rest_indices(vertices(p))(axis);
+                            if(parameter >= 0)
+                                products(27 * i + 9 * v + 3 * p + axis)
+                                    .write(
+                                        vertices(v),
+                                        parameter,
+                                        (grad.segment<3>(3 * v) * dL[p](axis)).eval());
+                        }
+        }
+        else
+        {
+            const auto parameter = bindings(i)(1);
+            for(int v = 0; v < 3; ++v)
+                if(!fixed(vertices(v)))
+                    products(3 * i + v).write(
+                        vertices(v), parameter, grad.segment<3>(3 * v).eval());
+        }
     }
 }  // namespace
 
@@ -273,6 +360,7 @@ class KirchhoffRodBending final : public FiniteElementExtraConstitution
                 info.dt(),
                 Pi,
                 info.gradient_only(),
+                !engine().is_backward(),
                 n);
         }
     }
@@ -280,4 +368,125 @@ class KirchhoffRodBending final : public FiniteElementExtraConstitution
 
 
 REGISTER_SIM_SYSTEM(KirchhoffRodBending);
+
+class DiffKirchhoffRodBending final : public FiniteElementExtraConstitutionDiffParmReporter
+{
+  public:
+    using Base = FiniteElementExtraConstitutionDiffParmReporter;
+    using Base::Base;
+    U64 get_uid() const noexcept override { return 15; }
+
+  private:
+    FEMDiffSimManager*                m_rest = nullptr;
+    vector<Vector2i>                  m_host_bindings;
+    cuda_tool::DeviceBuffer<Vector2i> m_bindings;
+    bool                              m_has_rest = false;
+
+    auto& model() noexcept
+    {
+        return static_cast<KirchhoffRodBending&>(constitution());
+    }
+
+    void do_build(BuildInfo&) override
+    {
+        m_rest = &require<FEMDiffSimManager>();
+    }
+
+    void do_init(FilteredInfo& info) override
+    {
+        unordered_map<IndexT, IndexT> center_parameter;
+        info.for_each(world().scene().geometries(),
+                      [&](const FiniteElementMethod::ForEachInfo& item,
+                          geometry::SimplicialComplex&            mesh)
+                      {
+                          if(auto attr = mesh.vertices().find<IndexT>("diff/bending_stiffness"))
+                          {
+                              const auto ids = attr->view();
+                              for(SizeT v = 0; v < ids.size(); ++v)
+                                  if(ids[v] >= 0)
+                                      center_parameter.emplace(
+                                          item.geo_info().vertex_offset + v, ids[v]);
+                          }
+                      });
+        for(SizeT i = 0; i < model().h_hinges.size(); ++i)
+        {
+            const auto center = model().h_hinges[i](1);
+            if(auto it = center_parameter.find(center); it != center_parameter.end())
+                m_host_bindings.push_back(Vector2i{static_cast<IndexT>(i), it->second});
+        }
+        m_bindings.copy_from(m_host_bindings);
+        info.for_each(world().scene().rest_geometries(),
+                      [&](const FiniteElementMethod::ForEachInfo&, geometry::SimplicialComplex& mesh)
+                      {
+                          if(auto attr = mesh.vertices().find<Vector3i>("diff/position"))
+                              for(const auto& ids : attr->view())
+                                  m_has_rest |= ids.maxCoeff() >= 0;
+                      });
+    }
+
+    void do_validate(DiffParmUpdateInfo&) override
+    {
+        const auto values = world().scene().diff_sim().parameters().view();
+        for(const auto& binding : m_host_bindings)
+            UIPC_ASSERT_THROW(binding(1) >= 0 && binding(1) < values.size()
+                                  && std::isfinite(values[binding(1)])
+                                  && values[binding(1)] >= 0,
+                              "Kirchhoff rod bending stiffness must be finite and nonnegative");
+    }
+
+    void do_update(DiffParmUpdateInfo& info) override
+    {
+        if(m_bindings.size())
+        {
+            auto k = kirchhoff_bending_update_parameters;
+            k<<<cuda_tool::best_grid_dim(m_bindings.size(), k), cuda_tool::best_block_dim(k)>>>(
+                m_bindings.cview(),
+                info.parameters(),
+                model().bending_stiffnesses.view());
+        }
+    }
+
+    void do_report_extent(DiffParmExtentInfo& info) override
+    {
+        info.triplet_count(3 * m_bindings.size()
+                           + (m_has_rest ? 27 * model().hinges.size() : 0));
+    }
+
+    void do_assemble(DiffParmInfo& info) override
+    {
+        const auto material_count = m_bindings.size();
+        const auto hinge_count    = model().hinges.size();
+        if(material_count)
+        {
+            auto k = kirchhoff_bending_parameter_products<false>;
+            k<<<cuda_tool::best_grid_dim(material_count, k), cuda_tool::best_block_dim(k)>>>(
+                model().hinges.cview(),
+                m_bindings.cview(),
+                model().bending_stiffnesses.cview(),
+                info.thicknesses(),
+                info.xs(),
+                info.x_bars(),
+                info.is_fixed(),
+                m_rest->rest_parameter_indices(),
+                info.pGpP().subview(0, 3 * material_count),
+                info.dt());
+        }
+        if(m_has_rest && hinge_count)
+        {
+            auto k = kirchhoff_bending_parameter_products<true>;
+            k<<<cuda_tool::best_grid_dim(hinge_count, k), cuda_tool::best_block_dim(k)>>>(
+                model().hinges.cview(),
+                m_bindings.cview(),
+                model().bending_stiffnesses.cview(),
+                info.thicknesses(),
+                info.xs(),
+                info.x_bars(),
+                info.is_fixed(),
+                m_rest->rest_parameter_indices(),
+                info.pGpP().subview(3 * material_count, 27 * hinge_count),
+                info.dt());
+        }
+    }
+};
+REGISTER_SIM_SYSTEM(DiffKirchhoffRodBending);
 }  // namespace uipc::backend::cuda

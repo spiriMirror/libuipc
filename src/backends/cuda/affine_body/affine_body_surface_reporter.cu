@@ -105,9 +105,9 @@ void AffinebodySurfaceReporter::Impl::init(backend::WorldVisitor& world)
         SizeT geoI = 0;
         abd().for_each(
             geo_slots,
-            [&](geometry::SimplicialComplex& sc)
+            [&](const AffineBodyDynamics::ForEachInfo& info, geometry::SimplicialComplex& sc)
             {
-                auto& geo_info   = abd().geo_infos[geoI];
+                auto& geo_info   = info.geo_info();
                 auto  body_count = sc.instances().size();
 
                 auto geo_vertex_offset_in_global = geo_info.vertex_offset  // offset in affine body vertex

@@ -24,4 +24,8 @@ void DiffParmReporter::update_diff_parm(GlobalDiffSimManager::DiffParmUpdateInfo
 {
     do_update(info);
 }
+void DiffParmReporter::validate_diff_parm(GlobalDiffSimManager::DiffParmUpdateInfo& info)
+{
+    do_validate(info);
+}
 }  // namespace uipc::backend::cuda

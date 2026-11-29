@@ -9,7 +9,7 @@ include(cmake/uipc_utils.cmake)
 if(DEFINED SKBUILD_PROJECT_VERSION)
    set(UIPC_VERSION ${SKBUILD_PROJECT_VERSION})
 else()
-    set(UIPC_VERSION "0.9.0")
+    set(UIPC_VERSION "1.0.0")
 endif()
 uipc_parse_version(${UIPC_VERSION} UIPC_VERSION_MAJOR UIPC_VERSION_MINOR UIPC_VERSION_PATCH)
 

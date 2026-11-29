@@ -46,6 +46,8 @@ class AffineBodyAnimator final : public Animator
     class Impl;
 
     using AnimatedGeoInfo = AffineBodyDynamics::GeoInfo;
+    span<const AnimatedGeoInfo> geometries(U64 constraint_uid) const;
+    void                        refresh_extents();
 
     class FilteredInfo
     {
@@ -177,6 +179,7 @@ class AffineBodyAnimator final : public Animator
       public:
         void init(backend::WorldVisitor& world);
         void step();
+        void refresh_extents();
 
         S<const geometry::AttributeSlot<Float>> dt_attr;
 

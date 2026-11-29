@@ -4,6 +4,8 @@ A Cross-Platform Modern C++20 **Lib**rary of **U**nified **I**ncremental **P**ot
 
 ## Specific Build Instructions
 
+- For gradient-based simulation, see [Install and verify differentiable simulation](differentiable.md).
+  It covers the CUDA source build, the optional PyTorch dependency, and a two-frame gradient check.
 - Libuipc:
     - [Windows](./windows.md)
     - [Linux](./linux.md)

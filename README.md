@@ -23,6 +23,7 @@ We are **actively** developing Libuipc. Feedback and contributions are welcome!
   - [Table of Contents](#table-of-contents)
   - [What is libuipc?](#what-is-libuipc)
     - [Why libuipc](#why-libuipc)
+  - [News](#news)
   - [Catalogue](#catalogue)
     - [Stiff-GIPC Benchmark Suite (46–51)](#stiff-gipc-benchmark-suite-4651)
     - [Robotics](#robotics)
@@ -33,7 +34,6 @@ We are **actively** developing Libuipc. Feedback and contributions are welcome!
     - [From Source](#from-source)
   - [Quick Start (Python)](#quick-start-python)
   - [Contributing \& Support](#contributing--support)
-  - [News](#news)
   - [License \& Acknowledgments](#license--acknowledgments)
   - [Citation](#citation)
 
@@ -50,46 +50,72 @@ libuipc is organized in three layers: a friendly scene API on top, a reusable si
 - **Easy & Powerful**: Libuipc provides an intuitive and unified way to create and access vivid simulation scenes. It supports a variety of object types, including threads, cloth, shells, soft bodies, rigid bodies and fluids (coming soon), and constraints can be added with ease.
 - **Fast & Robust**: Libuipc is designed to run fully in parallel on the GPU, achieving high performance and enabling large-scale simulations. It features a robust and accurate frictional contact model that effectively handles complex frictional scenarios without penetration.
 - **High Flexibility**: Libuipc provides APIs in both Python and C++ and supports both Linux and Windows systems.
-- **Differentiation roadmap**: Libuipc provides differentiable simulation APIs for backward optimizations. (Will Release Soon!)
+- **Differentiable simulation**: This source tree computes first-order gradients through coupled FEM and affine-body simulations on CUDA. Optimize rest shapes, material parameters, initial states or joint controls using [PyTorch](docs/tutorial/differentiable_simulation.md) or the [native C++ and NumPy interfaces](docs/tutorial/differentiable_native.md).
+
+## News
+
+**2026-11-29**: **Libuipc v1.0.0 is done！** Libuipc simulates rigid and
+deformable bodies, including cloth and rods, in one GPU solver with frictional
+contact and articulated joints. Its differentiable CUDA backend supports
+optimization of rest shapes, material properties, friction coefficients,
+initial states, and joint controls through PyTorch, NumPy, or native C++.
+
+**2026-11-24**: Many thanks to [NVIDIA](https://www.nvidia.cn/) for contributing the CUDA optimizations in PRs #512–#517. Their work substantially improved libuipc’s end-to-end simulation performance.
+
+**2026-8-24**: We preliminarily optimized the CUDA backend, improving the framework's simulation performance across the board — and **Libuipc v1.0 will be ready soon**!
+
+**2026-3-29**: Thanks [Genesis AI](https://genesis-embodied-ai.github.io/) for contributing [AL-IPC](https://simulation-intelligence.github.io/barrier-free/) (Augmented Lagrangian IPC) integration, a Minimal Coordinate Articulated Joint System (ExternalArticulationConstraint) for affine bodies, and the CIBuildWheel cross-platform PyPI packaging pipeline.
+
+**2026-2-13**: [Cursor](https://www.cursor.com/) AI-assisted development support — see `.cursor/` for built-in commands and rules.
+
+**2026-2-7**: `pip install pyuipc` on PyPI (Win/Linux, Python 3.10–3.13, CUDA 12.8).
+
+**2025-11-01**: The prototype implementation of Libuipc was open-sourced ([Stiff-GIPC](https://github.com/KemengHuang/Stiff-GIPC)) as our performance benchmark reference.
+
+**2025-5-23**: [StiffGIPC](https://dl.acm.org/doi/10.1145/3735126) presented at SIGGRAPH 2025.
+
+**2024-11-25**: Libuipc v0.9.0 (Alpha) published — feedback welcome via [Issues](https://github.com/spiriMirror/libuipc/issues) and [PRs](https://github.com/spiriMirror/libuipc/pulls)!
 
 ## Catalogue
 
-Runnable examples live in [libuipc-samples/examples/](https://github.com/spiriMirror/libuipc-samples/tree/main/examples) — each is a self-contained `main.py` with a GUI (run/stop) and most support `--headless [N]` benchmarking. Highlights:
+See the [forward simulation examples](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward)
+and [differentiable optimization examples](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/backward).
+Selected forward scenes support headless benchmarking.
 
 ### Stiff-GIPC Benchmark Suite (46–51)
 
 The portable small/standard/stress workloads and same-environment comparison
 protocol are documented in [Testing and Benchmarks](https://spirimirror.github.io/libuipc-doc/development/testing_and_benchmarks/).
 
-- [46: set_case2](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/46_stiff_gipc_benchmark)
-- [47: set_case7](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/47_mas_bunny)
-- [48: set_case1](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/48_abd_fem_cube_stack)
-- [49: set_case4](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/49_pinned_cloth)
-- [50: set_case5](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/50_twisting_bar)
-- [51: set_case6](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/51_cube_wall_cloth)
+- [46: set_case2](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/46_stiff_gipc_benchmark)
+- [47: set_case7](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/47_mas_bunny)
+- [48: set_case1](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/48_abd_fem_cube_stack)
+- [49: set_case4](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/49_pinned_cloth)
+- [50: set_case5](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/50_twisting_bar)
+- [51: set_case6](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/51_cube_wall_cloth)
 
 ### Robotics
 
-- [45: robot hand (URDF links + soft constraints + ABD cube)](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/45_robot_hand)
-- [52: four-finger robot hand grasps and places a free ABD apple](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/52_robot_hand_grasp_apple)
+- [45: robot hand (URDF links + soft constraints + ABD cube)](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/45_robot_hand)
+- [52: four-finger robot hand grasps and places a free ABD apple](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/52_robot_hand_grasp_apple)
 
 ### FEM & Cloth
 
-- [3: periodically pressed tetrahedron](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/3_periodically_pressed_tetrahedron)
-- [11: bunny + cloth](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/11_bunny_cloth)
-- [23: Kirchhoff rod bending](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/23_kirchoff_rod_bending)
-- [24: sewing pattern](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/24_sewing_pattern)
-- [34: cloth stack](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/34_cloth_stack)
-- [36: vertex stitch family](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/36_vertex_stitch_family)
+- [3: periodically pressed tetrahedron](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/3_periodically_pressed_tetrahedron)
+- [11: bunny + cloth](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/11_bunny_cloth)
+- [23: Kirchhoff rod bending](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/23_kirchoff_rod_bending)
+- [24: sewing pattern](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/24_sewing_pattern)
+- [34: cloth stack](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/34_cloth_stack)
+- [36: vertex stitch family](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/36_vertex_stitch_family)
 
 ### Rigid Bodies, Joints & Coupling
 
-- [2: walking cube](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/2_walking_cube)
-- [6: wrecking balls](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/6_wrecking_balls)
-- [10: ramp sliding](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/10_ramp_sliding)
-- [12: soft transform constraint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/12_soft_transform_constraint)
-- [17: revolute joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/17_affine_body_revolute_joint)
-- [18: pendulum joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/18_pendulum_joint)
+- [2: walking cube](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/2_walking_cube)
+- [6: wrecking balls](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/6_wrecking_balls)
+- [10: ramp sliding](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/10_ramp_sliding)
+- [12: soft transform constraint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/12_soft_transform_constraint)
+- [17: revolute joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/17_affine_body_revolute_joint)
+- [18: pendulum joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/18_pendulum_joint)
 
 
 ## Installation
@@ -152,6 +178,12 @@ Full guide (incl. Docker and CUDA/driver compatibility notes): [Build & Install]
 
 ## Quick Start (Python)
 
+For gradient-based design or control with a build of this checkout, see
+the [installation and gradient check](docs/build_install/differentiable.md),
+the [PyTorch example](docs/tutorial/differentiable_simulation.md), and the
+[list of supported physical parameters](docs/specification/differentiable_parameters.md).
+Ordinary forward simulation does not require PyTorch or trajectory recording.
+
 ```python
 from uipc.core import Engine, World, Scene
 from uipc.geometry import SimplicialComplexIO, ground, label_surface, label_triangle_orient, flip_inward_triangles
@@ -190,24 +222,6 @@ Reference](https://spirimirror.github.io/libuipc-doc/specification/scene_config/
 - **Pull requests** are welcome — CI runs the full simulation suite, please keep it green.
 - **For maintainers**: `.cursor/` holds AI-assisted build/test/commit/PR commands and style rules; `agent_docs/` documents the architecture.
 
-## News
-
-**2026-11-24**: Many thanks to [NVIDIA](https://www.nvidia.cn/) for contributing the CUDA optimizations in PRs #512–#517. Their work substantially improved libuipc’s end-to-end simulation performance.
-
-**2026-8-24**: We preliminarily optimized the CUDA backend, improving the framework's simulation performance across the board — and **Libuipc v1.0 will be ready soon**!
-
-**2026-3-29**: Thanks [Genesis AI](https://genesis-embodied-ai.github.io/) for contributing [AL-IPC](https://simulation-intelligence.github.io/barrier-free/) (Augmented Lagrangian IPC) integration, a Minimal Coordinate Articulated Joint System (ExternalArticulationConstraint) for affine bodies, and the CIBuildWheel cross-platform PyPI packaging pipeline.
-
-**2026-2-13**: [Cursor](https://www.cursor.com/) AI-assisted development support — see `.cursor/` for built-in commands and rules.
-
-**2026-2-7**: `pip install pyuipc` on PyPI (Win/Linux, Python 3.10–3.13, CUDA 12.8).
-
-**2025-11-01**: The prototype implementation of Libuipc was open-sourced ([Stiff-GIPC](https://github.com/KemengHuang/Stiff-GIPC)) as our performance benchmark reference.
-
-**2025-5-23**: [StiffGIPC](https://dl.acm.org/doi/10.1145/3735126) presented at SIGGRAPH 2025.
-
-**2024-11-25**: Libuipc v0.9.0 (Alpha) published — feedback welcome via [Issues](https://github.com/spiriMirror/libuipc/issues) and [PRs](https://github.com/spiriMirror/libuipc/pulls)!
-
 ## License & Acknowledgments
 
 libuipc is released under the **Apache License 2.0** (see [LICENSE](LICENSE)).
@@ -232,6 +246,18 @@ If you use **Libuipc** in your project, please cite our works:
       month = may,
       articleno = {31},
       numpages = {20}
+}
+```
+
+```bibtex
+@misc{diffgipc2026,
+      title = {DiffGIPC: Differentiable Mixed-Coordinate Contact Mechanics on GPU},
+      author = {Kemeng Huang and Bowen Ren and Xinyu Lu and Minchen Li and Taku Komura},
+      year = {2026},
+      eprint = {2610.19091},
+      archivePrefix = {arXiv},
+      primaryClass = {cs.GR},
+      url = {https://arxiv.org/abs/2610.19091}
 }
 ```
 

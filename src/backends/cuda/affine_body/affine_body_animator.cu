@@ -145,6 +145,12 @@ void AffineBodyAnimator::Impl::step()
         constraint->step(info);
     }
 
+    refresh_extents();
+}
+
+void AffineBodyAnimator::Impl::refresh_extents()
+{
+
     span<IndexT> constraint_energy_counts = constraint_energy_offsets_counts.counts();
     span<IndexT> constraint_gradient_counts = constraint_gradient_offsets_counts.counts();
     span<IndexT> constraint_hessian_counts = constraint_hessian_offsets_counts.counts();
@@ -163,6 +169,21 @@ void AffineBodyAnimator::Impl::step()
     constraint_energy_offsets_counts.scan();
     constraint_gradient_offsets_counts.scan();
     constraint_hessian_offsets_counts.scan();
+}
+
+void AffineBodyAnimator::refresh_extents()
+{
+    m_impl.refresh_extents();
+}
+
+span<const AffineBodyAnimator::AnimatedGeoInfo> AffineBodyAnimator::geometries(U64 uid) const
+{
+    const auto found = m_impl.uid_to_constraint_index.find(uid);
+    UIPC_ASSERT_THROW(found != m_impl.uid_to_constraint_index.end(),
+                      "Unknown affine constraint UID {}",
+                      uid);
+    const auto [offset, count] = m_impl.constraint_geo_info_offsets_counts[found->second];
+    return span<const AnimatedGeoInfo>{m_impl.anim_geo_infos}.subspan(offset, count);
 }
 
 void AffineBodyAnimator::compute_energy(ABDLineSearchReporter::ComputeEnergyInfo& info)

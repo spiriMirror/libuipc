@@ -1,3 +1,4 @@
+#include <time_integrator/bdf2_flag.h>
 #include <affine_body/bdf/abd_bdf2_state.h>
 #include <affine_body/affine_body_dynamics.h>
 
@@ -8,7 +9,12 @@ REGISTER_SIM_SYSTEM(ABDBDF2State);
 void ABDBDF2State::do_build()
 {
     // just require the affine body dynamics
-    require<AffineBodyDynamics>();
+    m_owner = &require<AffineBodyDynamics>();
+    if(auto* bdf2 = find<BDF2Flag>())
+    {
+        m_active    = true;
+        bdf2->m_abd = this;
+    }
 }
 
 void ABDBDF2State::resize(SizeT size)
@@ -31,8 +37,8 @@ bool ABDBDF2State::Impl::try_recover(RecoverInfo& info)
     auto path  = info.dump_path(UIPC_RELATIVE_SOURCE_FILE);
     auto frame = info.frame();
 
-    return dump_q_n_1s.load<Vector12>(fmt::format("{}q_n_1.{}", path, frame))  //
-           && dump_q_v_n_1s.load<Vector12>(fmt::format("{}qv_n_1.{}", path, frame));
+    return dump_q_n_1s.load_records<Vector12>(fmt::format("{}q_n_1.{}", path, frame))  //
+           && dump_q_v_n_1s.load_records<Vector12>(fmt::format("{}qv_n_1.{}", path, frame));
 }
 
 void ABDBDF2State::Impl::apply_recover(RecoverInfo& info)
@@ -54,7 +60,16 @@ bool ABDBDF2State::do_dump(DumpInfo& info)
 
 bool ABDBDF2State::do_try_recover(RecoverInfo& info)
 {
-    return m_impl.try_recover(info);
+    if(!m_impl.try_recover(info))
+        return false;
+    // An external state write clears both histories. The same empty pair
+    // in a checkpoint requests the usual upstream BDF2 startup at its next step.
+    const auto positions  = m_impl.dump_q_n_1s.view<Vector12>().size();
+    const auto velocities = m_impl.dump_q_v_n_1s.view<Vector12>().size();
+    if(positions == 0 && velocities == 0)
+        return true;
+    return m_active && info.frame() > 0 && positions == m_owner->qs().size()
+           && velocities == positions;
 }
 
 void ABDBDF2State::do_apply_recover(RecoverInfo& info)

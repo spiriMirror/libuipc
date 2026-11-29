@@ -13,6 +13,7 @@ PyWorld::PyWorld(py::module& m)
 
     class_World.def(py::init<Engine&>(),
                     py::arg("engine"),
+                    py::keep_alive<1, 2>(),
                     R"(Create a world with an engine.
 Args:
     engine: Engine instance to use.)");
@@ -24,6 +25,10 @@ Args:
                     R"(Initialize the world with a scene.
 Args:
     scene: Scene to initialize the world with.)");
+    class_World.def("has_scene",
+                    &World::has_scene,
+                    py::arg("scene"),
+                    R"(Return whether this world is attached to the given scene.)");
     class_World.def("advance",
                     &World::advance,
                     py::call_guard<py::gil_scoped_release>(),

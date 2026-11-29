@@ -30,6 +30,8 @@
 #include <time_integrator/time_integrator.h>
 #include <uipc/builtin/attribute_name.h>
 #include <finite_element/constitutions/stress_plastic_discrete_shell_bending_function.h>
+#include <finite_element/constitutions/plastic_bending_adjoint.h>
+#include <sim_engine.h>
 #include <utils/fixed_bank_soa_evd.h>
 #include <utils/matrix_assembler.h>
 #include <utils/dump_utils.h>
@@ -55,6 +57,7 @@ namespace
         Float    bending_stiffness = 0.0;
         Float    yield_stress      = 0.0;
         Float    hardening_modulus = 0.0;
+        Vector3i diff_parameters   = -Vector3i::Ones();
     };
 
     bool stencil_less(const Vector4i& a, const Vector4i& b)
@@ -106,7 +109,7 @@ namespace
         energies(I) = E * V_bar * dt * dt;
     }
 
-    template <bool GradientOnly>
+    template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void StressPlasticDiscreteShellBending_do_compute_gradient_hessian_kernel(
         cuda_tool::BufferView<Vector4i>        stencils,
         cuda_tool::BufferView<Float>           bending_stiffnesses,
@@ -161,11 +164,16 @@ namespace
             DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
 
             H12x12 *= Vdt2;
-            Vector12 eigen_values;
-            selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
             TripletMatrixAssembler TMA{H3x3s};
-            TMA.half_block<StencilSize>(I * HalfHessianSize)
-                .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+            if constexpr(ProjectHessian)
+            {
+                Vector12 eigen_values;
+                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
+                TMA.half_block<StencilSize>(I * HalfHessianSize)
+                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+            }
+            else
+                TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);
         }
     }
 
@@ -235,7 +243,10 @@ void launch_stress_plastic_bending_gradient_hessian(const BendingGradientHessian
     }
     else
     {
-        auto k = StressPlasticDiscreteShellBending_do_compute_gradient_hessian_kernel<false>;
+        auto k =
+            info.project_hessian ?
+                StressPlasticDiscreteShellBending_do_compute_gradient_hessian_kernel<false, true> :
+                StressPlasticDiscreteShellBending_do_compute_gradient_hessian_kernel<false, false>;
         constexpr int BlockSize = 32;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.stencils,
@@ -283,6 +294,7 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
     vector<Float>    h_yield_stresses;
     vector<Float>    h_hardening_moduli;
     vector<Float>    h_V_bars;
+    vector<Vector3i> h_diff_parameters;
 
     cuda_tool::DeviceBuffer<Vector4i> stencils;
     cuda_tool::DeviceBuffer<Float>    bending_stiffnesses;
@@ -292,6 +304,8 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
     cuda_tool::DeviceBuffer<Float>    yield_stresses;
     cuda_tool::DeviceBuffer<Float>    hardening_moduli;
     cuda_tool::DeviceBuffer<Float>    V_bars;
+
+    auto& yield_values() noexcept { return yield_stresses; }
 
     virtual void do_build(BuildInfo& info) override {}
 
@@ -303,6 +317,7 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
         auto geo_slots    = world().scene().geometries();
 
         vector<StencilRecord> stencil_records;
+        const bool            differentiable = engine().has_diff_system();
 
         info.for_each(
             geo_slots,
@@ -359,11 +374,22 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
                                      E(1),
                                      *stencil_info.oppo_verts.rbegin()};
 
+                    Vector3i diff_parameters = -Vector3i::Ones();
+                    if(differentiable)
+                    {
+                        constexpr const char* names[] = {"diff/bending_stiffness",
+                                                         "diff/bending_yield_stress",
+                                                         "diff/bending_hardening_modulus"};
+                        for(int p = 0; p < 3; ++p)
+                            if(const auto attr = sc.edges().find<IndexT>(names[p]))
+                                diff_parameters(p) = attr->view()[stencil_info.edge_index];
+                    }
                     stencil_records.push_back(StencilRecord{
                         .stencil           = stencil.array() + vertex_offset_v,
                         .bending_stiffness = bs_view[stencil_info.edge_index],
                         .yield_stress      = ys_view[stencil_info.edge_index],
                         .hardening_modulus = hm_view[stencil_info.edge_index],
+                        .diff_parameters   = diff_parameters,
                     });
                 }
             });
@@ -376,12 +402,16 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
         h_bending_stiffness.resize(stencil_records.size());
         h_yield_stresses.resize(stencil_records.size());
         h_hardening_moduli.resize(stencil_records.size());
+        if(differentiable)
+            h_diff_parameters.resize(stencil_records.size());
         for(auto&& [i, record] : enumerate(stencil_records))
         {
             h_stencils[i]          = record.stencil;
             h_bending_stiffness[i] = record.bending_stiffness;
             h_yield_stresses[i]    = record.yield_stress;
             h_hardening_moduli[i]  = record.hardening_modulus;
+            if(differentiable)
+                h_diff_parameters[i] = record.diff_parameters;
         }
 
         auto x_bars      = info.rest_positions();
@@ -484,10 +514,19 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
                                              info.dt(),
                                              info.gradient_only(),
                                              yield_stresses.view(),
-                                             info.stream()});
+                                             info.stream(),
+                                             !engine().is_backward()});
     }
 };
 REGISTER_SIM_SYSTEM(StressPlasticDiscreteShellBending);
+
+class StressPlasticBendingReplayer final
+    : public plastic_bending_diff::Replayer<StressPlasticDiscreteShellBending, true>
+{
+  public:
+    using Replayer::Replayer;
+};
+REGISTER_SIM_SYSTEM(StressPlasticBendingReplayer);
 
 class StressPlasticDiscreteShellBendingTimeIntegrator final : public TimeIntegrator
 {
@@ -544,9 +583,10 @@ class StressPlasticDiscreteShellBendingTimeIntegrator final : public TimeIntegra
         auto path  = info.dump_path(UIPC_RELATIVE_SOURCE_FILE);
         auto frame = info.frame();
 
-        return dump_theta_bars.load<Float>(fmt::format("{}theta_bar.{}", path, frame))
-               && dump_yield_stresses.load<Float>(
-                   fmt::format("{}yield_stress.{}", path, frame));
+        return dump_theta_bars.load(fmt::format("{}theta_bar.{}", path, frame),
+                                    spdsb->theta_bars)
+               && dump_yield_stresses.load(fmt::format("{}yield_stress.{}", path, frame),
+                                           spdsb->yield_stresses);
     }
 
     void do_apply_recover(RecoverInfo& info) override

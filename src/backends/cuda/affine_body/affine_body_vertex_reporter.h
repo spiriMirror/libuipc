@@ -34,9 +34,14 @@ class AffineBodyVertexReporter final : public VertexReporter
     virtual void do_report_count(VertexCountInfo& info) override;
     virtual void do_report_attributes(VertexAttributeInfo& info) override;
     virtual void do_report_displacements(VertexDisplacementInfo& info) override;
-    virtual U64 get_uid() const noexcept override;
+    virtual U64  get_uid() const noexcept override;
 
   private:
+    bool do_dump(DumpInfo& info) override;
+    bool do_try_recover(RecoverInfo& info) override;
+    void do_apply_recover(RecoverInfo& info) override;
+
     Impl m_impl;
+    bool m_recovered_update = false;
 };
 }  // namespace uipc::backend::cuda

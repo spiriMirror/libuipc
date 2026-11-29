@@ -26,7 +26,7 @@ if is_plat("linux") then
     add_rpathdirs("$ORIGIN")
 end
 
-set_version("0.9.0")
+set_version("1.0.0")
 
 -- Repository policy forbids compiler-cache wrappers because they make build
 -- provenance and CUDA diagnostics harder to reproduce.

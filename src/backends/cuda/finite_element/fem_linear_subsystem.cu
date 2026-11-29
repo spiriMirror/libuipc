@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <sim_engine.h>
 #include <finite_element/fem_linear_subsystem.h>
+#include <utils/pack_dofs.h>
 #include <finite_element/fem_linear_subsystem_reporter.h>
 #include <finite_element/finite_element_kinetic.h>
 #include <kernel_cout.h>
@@ -44,14 +45,21 @@
 
 namespace uipc::backend::cuda
 {
+void FEMLinearSubsystem::do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info)
+{
+    pack_dofs<3>(m_impl.fem().xs.cview(), info.dofs());
+}
+
 // ============================================================================
 // Named kernels (replacements for the former lambda kernel launches)
 // ============================================================================
 namespace
 {
-    __global__ void FEMLinearSubsystem_assemble_k1_kernel(cuda_tool::CBufferView<IndexT> is_fixed,
-                                                          cuda_tool::DenseVectorView<Float> gradients,
-                                                          int n)
+    __global__ void FEMLinearSubsystem_assemble_k1_kernel(
+        cuda_tool::CBufferView<IndexT>    is_fixed,
+        cuda_tool::CBufferView<Vector3i>  fixed_dofs,
+        cuda_tool::DenseVectorView<Float> gradients,
+        int                               n)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i >= n)
@@ -60,10 +68,15 @@ namespace
         {
             gradients.segment<3>(i * 3).as_eigen().setZero();
         }
+        else if(fixed_dofs.size())
+            for(int axis = 0; axis < 3; ++axis)
+                if(fixed_dofs(i)(axis))
+                    gradients(i * 3 + axis) = 0;
     }
 
     __global__ void FEMLinearSubsystem_assemble_k2_kernel(
         cuda_tool::CBufferView<IndexT>            is_fixed,
+        cuda_tool::CBufferView<Vector3i>          fixed_dofs,
         cuda_tool::TripletMatrixView<Float, 3, 3> hessians,
         int                                       n)
     {
@@ -78,6 +91,22 @@ namespace
                 hessians(I).write(i, j, Matrix3x3::Zero());
             else
                 hessians(I).write(i, j, Matrix3x3::Identity());
+        }
+        else if(fixed_dofs.size())
+        {
+            Matrix3x3 projected = H3;
+            for(int axis = 0; axis < 3; ++axis)
+            {
+                if(fixed_dofs(i)(axis))
+                    projected.row(axis).setZero();
+                if(fixed_dofs(j)(axis))
+                    projected.col(axis).setZero();
+            }
+            if(i == j)
+                for(int axis = 0; axis < 3; ++axis)
+                    if(fixed_dofs(i)(axis))
+                        projected(axis, axis) = 1;
+            hessians(I).write(i, j, projected);
         }
     }
 
@@ -218,12 +247,19 @@ namespace
     }
 
     __global__ void FEMLinearSubsystem_retrieve_solution_kernel(
-        cuda_tool::BufferView<Vector3> dxs, cuda_tool::CDenseVectorView<Float> result, int n)
+        cuda_tool::BufferView<Vector3>     dxs,
+        cuda_tool::CDenseVectorView<Float> result,
+        cuda_tool::CBufferView<Vector3i>   fixed_dofs,
+        int                                n)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i >= n)
             return;
         dxs(i) = -result.segment<3>(i * 3).as_eigen();
+        if(fixed_dofs.size())
+            for(int axis = 0; axis < 3; ++axis)
+                if(fixed_dofs(i)(axis))
+                    dxs(i)(axis) = 0;
     }
 
     __global__ void FEMLinearSubsystem_diag_norm_kernel(
@@ -232,6 +268,7 @@ namespace
         IndexT                                     fem_segment_offset,
         IndexT                                     fem_segment_count,
         cuda_tool::CBufferView<IndexT>             is_fixed,
+        cuda_tool::CBufferView<Vector3i>           fixed_dofs,
         int                                        n)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
@@ -242,13 +279,22 @@ namespace
         IndexT i = g_i - fem_segment_offset;
         IndexT j = g_j - fem_segment_offset;
 
-        if(i >= fem_segment_count || j >= fem_segment_count)
+        if(i < 0 || j < 0 || i >= fem_segment_count || j >= fem_segment_count)
             return;
         if(i == j)
         {
-            auto a              = abs(H3x3(0, 0));
-            auto b              = abs(H3x3(1, 1));
-            auto c              = abs(H3x3(2, 2));
+            auto a = abs(H3x3(0, 0));
+            auto b = abs(H3x3(1, 1));
+            auto c = abs(H3x3(2, 2));
+            if(fixed_dofs.size())
+            {
+                if(fixed_dofs(i)(0))
+                    a = 0;
+                if(fixed_dofs(i)(1))
+                    b = 0;
+                if(fixed_dofs(i)(2))
+                    c = 0;
+            }
             diag_blocks_norm(i) = is_fixed(i) ? 0 : max(max(a, b), c);
         }
     }
@@ -469,7 +515,9 @@ void FEMLinearSubsystem::Impl::prelaunch_assembly(GlobalLinearSystem::PrelaunchI
     // Without vertices nothing is launched. With vertices the kinetic
     // Hessians make the system non-empty, so the next assemble() always
     // joins the prelaunch stream before the legacy stream moves on.
-    if(vertex_count == 0)
+    // The prelaunch gather/fix-up handles whole fixed vertices only. Keep the
+    // ordinary assembly's coordinate masks for partially constrained vertices.
+    if(vertex_count == 0 || fem().fixed_dofs.size())
         return;
     if(info.ahead_of_contact())
     {
@@ -881,8 +929,10 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
     using namespace cuda_tool;
 
     // 0) record dof info
-    auto frame = sim_engine->frame();
-    fem().set_dof_info(frame, info.gradients().offset(), info.gradients().size());
+    if(sim_engine->has_diff_system())
+        fem().set_dof_info(sim_engine->frame(),
+                           info.gradients().offset(),
+                           info.gradients().size());
 
     bool has_complement =
         has_flags(info.component_flags(), GlobalLinearSystem::ComponentFlags::Complement);
@@ -984,7 +1034,7 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
         if(n > 0)
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
-                fem().is_fixed.cview(), info.gradients(), n);
+                fem().is_fixed.cview(), fem().fixed_dofs.cview(), info.gradients(), n);
         }
     }
 
@@ -1004,7 +1054,7 @@ void FEMLinearSubsystem::Impl::_clear_fixed_vertex_hessians(IndexT begin,
     if(n > 0)
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
-            fem().is_fixed.cview(), info.hessians().subview(begin, n), n);
+            fem().is_fixed.cview(), fem().fixed_dofs.cview(), info.hessians().subview(begin, n), n);
     }
 }
 
@@ -1080,7 +1130,7 @@ void FEMLinearSubsystem::Impl::retrieve_solution(GlobalLinearSystem::SolutionInf
     if(n > 0)
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
-            dxs, info.solution(), n);
+            dxs, info.solution(), fem().fixed_dofs.cview(), n);
     }
 }
 
@@ -1098,6 +1148,7 @@ Float FEMLinearSubsystem::Impl::diag_norm(GlobalLinearSystem::DiagNormInfo& info
             info.dof_offset() / 3,
             info.dof_count() / 3,
             fem().is_fixed.cview(),
+            fem().fixed_dofs.cview(),
             n);
     }
 

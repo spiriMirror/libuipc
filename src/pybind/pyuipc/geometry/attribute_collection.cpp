@@ -165,8 +165,9 @@ Returns:
                     return self.create(name, *arr.data());
                 }
 
-                bool is_vector =
-                    arr.ndim() == 1 || (arr.ndim() == 2 && arr.shape(1) == 1);
+                bool is_vector = arr.ndim() == 1
+                                 || (arr.ndim() == 2 && arr.shape(1) == 1)
+                                 || (arr.ndim() == 2 && arr.shape(0) == 1);
 
                 if(is_vector)  // Vector Type
                 {
@@ -182,9 +183,52 @@ Returns:
                     {
                         return self.create(name, to_matrix<Vector4i>(arr));
                     }
+                    else if(arr.shape(0) == 6)
+                    {
+                        return self.create(name, to_matrix<Vector6i>(arr));
+                    }
+                    else if(arr.shape(0) == 9)
+                    {
+                        return self.create(name, to_matrix<Vector9i>(arr));
+                    }
+                    else if(arr.shape(0) == 12)
+                    {
+                        return self.create(name, to_matrix<Vector12i>(arr));
+                    }
                     else
                     {
                         throw std::runtime_error(PYUIPC_MSG("Unsupported vector size"));
+                    }
+                }
+                else if(arr.ndim() == 2)  // Matrix Type or Vector Type
+                {
+                    if(arr.shape(0) == 2 && arr.shape(1) == 2)
+                    {
+                        return self.create(name, to_matrix<Matrix2x2i>(arr));
+                    }
+                    else if(arr.shape(0) == 3 && arr.shape(1) == 3)
+                    {
+                        return self.create(name, to_matrix<Matrix3x3i>(arr));
+                    }
+                    else if(arr.shape(0) == 4 && arr.shape(1) == 4)
+                    {
+                        return self.create(name, to_matrix<Matrix4x4i>(arr));
+                    }
+                    else if(arr.shape(0) == 6 && arr.shape(1) == 6)
+                    {
+                        return self.create(name, to_matrix<Matrix6x6i>(arr));
+                    }
+                    else if(arr.shape(0) == 9 && arr.shape(1) == 9)
+                    {
+                        return self.create(name, to_matrix<Matrix9x9i>(arr));
+                    }
+                    else if(arr.shape(0) == 12 && arr.shape(1) == 12)
+                    {
+                        return self.create(name, to_matrix<Matrix12x12i>(arr));
+                    }
+                    else
+                    {
+                        throw std::runtime_error(PYUIPC_MSG("Unsupported matrix size"));
                     }
                 }
                 else

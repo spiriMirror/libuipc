@@ -1,3 +1,4 @@
+#pragma once
 #include <pyuipc/pyuipc.h>
 
 namespace pyuipc::backend

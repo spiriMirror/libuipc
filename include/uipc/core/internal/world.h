@@ -14,6 +14,10 @@ class UIPC_CORE_API World final : public std::enable_shared_from_this<World>
   public:
     World(internal::Engine& e) noexcept;
     void init(internal::Scene& s);
+    bool has_scene(const internal::Scene& scene) const noexcept
+    {
+        return m_scene.get() == &scene;
+    }
 
     void advance();
     void sync();

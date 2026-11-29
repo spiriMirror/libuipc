@@ -87,6 +87,7 @@ class SimplexNormalContact : public ContactReporter
         auto PP_gradients() const noexcept { return m_PP_gradients; }
         auto PP_hessians() const noexcept { return m_PP_hessians; }
         bool gradient_only() const noexcept { return m_gradient_only; }
+        bool project_hessian() const noexcept { return m_project_hessian; }
         // Stream for every launch of the assembly (the legacy stream if null).
         cudaStream_t stream() const noexcept { return m_stream; }
 
@@ -103,8 +104,9 @@ class SimplexNormalContact : public ContactReporter
 
         cuda_tool::DoubletVectorView<Float, 3> m_PP_gradients;
         cuda_tool::TripletMatrixView<Float, 3> m_PP_hessians;
-        bool                                   m_gradient_only = false;
-        cudaStream_t                           m_stream        = nullptr;
+        bool                                   m_gradient_only   = false;
+        bool                                   m_project_hessian = true;
+        cudaStream_t                           m_stream          = nullptr;
     };
 
     class BuildInfo

@@ -30,6 +30,7 @@
  */
 
 #include <affine_body/abd_linear_subsystem.h>
+#include <utils/pack_dofs.h>
 #include <affine_body/abd_hessian_blocks.h>
 #include <sim_engine.h>
 #include <kernel_cout.h>
@@ -52,6 +53,11 @@
 
 namespace uipc::backend::cuda
 {
+void ABDLinearSubsystem::do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info)
+{
+    pack_dofs<12>(m_impl.abd().body_id_to_q.cview(), info.dofs());
+}
+
 namespace
 {
     using namespace cuda_tool;  // for eigen:: / view aliases used inside kernel bodies
@@ -1377,6 +1383,11 @@ void ABDLinearSubsystem::do_prelaunch_assembly(GlobalLinearSystem::PrelaunchInfo
 
 void ABDLinearSubsystem::do_assemble(GlobalLinearSystem::DiagInfo& info)
 {
+    // Parameter and history derivatives use this frame's global ABD DoF range.
+    if(engine().has_diff_system())
+        m_impl.abd().set_dof_info(engine().frame(),
+                                  info.gradients().offset(),
+                                  info.gradients().size());
     m_impl.assemble(info);
 }
 

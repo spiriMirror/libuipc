@@ -76,11 +76,11 @@ namespace detail
     static Vector3i pe_from_pt(const Vector<IndexT, 4>& flag)
     {
         UIPC_ASSERT_THROW(active_count(flag) == 3,
-                    "active count mismatch, yours=({},{},{},{})",
-                    flag[0],
-                    flag[1],
-                    flag[2],
-                    flag[3]);
+                          "active count mismatch, yours=({},{},{},{})",
+                          flag[0],
+                          flag[1],
+                          flag[2],
+                          flag[3]);
 
         Vector<IndexT, 3> offsets;
         if(flag[0] == 0)
@@ -110,11 +110,11 @@ namespace detail
     static Vector2i pp_from_pt(const Vector<IndexT, 4>& flag)
     {
         UIPC_ASSERT_THROW(active_count(flag) == 2,
-                    "active count mismatch, yours=({},{},{},{})",
-                    flag[0],
-                    flag[1],
-                    flag[2],
-                    flag[3]);
+                          "active count mismatch, yours=({},{},{},{})",
+                          flag[0],
+                          flag[1],
+                          flag[2],
+                          flag[3]);
 
         Vector<IndexT, 2> offsets;
         constexpr IndexT  N = 4;
@@ -136,11 +136,11 @@ namespace detail
     static Vector3i pe_from_ee(const Vector<IndexT, 4>& flag)
     {
         UIPC_ASSERT_THROW(active_count(flag) == 3,
-                    "active count mismatch, yours=({},{},{},{})",
-                    flag[0],
-                    flag[1],
-                    flag[2],
-                    flag[3]);
+                          "active count mismatch, yours=({},{},{},{})",
+                          flag[0],
+                          flag[1],
+                          flag[2],
+                          flag[3]);
 
         Vector<IndexT, 3> offsets;  // [P, E0, E1]
         if(flag[0] == 0)
@@ -165,11 +165,11 @@ namespace detail
     static Vector2i pp_from_ee(const Vector4i& flag)
     {
         UIPC_ASSERT_THROW(active_count(flag) == 2,
-                    "active count mismatch, yours=({},{},{},{})",
-                    flag[0],
-                    flag[1],
-                    flag[2],
-                    flag[3]);
+                          "active count mismatch, yours=({},{},{},{})",
+                          flag[0],
+                          flag[1],
+                          flag[2],
+                          flag[3]);
 
         Vector<IndexT, 2> offsets;
         constexpr IndexT  N = 4;
@@ -317,17 +317,17 @@ namespace detail
         return F;
     }
 
-    static void update_ee_near_parallel_candidate(const Vector3& p,
-                                                   const Vector3& s0,
-                                                   const Vector3& s1,
-                                                   Float&         minD,
-                                                   Vector4i&      F,
-                                                   const Vector4i& F_pe,
-                                                   const Vector4i& F_pp0,
-                                                   const Vector4i& F_pp1,
-                                                   bool            is_initial)
+    static void update_ee_near_parallel_candidate(const Vector3&  p,
+                                                  const Vector3&  s0,
+                                                  const Vector3&  s1,
+                                                  Float&          minD,
+                                                  Vector4i&       F,
+                                                  const Vector4i& F_pe,
+                                                  const Vector4i& F_pp0,
+                                                  const Vector4i& F_pp1,
+                                                  bool            is_initial)
     {
-        auto pe_flag = point_edge_distance_flag(p, s0, s1);
+        auto  pe_flag = point_edge_distance_flag(p, s0, s1);
         Float d;
         if(pe_flag[1] && pe_flag[2])
             point_edge_distance2(p, s0, s1, d);
@@ -352,7 +352,7 @@ namespace detail
                                             const Vector3& eb0,
                                             const Vector3& eb1)
     {
-        Vector4i F = {1, 1, 1, 1};  // default EE
+        Vector4i        F                 = {1, 1, 1, 1};  // default EE
         constexpr Float kEeParallelRelTol = 1e-12;
 
         Vector3 u  = ea1 - ea0;
@@ -375,26 +375,42 @@ namespace detail
         if(near_parallel)
         {
             Float minD = 0;
-            update_ee_near_parallel_candidate(ea0, eb0, eb1, minD, F,
-                                             Vector4i{1, 0, 1, 1},
-                                             Vector4i{1, 0, 1, 0},
-                                             Vector4i{1, 0, 0, 1},
-                                             true);
-            update_ee_near_parallel_candidate(ea1, eb0, eb1, minD, F,
-                                             Vector4i{0, 1, 1, 1},
-                                             Vector4i{0, 1, 1, 0},
-                                             Vector4i{0, 1, 0, 1},
-                                             false);
-            update_ee_near_parallel_candidate(eb0, ea0, ea1, minD, F,
-                                             Vector4i{1, 1, 1, 0},
-                                             Vector4i{1, 0, 1, 0},
-                                             Vector4i{0, 1, 1, 0},
-                                             false);
-            update_ee_near_parallel_candidate(eb1, ea0, ea1, minD, F,
-                                             Vector4i{1, 1, 0, 1},
-                                             Vector4i{1, 0, 0, 1},
-                                             Vector4i{0, 1, 0, 1},
-                                             false);
+            update_ee_near_parallel_candidate(ea0,
+                                              eb0,
+                                              eb1,
+                                              minD,
+                                              F,
+                                              Vector4i{1, 0, 1, 1},
+                                              Vector4i{1, 0, 1, 0},
+                                              Vector4i{1, 0, 0, 1},
+                                              true);
+            update_ee_near_parallel_candidate(ea1,
+                                              eb0,
+                                              eb1,
+                                              minD,
+                                              F,
+                                              Vector4i{0, 1, 1, 1},
+                                              Vector4i{0, 1, 1, 0},
+                                              Vector4i{0, 1, 0, 1},
+                                              false);
+            update_ee_near_parallel_candidate(eb0,
+                                              ea0,
+                                              ea1,
+                                              minD,
+                                              F,
+                                              Vector4i{1, 1, 1, 0},
+                                              Vector4i{1, 0, 1, 0},
+                                              Vector4i{0, 1, 1, 0},
+                                              false);
+            update_ee_near_parallel_candidate(eb1,
+                                              ea0,
+                                              ea1,
+                                              minD,
+                                              F,
+                                              Vector4i{1, 1, 0, 1},
+                                              Vector4i{1, 0, 0, 1},
+                                              Vector4i{0, 1, 0, 1},
+                                              false);
             return F;
         }
 
@@ -621,9 +637,17 @@ namespace detail
 }  // namespace detail
 
 
+Vector3 unit_halfplane_normal(const Vector3& normal)
+{
+    const Float scale = normal.cwiseAbs().maxCoeff();
+    UIPC_ASSERT_THROW(normal.allFinite() && scale > 0,
+                      "Half-plane normal must be finite and nonzero");
+    return (normal / scale).normalized();
+}
+
 Float halfplane_vertex_signed_distance(const Vector3& P, const Vector3& N, const Vector3& V, Float V_thickness)
 {
-    return (V - P).dot(N) - V_thickness;
+    return (V - P).dot(unit_halfplane_normal(N)) - V_thickness;
 }
 
 Float point_point_squared_distance(const Vector3& a, const Vector3& b)

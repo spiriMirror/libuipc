@@ -2165,7 +2165,7 @@ void MASPreconditionerEngine::dump_cluster_matrices_debug(std::string_view outpu
     if(!m_initialized || cluster_hessians.size() == 0)
         return;
 
-    cuda_tool::wait_device();
+    cuda_tool::debug_sync_all();
 
     // Materialize the path once for the lambdas / std::ofstream consumers below.
     const std::filesystem::path output_dir_path{output_dir};

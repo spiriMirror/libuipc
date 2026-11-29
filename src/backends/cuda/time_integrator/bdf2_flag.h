@@ -3,6 +3,8 @@
 
 namespace uipc::backend::cuda
 {
+class FEMBDF2State;
+class ABDBDF2State;
 /*
 * @brief FEM/ABD BDF2 Flag
 *
@@ -14,7 +16,15 @@ class BDF2Flag final : public SimSystem
   public:
     using SimSystem::SimSystem;
 
+    // A state jump in one body invalidates the history of a coupled step.
+    void restart_after_state_write();
+
   private:
+    friend class FEMBDF2State;
+    friend class ABDBDF2State;
+    FEMBDF2State* m_fem = nullptr;
+    ABDBDF2State* m_abd = nullptr;
+
     void do_build() override;
 };
 }  // namespace uipc::backend::cuda

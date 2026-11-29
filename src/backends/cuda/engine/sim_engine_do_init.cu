@@ -1,4 +1,6 @@
+#include <fstream>
 #include <sim_engine.h>
+#include <uipc/common/log.h>
 #include <animator/global_animator.h>
 #include <external_force/global_external_force_manager.h>
 #include <collision_detection/global_trajectory_filter.h>
@@ -9,7 +11,9 @@
 #include <global_geometry/global_vertex_manager.h>
 #include <line_search/line_searcher.h>
 #include <linear_system/global_linear_system.h>
-#include <uipc/common/log.h>
+#include <diff_sim/global_adjoint_method_replayer.h>
+#include <diff_sim/initial_state_diff.h>
+#include <diff_sim/binding_support.h>
 #include <affine_body/affine_body_dynamics.h>
 #include <finite_element/finite_element_method.h>
 #include <global_geometry/global_body_manager.h>
@@ -38,12 +42,13 @@ void SimEngine::build()
     m_newton_tolerance_manager = &require<NewtonToleranceManager>();
 
     m_global_simplicial_surface_manager = find<GlobalSimplicialSurfaceManager>();
-    m_global_dytopo_effect_manager  = find<GlobalDyTopoEffectManager>();
-    m_global_contact_manager        = find<GlobalContactManager>();
-    m_global_trajectory_filter      = find<GlobalTrajectoryFilter>();
-    m_global_animator               = find<GlobalAnimator>();
-    m_global_external_force_manager = find<GlobalExternalForceManager>();
-    m_global_diff_sim_manager       = find<GlobalDiffSimManager>();
+    m_global_dytopo_effect_manager   = find<GlobalDyTopoEffectManager>();
+    m_global_contact_manager         = find<GlobalContactManager>();
+    m_global_trajectory_filter       = find<GlobalTrajectoryFilter>();
+    m_global_animator                = find<GlobalAnimator>();
+    m_global_external_force_manager  = find<GlobalExternalForceManager>();
+    m_global_diff_sim_manager        = find<GlobalDiffSimManager>();
+    m_global_adjoint_method_replayer = find<GlobalAdjointMethodReplayer>();
 
     m_affine_body_dynamics = find<AffineBodyDynamics>();
     m_inter_affine_body_constitution_manager =
@@ -91,9 +96,15 @@ void SimEngine::init_scene()
     {
         m_pipeline_type = PipelineType::Basic;
     }
+
     else
     {
         throw SimEngineException("No valid pipeline flag found in the scene!");
+    }
+
+    if(m_global_diff_sim_manager && alipc)
+    {
+        throw SimEngineException("Differentiation of AL-IPC multiplier history is not implemented; use the IPC contact constitution for differentiable simulations.");
     }
 
 
@@ -137,10 +148,10 @@ void SimEngine::init_scene()
     {
         if(m_global_diff_sim_manager)
             m_global_diff_sim_manager->init();
-        //if(m_global_diff_contact_manager)
-        //    m_global_diff_contact_manager->init();
-        //if(m_abd_diff_sim_manager)
-        //    m_abd_diff_sim_manager->init();
+        // Resolve initial-input masks after all forward constraints and native
+        // state initialization have established their final motion policies.
+        if(auto* initial_states = find<InitialStateDiff>())
+            initial_states->init();
     }
 }
 
@@ -148,6 +159,10 @@ void SimEngine::do_init(InitInfo& info)
 {
     try
     {
+        auto scene = world().scene();
+        if(scene.config().find<IndexT>("diff_sim/enable")->view()[0])
+            validate_differentiable_bindings(scene);
+
         // 1. Build all the systems and their dependencies
         m_state = SimEngineState::BuildSystems;
         build();

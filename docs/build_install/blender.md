@@ -245,7 +245,7 @@ with the table, cloth, bowl and grasped object remain enabled.
 
 For the same four-finger grasp as a focused standalone pyuipc program without
 Blender or baked caches, see
-[`52_robot_hand_grasp_apple`](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/52_robot_hand_grasp_apple).
+[`52_robot_hand_grasp_apple`](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/52_robot_hand_grasp_apple).
 It directly constructs the World, drives the sample-45 URDF links at every
 solver substep, and numerically verifies the free apple's carry and release.
 

@@ -2,7 +2,7 @@ local components = {
     runtime = {
         "*.cpp",
         "animator/**.cu",
-        "diff_sim/**.cu",
+        "diff_sim/**.cu", "diff_sim/**.cpp",
         "engine/**.cu",
         "external_force/**.cu",
         "global_geometry/**.cu",
@@ -15,7 +15,7 @@ local components = {
         "time_integrator/**.cu",
         "utils/**.cpp"
     },
-    affine_body = {"affine_body/**.cu"},
+    affine_body = {"affine_body/**.cu", "affine_body/**.cpp"},
     collision = {
         "collision_detection/*.cu",
         "collision_detection/filters/al_vertex_half_plane_trajectory_filter.cu",

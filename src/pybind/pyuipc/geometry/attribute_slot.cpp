@@ -98,7 +98,7 @@ namespace
     };
 
     using NumericSlotTypes =
-        NumericSlotClasses<Float, I32, I64, U32, U64, Vector2, Vector3, Vector4, Vector6, Vector9, Vector12, Vector2i, Vector3i, Vector4i, Matrix2x2, Matrix3x3, Matrix4x4, Matrix6x6, Matrix9x9, Matrix12x12>;
+        NumericSlotClasses<Float, I32, I64, U32, U64, Vector2, Vector3, Vector4, Vector6, Vector9, Vector12, Vector2i, Vector3i, Vector4i, Matrix2x2, Matrix3x3, Matrix4x4, Matrix6x6, Matrix9x9, Matrix12x12, Vector6i, Vector9i, Vector12i, Matrix2x2i, Matrix3x3i, Matrix4x4i, Matrix6x6i, Matrix9x9i, Matrix12x12i>;
 }  // namespace
 }  // namespace pyuipc::geometry
 
@@ -221,8 +221,8 @@ Returns:
     top_module().def(
         "view",
         [](AttributeSlot<std::string>& self) { return view(self); },
-        py::keep_alive<0, 1>(),
         py::arg("slot"),
+        py::keep_alive<0, 1>(),
         R"(Get a view of a string attribute slot.
 Args:
     slot: AttributeSlotString to view.
@@ -285,22 +285,36 @@ Returns:
     DEF_ATTRIBUTE_SLOT(Vector2);
     DEF_ATTRIBUTE_SLOT(Vector3);
     DEF_ATTRIBUTE_SLOT(Vector4);
-    DEF_ATTRIBUTE_SLOT(Vector6);
-    DEF_ATTRIBUTE_SLOT(Vector9);
-    DEF_ATTRIBUTE_SLOT(Vector12);
+
 
     DEF_ATTRIBUTE_SLOT(Vector2i);
     DEF_ATTRIBUTE_SLOT(Vector3i);
     DEF_ATTRIBUTE_SLOT(Vector4i);
 
+    DEF_ATTRIBUTE_SLOT(Vector6);
+    DEF_ATTRIBUTE_SLOT(Vector9);
+    DEF_ATTRIBUTE_SLOT(Vector12);
+
+    DEF_ATTRIBUTE_SLOT(Vector6i);
+    DEF_ATTRIBUTE_SLOT(Vector9i);
+    DEF_ATTRIBUTE_SLOT(Vector12i);
+
     // Matrix types
     DEF_ATTRIBUTE_SLOT(Matrix2x2);
     DEF_ATTRIBUTE_SLOT(Matrix3x3);
     DEF_ATTRIBUTE_SLOT(Matrix4x4);
+
+    DEF_ATTRIBUTE_SLOT(Matrix2x2i);
+    DEF_ATTRIBUTE_SLOT(Matrix3x3i);
+    DEF_ATTRIBUTE_SLOT(Matrix4x4i);
+
     DEF_ATTRIBUTE_SLOT(Matrix6x6);
     DEF_ATTRIBUTE_SLOT(Matrix9x9);
     DEF_ATTRIBUTE_SLOT(Matrix12x12);
 
+    DEF_ATTRIBUTE_SLOT(Matrix6x6i);
+    DEF_ATTRIBUTE_SLOT(Matrix9x9i);
+    DEF_ATTRIBUTE_SLOT(Matrix12x12i);
     // One overload for all numeric slot classes, tried before the string
     // overload (and the ParameterCollection one, registered later): views of
     // numeric slots are the frequent ones.

@@ -193,14 +193,6 @@ void SimEngine::advance_AL()
         return true;
     };
 
-    auto update_diff_parm = [this]()
-    {
-        if(m_global_diff_sim_manager)
-        {
-            Timer timer{"Update Diff Parm"};
-            m_global_diff_sim_manager->update();
-        }
-    };
 
     auto report_line_search_failure = [&](Float trial_alpha, Float E0, Float E)
     {
@@ -276,7 +268,6 @@ void SimEngine::advance_AL()
             world().scene().solve_pending();
 
             // Update the diff parms
-            update_diff_parm();
         }
 
         // Simulation:

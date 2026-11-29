@@ -61,7 +61,7 @@ class BenchmarkManifestTests(unittest.TestCase):
 
         for benchmark in registry.values():
             self.assertIn(
-                "libuipc-samples/examples/benchmark_utils.py",
+                "libuipc-samples/examples/forward/benchmark_utils.py",
                 benchmark["requiredPaths"],
             )
         self.assertEqual({entry["tier"] for entry in registry.values()},

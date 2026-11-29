@@ -321,6 +321,16 @@ GlobalDyTopoEffectManager::~GlobalDyTopoEffectManager()
         cudaEventDestroy(m_impl.gradient_selected);
 }
 
+cuda_tool::CDoubletVectorView<Float, 3> GlobalDyTopoEffectManager::raw_gradients() const noexcept
+{
+    return m_impl.collected_dytopo_effect_gradient.cview();
+}
+
+cuda_tool::CTripletMatrixView<Float, 3> GlobalDyTopoEffectManager::raw_hessians() const noexcept
+{
+    return m_impl.collected_dytopo_effect_hessian.cview();
+}
+
 void GlobalDyTopoEffectManager::do_build()
 {
     const auto& config = world().scene().config();
@@ -406,6 +416,7 @@ void GlobalDyTopoEffectManager::Impl::_assemble(ComputeDyTopoEffectInfo& info)
     auto reporter_gradient_counts = reporter_gradient_offsets_counts.counts();
     auto reporter_hessian_counts  = reporter_hessian_offsets_counts.counts();
     bool gradient_only            = info.m_gradient_only;
+    const bool project_hessian    = info.m_project_hessian;
 
     logger::info("DyTopo Effect Assembly: GradientOnly={}, ComponentFlags={}",
                  info.m_gradient_only,
@@ -476,8 +487,9 @@ void GlobalDyTopoEffectManager::Impl::_assemble(ComputeDyTopoEffectInfo& info)
         auto [h_offset, h_count] = reporter_hessian_offsets_counts[i];
 
         GradientHessianInfo info;
-        info.m_gradient_only = gradient_only;
-        info.m_stream        = assembly_streams.next();
+        info.m_gradient_only   = gradient_only;
+        info.m_project_hessian = project_hessian;
+        info.m_stream          = assembly_streams.next();
 
         info.m_gradients =
             collected_dytopo_effect_gradient.view().subview(g_offset, g_count);

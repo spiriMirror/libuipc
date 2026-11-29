@@ -34,8 +34,8 @@ class FiniteElementDiffParmReporter : public DiffParmReporter
         IndexT dof_offset(SizeT frame) const;
         IndexT dof_count(SizeT frame) const;
 
-        cuda_tool::TripletMatrixView<Float, 1> pGpP() const;
-        Float                                  dt() const;
+        cuda_tool::TripletMatrixView<Float, 3, 1> pGpP() const;
+        Float                                     dt() const;
 
       private:
         friend class Impl;
@@ -53,16 +53,22 @@ class FiniteElementDiffParmReporter : public DiffParmReporter
 
   protected:
     virtual void do_build(BuildInfo& info)       = 0;
+    virtual void do_init()                       = 0;
     virtual void do_assemble(DiffParmInfo& info) = 0;
+
+  private:
+    friend class FiniteElementMethod;
+    friend class FiniteElementConstitutionDiffParmReporter;
+    friend class FiniteElementExtraConstitutionDiffParmReporter;
+
+    void         init();  // only called by FiniteElementMethod
+    virtual void do_build(DiffParmReporter::BuildInfo& info) override final;
+    virtual void do_assemble(GlobalDiffSimManager::DiffParmInfo& info) override final;
 
     FiniteElementMethod::Impl& fem() const noexcept
     {
         return m_impl.fem->m_impl;
     }
-
-  private:
-    virtual void do_build(DiffParmReporter::BuildInfo& info) override final;
-    virtual void do_assemble(GlobalDiffSimManager::DiffParmInfo& info) override final;
 
     Impl m_impl;
 };

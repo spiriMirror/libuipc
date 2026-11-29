@@ -78,6 +78,11 @@ cuda_tool::CBufferView<Float> Codim2DConstitution::BaseInfo::rest_areas() const 
     return m_impl->fem().rest_areas.view(info.primitive_offset, info.primitive_count);
 }
 
+cuda_tool::CBufferView<IndexT> Codim2DConstitution::BaseInfo::is_fixed() const noexcept
+{
+    return m_impl->fem().is_fixed.view();
+}
+
 cuda_tool::CBufferView<Float> Codim2DConstitution::BaseInfo::thicknesses() const noexcept
 {
     return m_impl->fem().thicknesses.view();

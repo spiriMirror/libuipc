@@ -25,6 +25,7 @@
  */
 
 #include <utils/material_gradient_hessian_launch.h>
+#include <finite_element/constitutions/shell_diff_reporter.h>
 #include <finite_element/codim_2d_constitution.h>
 #include <finite_element/constitutions/neo_hookean_shell_2d_energy.h>
 #include <finite_element/constitutions/neo_hookean_shell_2d_function.h>
@@ -34,6 +35,7 @@
 #include <utils/codim_thickness.h>
 #include <utils/fixed_bank_soa_evd.h>
 #include <utils/matrix_assembler.h>
+#include <sim_engine.h>
 
 namespace uipc::backend::cuda
 {
@@ -97,7 +99,7 @@ namespace
         energies(I) = E * Vdt2;
     }
 
-    template <bool GradientOnly>
+    template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void NeoHookeanShell2D_do_compute_gradient_hessian_kernel(
         cuda_tool::CBufferView<Float>          lambdas,
         cuda_tool::CBufferView<Float>          mus,
@@ -145,11 +147,19 @@ namespace
             FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
             NH::ddEddX(H, lambda, mu, X, IB);
 
-            Vector9 eigen_values;
-            selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
+            Vector9                eigen_values;
             TripletMatrixAssembler TMA{H3x3s};
-            TMA.half_block<StencilSize>(I * half_hessian_size)
-                .write_psd_from_eigendecomposition(idx, H, eigen_values, Vdt2);
+            if constexpr(ProjectHessian)
+            {
+                selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
+                TMA.half_block<StencilSize>(I * half_hessian_size)
+                    .write_psd_from_eigendecomposition(idx, H, eigen_values, Vdt2);
+            }
+            else
+            {
+                H *= Vdt2;
+                TMA.half_block<StencilSize>(I * half_hessian_size).write_expression(idx, H);
+            }
         }
     }
 }  // namespace
@@ -200,7 +210,9 @@ void launch_neo_hookean_shell_gradient_hessian(const NeoHookeanShellGradientHess
     else
     {
         constexpr int BlockSize = 32;
-        auto k = NeoHookeanShell2D_do_compute_gradient_hessian_kernel<false>;
+        auto          k         = info.project_hessian ?
+                                      NeoHookeanShell2D_do_compute_gradient_hessian_kernel<false, true> :
+                                      NeoHookeanShell2D_do_compute_gradient_hessian_kernel<false, false>;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.lambdas,
             info.mus,
@@ -339,9 +351,22 @@ class NeoHookeanShell2D final : public Codim2DConstitution
                                                      info.rest_areas(),
                                                      info.dt(),
                                                      info.gradient_only(),
-                                                     info.stream()});
+                                                     info.stream(),
+                                                     !engine().is_backward()});
     }
 };
 
 REGISTER_SIM_SYSTEM(NeoHookeanShell2D);
+}  // namespace uipc::backend::cuda
+
+namespace uipc::backend::cuda
+{
+class DiffNeoHookeanShell2D final
+    : public ShellDiffReporter<NeoHookeanShell2D, shell_diff::Model::NeoHookean>
+{
+  public:
+    using Base = ShellDiffReporter<NeoHookeanShell2D, shell_diff::Model::NeoHookean>;
+    using Base::Base;
+};
+REGISTER_SIM_SYSTEM(DiffNeoHookeanShell2D);
 }  // namespace uipc::backend::cuda

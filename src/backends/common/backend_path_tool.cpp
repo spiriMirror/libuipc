@@ -28,8 +28,12 @@ auto BackendPathTool::workspace(std::string_view uipc_relative_source_file,
     Path file_output_path = Path{m_workspace} / Path{prefix} / relative_to_backend_source_dir;
 
     // create all the intermediate directories if they don't exist
-    if(!fs::exists(file_output_path))
-        fs::create_directories(file_output_path);
+    std::error_code ec;
+    fs::create_directories(file_output_path, ec);
+    if(ec)
+        logger::warn("Cannot create backend workspace {}: {}",
+                     file_output_path.string(),
+                     ec.message());
 
     return (file_output_path / "");
 }

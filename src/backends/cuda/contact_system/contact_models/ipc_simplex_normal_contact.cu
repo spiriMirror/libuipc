@@ -25,6 +25,9 @@
  * limitations under the License.
  */
 
+#include <contact_system/contact_models/codim_ipc_simplex_frictional_contact_function.h>
+#include <contact_system/contact_parameter_records.h>
+#include <contact_system/simplex_normal_contact_diff_parm.h>
 #include <contact_system/simplex_normal_contact.h>
 #include <contact_system/contact_models/codim_ipc_simplex_normal_contact_function.h>
 #include <contact_system/contact_models/ipc_simplex_normal_contact_energy.h>
@@ -43,7 +46,250 @@ namespace uipc::backend::cuda
 {
 namespace
 {
-    template <bool GradientOnly>
+    using namespace cuda_tool;
+    namespace CIC  = sym::codim_ipc_contact;
+    namespace CISC = sym::codim_ipc_simplex_contact;
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10>
+    __global__ void IpcSimplexNormalContact_diff_k0_kernel(int      count,
+                                                           Capture0 pGpPs,
+                                                           Capture1 table,
+                                                           Capture2 diff_table,
+                                                           Capture3 contact_ids,
+                                                           Capture4 PTs,
+                                                           Capture5 Ps,
+                                                           Capture6 prev_Ps,
+                                                           Capture7 thicknesses,
+                                                           Capture8 eps_v,
+                                                           Capture9 d_hats,
+                                                           Capture10 dt)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        const Vector4i& PT = PTs(I);
+        const Float     d_hat =
+            PT_d_hat(d_hats(PT(0)), d_hats(PT(1)), d_hats(PT(2)), d_hats(PT(3)));
+
+        Vector4i cids = {contact_ids(PT[0]),
+                         contact_ids(PT[1]),
+                         contact_ids(PT[2]),
+                         contact_ids(PT[3])};
+
+        auto coeff = CIC::PT_contact_coeff(table, cids);
+
+        Float kappa = coeff.kappa;
+        Float mu    = coeff.mu;
+
+        Vector12 Xn;
+        Xn.template segment<3>(0) = prev_Ps(PT[0]);
+        Xn.template segment<3>(3) = prev_Ps(PT[1]);
+        Xn.template segment<3>(6) = prev_Ps(PT[2]);
+        Xn.template segment<3>(9) = prev_Ps(PT[3]);
+
+        Vector12 X;
+        X.template segment<3>(0) = Ps(PT[0]);
+        X.template segment<3>(3) = Ps(PT[1]);
+        X.template segment<3>(6) = Ps(PT[2]);
+        X.template segment<3>(9) = Ps(PT[3]);
+
+        Float thickness = PT_thickness(thicknesses(PT[0]),
+                                       thicknesses(PT[1]),
+                                       thicknesses(PT[2]),
+                                       thicknesses(PT[3]));
+
+        Float dt2    = dt * dt;
+        Float eps_vh = eps_v * dt;
+
+        Vector12 pGpkappa;
+
+        CISC::PT_barrier_pGpkappa(pGpkappa, kappa, X, d_hat, thickness);
+
+        pGpkappa *= dt2;
+
+        diff_contact::write_averaged_parameters<1, 4>(
+            I, count, pGpPs, diff_table, cids, PT, pGpkappa);
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10, typename Capture11>
+    __global__ void IpcSimplexNormalContact_diff_k1_kernel(int      count,
+                                                           Capture0 pGpPs,
+                                                           Capture1 table,
+                                                           Capture2 diff_table,
+                                                           Capture3 contact_ids,
+                                                           Capture4 EEs,
+                                                           Capture5 Ps,
+                                                           Capture6 prev_Ps,
+                                                           Capture7 rest_Ps,
+                                                           Capture8 thicknesses,
+                                                           Capture9 eps_v,
+                                                           Capture10 d_hats,
+                                                           Capture11 dt)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        const Vector4i& EE = EEs(I);
+        const Float     d_hat =
+            EE_d_hat(d_hats(EE(0)), d_hats(EE(1)), d_hats(EE(2)), d_hats(EE(3)));
+
+        Vector4i cids = {contact_ids(EE[0]),
+                         contact_ids(EE[1]),
+                         contact_ids(EE[2]),
+                         contact_ids(EE[3])};
+
+        auto coeff = CIC::EE_contact_coeff(table, cids);
+
+        Float kappa = coeff.kappa;
+        Float mu    = coeff.mu;
+
+        Vector12 Xn;
+        Xn.template segment<3>(0) = prev_Ps(EE[0]);
+        Xn.template segment<3>(3) = prev_Ps(EE[1]);
+        Xn.template segment<3>(6) = prev_Ps(EE[2]);
+        Xn.template segment<3>(9) = prev_Ps(EE[3]);
+
+        Vector12 X;
+        X.template segment<3>(0) = Ps(EE[0]);
+        X.template segment<3>(3) = Ps(EE[1]);
+        X.template segment<3>(6) = Ps(EE[2]);
+        X.template segment<3>(9) = Ps(EE[3]);
+
+        Float thickness = EE_thickness(thicknesses(EE[0]),
+                                       thicknesses(EE[1]),
+                                       thicknesses(EE[2]),
+                                       thicknesses(EE[3]));
+
+        Vector12   pGpkappa;
+        const auto flag =
+            distance::edge_edge_distance_flag(Ps(EE[0]), Ps(EE[1]), Ps(EE[2]), Ps(EE[3]));
+        // The actual mollified energy is linear in kappa. Its derivative is
+        // the unit-kappa gradient, including the mollifier-gradient term.
+        CISC::mollified_EE_barrier_gradient(pGpkappa,
+                                            flag,
+                                            Float{1},
+                                            d_hat,
+                                            thickness,
+                                            rest_Ps(EE[0]),
+                                            rest_Ps(EE[1]),
+                                            rest_Ps(EE[2]),
+                                            rest_Ps(EE[3]),
+                                            Ps(EE[0]),
+                                            Ps(EE[1]),
+                                            Ps(EE[2]),
+                                            Ps(EE[3]));
+        pGpkappa *= dt * dt;
+
+        diff_contact::write_averaged_parameters<2, 4>(
+            I, count, pGpPs, diff_table, cids, EE, pGpkappa);
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10>
+    __global__ void IpcSimplexNormalContact_diff_k2_kernel(int      count,
+                                                           Capture0 pGpPs,
+                                                           Capture1 table,
+                                                           Capture2 diff_table,
+                                                           Capture3 contact_ids,
+                                                           Capture4 PEs,
+                                                           Capture5 Ps,
+                                                           Capture6 prev_Ps,
+                                                           Capture7 thicknesses,
+                                                           Capture8 eps_v,
+                                                           Capture9 d_hats,
+                                                           Capture10 dt)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        const Vector3i& PE = PEs(I);
+        const Float d_hat = PE_d_hat(d_hats(PE(0)), d_hats(PE(1)), d_hats(PE(2)));
+
+        Vector3i cids = {contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
+
+        auto coeff = CIC::PE_contact_coeff(table, cids);
+
+        Float kappa = coeff.kappa;
+        Float mu    = coeff.mu;
+
+        Vector9 Xn;
+        Xn.template segment<3>(0) = prev_Ps(PE[0]);
+        Xn.template segment<3>(3) = prev_Ps(PE[1]);
+        Xn.template segment<3>(6) = prev_Ps(PE[2]);
+
+        Vector9 X;
+        X.template segment<3>(0) = Ps(PE[0]);
+        X.template segment<3>(3) = Ps(PE[1]);
+        X.template segment<3>(6) = Ps(PE[2]);
+
+        Float thickness =
+            PE_thickness(thicknesses(PE[0]), thicknesses(PE[1]), thicknesses(PE[2]));
+
+        Float dt2 = dt * dt;
+
+        Vector9 pGpkappa;
+        CISC::PE_barrier_pGpkappa(pGpkappa, kappa, X, d_hat, thickness);
+        pGpkappa *= dt2;
+
+        diff_contact::write_averaged_parameters<1, 3>(
+            I, count, pGpPs, diff_table, cids, PE, pGpkappa);
+    }
+
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7, typename Capture8, typename Capture9, typename Capture10>
+    __global__ void IpcSimplexNormalContact_diff_k3_kernel(int      count,
+                                                           Capture0 pGpPs,
+                                                           Capture1 table,
+                                                           Capture2 diff_table,
+                                                           Capture3 contact_ids,
+                                                           Capture4 PPs,
+                                                           Capture5 Ps,
+                                                           Capture6 prev_Ps,
+                                                           Capture7 thicknesses,
+                                                           Capture8 eps_v,
+                                                           Capture9 d_hats,
+                                                           Capture10 dt)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= count)
+            return;
+
+        const Vector2i& PP    = PPs(I);
+        const Float     d_hat = PP_d_hat(d_hats(PP(0)), d_hats(PP(1)));
+
+        Vector2i cids = {contact_ids(PP[0]), contact_ids(PP[1])};
+
+        auto coeff = CIC::PP_contact_coeff(table, cids);
+
+        Float kappa = coeff.kappa;
+        Float mu    = coeff.mu;
+
+        Vector6 Xn;
+        Xn.template segment<3>(0) = prev_Ps(PP[0]);
+        Xn.template segment<3>(3) = prev_Ps(PP[1]);
+
+        Vector6 X;
+        X.template segment<3>(0) = Ps(PP[0]);
+        X.template segment<3>(3) = Ps(PP[1]);
+
+        Float thickness = PP_thickness(thicknesses(PP[0]), thicknesses(PP[1]));
+
+        Float dt2    = dt * dt;
+        Float eps_vh = eps_v * dt;
+
+        Vector6 pGpkappa;
+        CISC::PP_barrier_pGpkappa(pGpkappa, kappa, X, d_hat, thickness);
+        pGpkappa *= dt2;
+
+        diff_contact::write_averaged_parameters<1, 2>(
+            I, count, pGpPs, diff_table, cids, PP, pGpkappa);
+    }
+
+}  // namespace
+
+namespace
+{
+    template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void do_assemble_kernel(cuda_tool::CDense2D<ContactCoeff> table,
                                        cuda_tool::CBufferView<IndexT> contact_ids,
                                        cuda_tool::CBufferView<Vector3> Ps,
@@ -115,13 +361,19 @@ namespace
                 FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
                 Vector12                             eigen_values;
                 PT_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P, T0, T1, T2);
-                selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
-                    H, eigen_values);
                 DoubletVectorAssembler DVA{PT_Gs};
                 DVA.segment<4>(i * 4).write(PT, G);
                 TripletMatrixAssembler TMA{PT_Hs};
-                TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
-                    .write_psd_from_eigendecomposition(PT, H, eigen_values);
+                if constexpr(ProjectHessian)
+                {
+                    selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
+                        H, eigen_values);
+                    TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
+                        .write_psd_from_eigendecomposition(PT, H, eigen_values);
+                }
+                else
+                    TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
+                        .write_expression(PT, H);
             }
         }
         else if(idx < ee_offset)
@@ -169,13 +421,19 @@ namespace
                 Vector12                             eigen_values;
                 mollified_EE_barrier_gradient_hessian(
                     G, H, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
-                selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
-                    H, eigen_values);
                 DoubletVectorAssembler DVA{EE_Gs};
                 DVA.segment<4>(i * 4).write(EE, G);
                 TripletMatrixAssembler TMA{EE_Hs};
-                TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
-                    .write_psd_from_eigendecomposition(EE, H, eigen_values);
+                if constexpr(ProjectHessian)
+                {
+                    selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
+                        H, eigen_values);
+                    TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
+                        .write_psd_from_eigendecomposition(EE, H, eigen_values);
+                }
+                else
+                    TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
+                        .write_expression(EE, H);
             }
         }
         else if(idx < pe_offset)
@@ -210,12 +468,18 @@ namespace
                 FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
                 Vector9                             eigen_values;
                 PE_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P, E0, E1);
-                selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
                 DoubletVectorAssembler DVA{PE_Gs};
                 DVA.segment<3>(i * 3).write(PE, G);
                 TripletMatrixAssembler TMA{PE_Hs};
-                TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
-                    .write_psd_from_eigendecomposition(PE, H, eigen_values);
+                if constexpr(ProjectHessian)
+                {
+                    selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
+                    TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
+                        .write_psd_from_eigendecomposition(PE, H, eigen_values);
+                }
+                else
+                    TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
+                        .write_expression(PE, H);
             }
         }
         else if(idx < pp_offset)
@@ -248,12 +512,18 @@ namespace
                 FixedBankSoAMap<6, SharedLanePitch> H(shared_h + threadIdx.x);
                 Vector6                             eigen_values;
                 PP_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P0, P1);
-                selfadjoint_evd_fixed_bank_shared<6>(H, eigen_values);
                 DoubletVectorAssembler DVA{PP_Gs};
                 DVA.segment<2>(i * 2).write(PP, G);
                 TripletMatrixAssembler TMA{PP_Hs};
-                TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
-                    .write_psd_from_eigendecomposition(PP, H, eigen_values);
+                if constexpr(ProjectHessian)
+                {
+                    selfadjoint_evd_fixed_bank_shared<6>(H, eigen_values);
+                    TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
+                        .write_psd_from_eigendecomposition(PP, H, eigen_values);
+                }
+                else
+                    TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
+                        .write_expression(PP, H);
             }
         }
     }
@@ -342,7 +612,8 @@ class IPCSimplexNormalContact final : public SimplexNormalContact
             .PP_hessians         = info.PP_hessians(),
             .dt                  = info.dt(),
             .gradient_only       = info.gradient_only(),
-            .stream              = info.stream()});
+            .stream              = info.stream(),
+            .project_hessian     = info.project_hessian()});
     }
 };
 
@@ -385,9 +656,9 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
     // individually expensive, and splitting them serializes work that the
     // fused launch overlaps with the dominant PE population. Specialize
     // only the uniform gradient/Hessian branch.
-    auto launch = [&]<bool GradientOnly>()
+    auto launch = [&]<bool GradientOnly, bool ProjectHessian>()
     {
-        auto         k      = do_assemble_kernel<GradientOnly>;
+        auto         k      = do_assemble_kernel<GradientOnly, ProjectHessian>;
         const IndexT pt_end = pt_count;
         const IndexT ee_offset = GradientOnly ? pt_count : padded_layout.ee_offset;
         const IndexT ee_end = ee_offset + ee_count;
@@ -426,10 +697,181 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
     };
 
     if(info.gradient_only)
-        launch.operator()<true>();
+        launch.operator()<true, true>();
+    else if(info.project_hessian)
+        launch.operator()<false, true>();
     else
-        launch.operator()<false>();
+        launch.operator()<false, false>();
 }
 
 REGISTER_SIM_SYSTEM(IPCSimplexNormalContact);
+}  // namespace uipc::backend::cuda
+
+namespace uipc::backend::cuda
+{
+class IPCSimplexNormalContactDiffParm final : public SimplexNormalContactDiffParm
+{
+  public:
+    using SimplexNormalContactDiffParm::SimplexNormalContactDiffParm;
+
+    // Inherited via SimplexNormalContactDiffParm
+    void do_build(BuildInfo& info) override {}
+
+    void do_init(InitInfo&) override {}
+
+    void do_assemble(DiffParmInfo& info) override
+    {
+        using namespace cuda_tool;
+        namespace CIC  = sym::codim_ipc_contact;
+        namespace CISC = sym::codim_ipc_simplex_contact;
+
+        auto PT_count = info.friction_PTs().size();
+        if(PT_count)
+        {
+            {
+                const int task_count = static_cast<int>(PT_count);
+                if(task_count > 0)
+                {
+                    auto kernel = IpcSimplexNormalContact_diff_k0_kernel<
+                        std::decay_t<decltype(info.PT_pGpP().viewer())>,
+                        std::decay_t<decltype(info.contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.diff_contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.contact_element_ids().viewer())>,
+                        std::decay_t<decltype(info.friction_PTs().viewer())>,
+                        std::decay_t<decltype(info.positions().viewer())>,
+                        std::decay_t<decltype(info.prev_positions().viewer())>,
+                        std::decay_t<decltype(info.thicknesses().viewer())>,
+                        std::decay_t<decltype(info.eps_velocity())>,
+                        std::decay_t<decltype(info.d_hats())>,
+                        std::decay_t<decltype(info.dt())>>;
+                    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                        task_count,
+                        info.PT_pGpP().viewer(),
+                        info.contact_tabular().viewer(),
+                        info.diff_contact_tabular().viewer(),
+                        info.contact_element_ids().viewer(),
+                        info.friction_PTs().viewer(),
+                        info.positions().viewer(),
+                        info.prev_positions().viewer(),
+                        info.thicknesses().viewer(),
+                        info.eps_velocity(),
+                        info.d_hats(),
+                        info.dt());
+                }
+            }
+        }
+
+        auto EE_count = info.friction_EEs().size();
+        if(EE_count)
+        {
+            {
+                const int task_count = static_cast<int>(EE_count);
+                if(task_count > 0)
+                {
+                    auto kernel = IpcSimplexNormalContact_diff_k1_kernel<
+                        std::decay_t<decltype(info.EE_pGpP().viewer())>,
+                        std::decay_t<decltype(info.contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.diff_contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.contact_element_ids().viewer())>,
+                        std::decay_t<decltype(info.friction_EEs().viewer())>,
+                        std::decay_t<decltype(info.positions().viewer())>,
+                        std::decay_t<decltype(info.prev_positions().viewer())>,
+                        std::decay_t<decltype(info.rest_positions().viewer())>,
+                        std::decay_t<decltype(info.thicknesses().viewer())>,
+                        std::decay_t<decltype(info.eps_velocity())>,
+                        std::decay_t<decltype(info.d_hats())>,
+                        std::decay_t<decltype(info.dt())>>;
+                    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                        task_count,
+                        info.EE_pGpP().viewer(),
+                        info.contact_tabular().viewer(),
+                        info.diff_contact_tabular().viewer(),
+                        info.contact_element_ids().viewer(),
+                        info.friction_EEs().viewer(),
+                        info.positions().viewer(),
+                        info.prev_positions().viewer(),
+                        info.rest_positions().viewer(),
+                        info.thicknesses().viewer(),
+                        info.eps_velocity(),
+                        info.d_hats(),
+                        info.dt());
+                }
+            }
+        }
+
+        auto PE_count = info.friction_PEs().size();
+        if(PE_count)
+        {
+            {
+                const int task_count = static_cast<int>(PE_count);
+                if(task_count > 0)
+                {
+                    auto kernel = IpcSimplexNormalContact_diff_k2_kernel<
+                        std::decay_t<decltype(info.PE_pGpP().viewer())>,
+                        std::decay_t<decltype(info.contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.diff_contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.contact_element_ids().viewer())>,
+                        std::decay_t<decltype(info.friction_PEs().viewer())>,
+                        std::decay_t<decltype(info.positions().viewer())>,
+                        std::decay_t<decltype(info.prev_positions().viewer())>,
+                        std::decay_t<decltype(info.thicknesses().viewer())>,
+                        std::decay_t<decltype(info.eps_velocity())>,
+                        std::decay_t<decltype(info.d_hats())>,
+                        std::decay_t<decltype(info.dt())>>;
+                    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                        task_count,
+                        info.PE_pGpP().viewer(),
+                        info.contact_tabular().viewer(),
+                        info.diff_contact_tabular().viewer(),
+                        info.contact_element_ids().viewer(),
+                        info.friction_PEs().viewer(),
+                        info.positions().viewer(),
+                        info.prev_positions().viewer(),
+                        info.thicknesses().viewer(),
+                        info.eps_velocity(),
+                        info.d_hats(),
+                        info.dt());
+                }
+            }
+        }
+
+        auto PP_count = info.friction_PPs().size();
+        if(PP_count)
+        {
+            {
+                const int task_count = static_cast<int>(PP_count);
+                if(task_count > 0)
+                {
+                    auto kernel = IpcSimplexNormalContact_diff_k3_kernel<
+                        std::decay_t<decltype(info.PP_pGpP().viewer())>,
+                        std::decay_t<decltype(info.contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.diff_contact_tabular().viewer())>,
+                        std::decay_t<decltype(info.contact_element_ids().viewer())>,
+                        std::decay_t<decltype(info.friction_PPs().viewer())>,
+                        std::decay_t<decltype(info.positions().viewer())>,
+                        std::decay_t<decltype(info.prev_positions().viewer())>,
+                        std::decay_t<decltype(info.thicknesses().viewer())>,
+                        std::decay_t<decltype(info.eps_velocity())>,
+                        std::decay_t<decltype(info.d_hats())>,
+                        std::decay_t<decltype(info.dt())>>;
+                    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                        task_count,
+                        info.PP_pGpP().viewer(),
+                        info.contact_tabular().viewer(),
+                        info.diff_contact_tabular().viewer(),
+                        info.contact_element_ids().viewer(),
+                        info.friction_PPs().viewer(),
+                        info.positions().viewer(),
+                        info.prev_positions().viewer(),
+                        info.thicknesses().viewer(),
+                        info.eps_velocity(),
+                        info.d_hats(),
+                        info.dt());
+                }
+            }
+        }
+    }
+};
+
+REGISTER_SIM_SYSTEM(IPCSimplexNormalContactDiffParm);
 }  // namespace uipc::backend::cuda

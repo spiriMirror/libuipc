@@ -39,14 +39,16 @@ geometry::SimplicialComplex AffineBodyStateAccessorFeature::create_geometry(Inde
                                                                             SizeT body_count)
 {
     auto total_body_num = this->body_count();
-    UIPC_ASSERT_THROW(body_offset <= total_body_num,
-                "body_offset ({}) must not be larger than total body number ({})",
-                body_offset,
-                total_body_num);
+    UIPC_ASSERT_THROW(body_offset >= 0 && static_cast<SizeT>(body_offset) <= total_body_num,
+                      "body_offset ({}) must not be larger than total body number ({})",
+                      body_offset,
+                      total_body_num);
 
     if(body_count == ~0ull)
         body_count = total_body_num - body_offset;
 
+    UIPC_ASSERT_THROW(body_count <= total_body_num - body_offset,
+                      "State geometry range exceeds available body count");
     return m_impl->do_create_geometry(body_offset, body_count);
 }
 
@@ -61,45 +63,45 @@ void AffineBodyStateAccessorFeature::copy_to(geometry::SimplicialComplex& state_
 }
 
 void AffineBodyStateAccessorFeature::copy_transform_to(backend::BufferView buffer_view,
-                                                        IndexT              body_offset,
-                                                        SizeT               body_count) const
+                                                       IndexT body_offset,
+                                                       SizeT  body_count) const
 {
     auto total_body_num = this->body_count();
-    UIPC_ASSERT_THROW(body_offset <= total_body_num,
-                "body_offset ({}) must not be larger than total body number ({})",
-                body_offset,
-                total_body_num);
+    UIPC_ASSERT_THROW(body_offset >= 0 && static_cast<SizeT>(body_offset) <= total_body_num,
+                      "body_offset ({}) must not be larger than total body number ({})",
+                      body_offset,
+                      total_body_num);
 
     if(body_count == ~0ull)
         body_count = total_body_num - body_offset;
 
-    UIPC_ASSERT_THROW(body_offset + body_count <= total_body_num,
-                "The requested range [{}, {}) is out of bounds for total bodies ({})",
-                body_offset,
-                body_offset + body_count,
-                total_body_num);
+    UIPC_ASSERT_THROW(body_count <= total_body_num - body_offset,
+                      "The requested range [{}, {}) is out of bounds for total bodies ({})",
+                      body_offset,
+                      body_offset + body_count,
+                      total_body_num);
 
     m_impl->do_copy_transform_to(buffer_view, body_offset, body_count);
 }
 
 void AffineBodyStateAccessorFeature::copy_velocity_to(backend::BufferView buffer_view,
-                                                       IndexT              body_offset,
-                                                       SizeT               body_count) const
+                                                      IndexT body_offset,
+                                                      SizeT  body_count) const
 {
     auto total_body_num = this->body_count();
-    UIPC_ASSERT_THROW(body_offset <= total_body_num,
-                "body_offset ({}) must not be larger than total body number ({})",
-                body_offset,
-                total_body_num);
+    UIPC_ASSERT_THROW(body_offset >= 0 && static_cast<SizeT>(body_offset) <= total_body_num,
+                      "body_offset ({}) must not be larger than total body number ({})",
+                      body_offset,
+                      total_body_num);
 
     if(body_count == ~0ull)
         body_count = total_body_num - body_offset;
 
-    UIPC_ASSERT_THROW(body_offset + body_count <= total_body_num,
-                "The requested range [{}, {}) is out of bounds for total bodies ({})",
-                body_offset,
-                body_offset + body_count,
-                total_body_num);
+    UIPC_ASSERT_THROW(body_count <= total_body_num - body_offset,
+                      "The requested range [{}, {}) is out of bounds for total bodies ({})",
+                      body_offset,
+                      body_offset + body_count,
+                      total_body_num);
 
     m_impl->do_copy_velocity_to(buffer_view, body_offset, body_count);
 }

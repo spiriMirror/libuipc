@@ -29,42 +29,37 @@ void World::init(internal::Scene& s)
         return;
     m_scene = s.shared_from_this();
 
-    auto engine = lock(m_engine);
-
-    auto& config = m_scene->config();
-    auto  sanity_check_enable =
-        config.find<IndexT>("sanity_check/enable");
-
-    // 2. Sanity Check Before Init
-    if(sanity_check_enable && sanity_check_enable->view()[0])
+    try
     {
-        m_sanity_checker = uipc::make_shared<SanityChecker>(s, *engine);
-        _sanity_check();
+        auto engine = lock(m_engine);
+        auto sanity_check_enable = m_scene->config().find<IndexT>("sanity_check/enable");
+        if(sanity_check_enable && sanity_check_enable->view()[0])
+        {
+            m_sanity_checker = uipc::make_shared<SanityChecker>(s, *engine);
+            _sanity_check();
+            if(!m_valid)
+                return;
+        }
+        m_scene->init(*this);
+        engine->init(*this);
+        if(engine->status().has_error())
+        {
+            logger::error("Engine has error after init, world becomes invalid.");
+            m_valid = false;
+        }
     }
-    if(!m_valid)
+    catch(...)
     {
-        logger::error("World is not valid, skipping init.");
-        return;
-    }
-
-    // 3. Init Scene
-    m_scene->init(*this);
-
-    // 4. Init Engine
-    engine->init(*this);
-
-    if(engine->status().has_error())
-    {
-        logger::error("Engine has error after init, world becomes invalid.");
         m_valid = false;
+        throw;
     }
 }
 
 void World::advance()
 {
-    if(!m_valid)
+    if(!m_scene || !m_valid)
     {
-        logger::error("World is not valid, skipping advance.");
+        logger::error("World is not initialized or valid, skipping advance.");
         return;
     }
 
@@ -81,9 +76,9 @@ void World::advance()
 
 void World::sync()
 {
-    if(!m_valid)
+    if(!m_scene || !m_valid)
     {
-        logger::error("World is not valid, skipping sync.");
+        logger::error("World is not initialized or valid, skipping sync.");
         return;
     }
 
@@ -100,9 +95,9 @@ void World::sync()
 
 void World::retrieve()
 {
-    if(!m_valid)
+    if(!m_scene || !m_valid)
     {
-        logger::error("World is not valid, skipping retrieve.");
+        logger::error("World is not initialized or valid, skipping retrieve.");
         return;
     }
 
@@ -119,9 +114,9 @@ void World::retrieve()
 
 bool World::dump()
 {
-    if(!m_valid)
+    if(!m_scene || !m_valid)
     {
-        logger::error("World is not valid, skipping dump.");
+        logger::error("World is not initialized or valid, skipping dump.");
         return false;
     }
 
@@ -181,13 +176,11 @@ bool World::is_valid() const
 
 SizeT World::frame() const
 {
-    auto engine = lock(m_engine);
-
-    if(!m_valid)
+    if(!m_scene || !m_valid)
     {
-        logger::error("World is not valid, frame set to 0.");
         return 0;
     }
+    auto engine = lock(m_engine);
     return engine->frame();
 }
 

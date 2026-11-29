@@ -26,6 +26,7 @@
 // diff parm reporters
 #include <finite_element/finite_element_diff_parm_reporter.h>
 #include <finite_element/finite_element_constitution_diff_parm_reporter.h>
+#include <finite_element/finite_element_extra_constitution_diff_parm_reporter.h>
 // features
 #include <finite_element/finite_element_state_accessor_feature.h>
 
@@ -167,26 +168,27 @@ void FiniteElementMethod::add_constitution(FiniteElementExtraConstitution* const
 
 void FiniteElementMethod::add_reporter(FiniteElementConstitutionDiffParmReporter* reporter)
 {
-    //check_state(SimEngineState::BuildSystems, "add_reporter()");
-    //m_impl.constitution_diff_parm_reporters.register_sim_system(*reporter);
+    check_state(SimEngineState::BuildSystems, "add_reporter()");
+    m_impl.constitution_diff_parm_reporters.register_sim_system(*reporter);
 }
 
 void FiniteElementMethod::add_reporter(FiniteElementExtraConstitutionDiffParmReporter* reporter)
 {
-    //check_state(SimEngineState::BuildSystems, "add_reporter()");
-    //m_impl.extra_constitution_diff_parm_reporters.register_sim_system(*reporter);
+    check_state(SimEngineState::BuildSystems, "add_reporter()");
+    m_impl.extra_constitution_diff_parm_reporters.register_sim_system(*reporter);
 }
 
 void FiniteElementMethod::add_kinetic_reporter(FiniteElementDiffParmReporter* reporter)
 {
-    //check_state(SimEngineState::BuildSystems, "add_reporter()");
-    //m_impl.kinetic_diff_parm_reporter.register_sim_system(*reporter);
+    check_state(SimEngineState::BuildSystems, "add_reporter()");
+    m_impl.kinetic_diff_parm_reporter.register_sim_system(*reporter);
 }
 
 void FiniteElementMethod::init()
 {
     m_impl.init(world());
 }
+
 
 bool FiniteElementMethod::do_dump(DumpInfo& info)
 {
@@ -308,7 +310,36 @@ void FiniteElementMethod::Impl::_classify_base_constitutions()
 
 void FiniteElementMethod::Impl::_init_diff_reporters()
 {
-    // TODO: Placeholder for diff sim system initialization
+    if(kinetic_diff_parm_reporter)
+    {
+        kinetic_diff_parm_reporter.view()->init();
+    }
+
+    auto constitution_diff_parm_reporter_view = constitution_diff_parm_reporters.view();
+    auto extra_constitution_diff_parm_reporter_view =
+        extra_constitution_diff_parm_reporters.view();
+
+    // 1. Connect the reporter to the related constitution
+    for(auto& cdpr : constitution_diff_parm_reporter_view)
+    {
+        cdpr->connect();
+    }
+
+    for(auto& ecdpr : extra_constitution_diff_parm_reporter_view)
+    {
+        ecdpr->connect();
+    }
+
+    // 2. Init the reporter
+    for(auto& cdpr : constitution_diff_parm_reporter_view)
+    {
+        cdpr->init();
+    }
+
+    for(auto& ecdpr : extra_constitution_diff_parm_reporter_view)
+    {
+        ecdpr->init();
+    }
 }
 
 void FiniteElementMethod::Impl::_build_geo_infos(WorldVisitor& world)
@@ -604,6 +635,7 @@ void FiniteElementMethod::Impl::_build_on_host(WorldVisitor& world)
         h_vertex_subscene_contact_element_ids.resize(h_positions.size(), 0);  // fill 0 for default
         h_vertex_d_hat.resize(h_positions.size(), default_d_hat);  // fill default d_hat
         h_vertex_is_fixed.resize(h_positions.size(), 0);  // fill 0 for default, default non-fixed
+        h_fixed_dofs.clear();
         h_vertex_is_dynamic.resize(h_positions.size(), 1);  // fill 1 for default, default dynamic
         h_vertex_body_id.resize(h_positions.size(), -1);  // fill -1 for default, invalid body id
 
@@ -763,14 +795,14 @@ To avoid this warning, please apply the transform to the positions mannally. htt
 
                 for(auto&& [i, dst_vert_mass] : enumerate(dst_mass_span))
                 {
+                    const auto density = vertex_mass_density ? mass_density_view[i] :
+                                                               mass_density_view[0];
                     if(vert_mass)
                     {
                         dst_vert_mass = mass_view[i];  // high priority
                     }
                     else
                     {
-                        auto density = vertex_mass_density ? mass_density_view[i] :
-                                                             mass_density_view[0];
                         dst_vert_mass = density * volume_view[i];
                     }
                 }
@@ -876,6 +908,22 @@ To avoid this warning, please apply the transform to the positions mannally. htt
                                 "is_fixed size mismatching");
                     std::ranges::copy(is_fixed_view, dst_is_fixed_span.begin());
                 }
+                if((*sc)["vertices"]->find("fixed_dofs"))
+                {
+                    const auto masks = sc->vertices().find<Vector3i>("fixed_dofs");
+                    UIPC_ASSERT_THROW(masks, "fixed_dofs must be an integer three-vector per FEM vertex");
+                    if(h_fixed_dofs.empty())
+                        h_fixed_dofs.resize(h_positions.size(), Vector3i::Zero());
+                    for(SizeT vertex = 0; vertex < info.vertex_count; ++vertex)
+                    {
+                        const auto mask = masks->view()[vertex];
+                        UIPC_ASSERT_THROW(mask.minCoeff() >= 0 && mask.maxCoeff() <= 1,
+                                          "fixed_dofs entries must be 0 (free) or 1 (fixed)");
+                        h_fixed_dofs[info.vertex_offset + vertex] = mask;
+                        if(mask.minCoeff() == 1)
+                            dst_is_fixed_span[vertex] = 1;
+                    }
+                }
             }
 
             {  // 8) setup dimension
@@ -963,6 +1011,7 @@ void FiniteElementMethod::Impl::_build_on_device()
 
     is_fixed.resize(h_vertex_is_fixed.size());
     is_fixed.view().copy_from(h_vertex_is_fixed.data());
+    fixed_dofs.copy_from(h_fixed_dofs);
 
     is_dynamic.resize(h_vertex_is_dynamic.size());
     is_dynamic.view().copy_from(h_vertex_is_dynamic.data());
@@ -976,6 +1025,7 @@ void FiniteElementMethod::Impl::_build_on_device()
 
     masses.resize(h_masses.size());
     masses.view().copy_from(h_masses.data());
+
 
     thicknesses.resize(h_thicknesses.size());
     thicknesses.view().copy_from(h_thicknesses.data());
@@ -1121,9 +1171,9 @@ bool FiniteElementMethod::Impl::try_recover(RecoverInfo& info)
     auto path  = info.dump_path(UIPC_RELATIVE_SOURCE_FILE);
     auto frame = info.frame();
 
-    return dump_xs.load<Vector3>(fmt::format("{}q.{}", path, frame))       //
-           && dump_vs.load<Vector3>(fmt::format("{}q_v.{}", path, frame))  //
-           && dump_x_prevs.load<Vector3>(fmt::format("{}q_prev.{}", path, frame));  //
+    return dump_xs.load(fmt::format("{}q.{}", path, frame), xs)       //
+           && dump_vs.load(fmt::format("{}q_v.{}", path, frame), vs)  //
+           && dump_x_prevs.load(fmt::format("{}q_prev.{}", path, frame), x_prevs);  //
 }
 
 void FiniteElementMethod::Impl::apply_recover(RecoverInfo& info)
@@ -1154,11 +1204,19 @@ void FiniteElementMethod::Impl::set_dof_info(SizeT frame, IndexT dof_offset, Ind
 
 IndexT FiniteElementMethod::Impl::dof_offset(SizeT frame) const noexcept
 {
+    UIPC_ASSERT(frame > 0 && frame < frame_to_dof_offset.size()
+                    && frame_to_dof_offset[frame] >= 0,
+                "FEM DoF offset is not recorded for frame {}. Assemble the frame's linear system before reading its layout.",
+                frame);
     return frame_to_dof_offset[frame];
 }
 
 IndexT FiniteElementMethod::Impl::dof_count(SizeT frame) const noexcept
 {
+    UIPC_ASSERT(frame > 0 && frame < frame_to_dof_count.size()
+                    && frame_to_dof_count[frame] >= 0,
+                "FEM DoF count is not recorded for frame {}. Assemble the frame's linear system before reading its layout.",
+                frame);
     return frame_to_dof_count[frame];
 }
 

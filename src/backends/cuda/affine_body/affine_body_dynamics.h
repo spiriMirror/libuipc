@@ -556,6 +556,7 @@ class AffineBodyDynamics : public SimSystem
     friend class AffineBodyDiffDofReporter;
     friend class ABDAdjointMethodReplayer;
     friend class ABDDiffSimManager;
+    friend class InitialStateDiff;
 
     friend class AffineBodyKineticDiffParmReporter;
     friend class ABDTimeIntegrator;

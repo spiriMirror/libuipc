@@ -3,6 +3,11 @@
 
 namespace uipc::backend::cuda
 {
+void FiniteElementDiffParmReporter::init()
+{
+    do_init();
+}
+
 void FiniteElementDiffParmReporter::do_build(DiffParmReporter::BuildInfo& info)
 {
     m_impl.fem     = &require<FiniteElementMethod>();
@@ -35,16 +40,16 @@ IndexT FiniteElementDiffParmReporter::DiffParmInfo::dof_count(SizeT frame) const
     return m_impl->fem->dof_count(frame);
 }
 
-cuda_tool::TripletMatrixView<Float, 1> FiniteElementDiffParmReporter::DiffParmInfo::pGpP() const
+cuda_tool::TripletMatrixView<Float, 3, 1> FiniteElementDiffParmReporter::DiffParmInfo::pGpP() const
 {
     IndexT IF = static_cast<IndexT>(frame());
 
     auto pGpP = m_global_info.pGpP();
 
-    auto row_offset = dof_offset(IF);
+    auto row_offset = dof_offset(IF) / 3;
     auto col_offset = 0;
 
-    auto row_count = dof_count(IF);
+    auto row_count = dof_count(IF) / 3;
     auto col_count = pGpP.extent().y;
 
     return pGpP.submatrix({row_offset, col_offset}, {row_count, col_count});

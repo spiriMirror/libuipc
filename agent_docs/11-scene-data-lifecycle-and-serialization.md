@@ -227,7 +227,7 @@ fully commented artifacts and are not an alternate supported serializer.
 - Scene IO: `src/io/scene_io.cpp`
 - Contact/subscene tables: `src/core/core/contact_tabular.cpp`,
   `src/core/core/subscene_tabular.cpp`
-- Full persistence sample: `libuipc-samples/examples/14_load_scene/`
-- Incremental sample: `libuipc-samples/examples/15_scene_commit/`
-- Animator sample: `libuipc-samples/examples/3_periodically_pressed_tetrahedron/`
-- Subscene sample: `libuipc-samples/examples/29_subscene/`
+- Full persistence sample: `libuipc-samples/examples/forward/14_load_scene/`
+- Incremental sample: `libuipc-samples/examples/forward/15_scene_commit/`
+- Animator sample: `libuipc-samples/examples/forward/3_periodically_pressed_tetrahedron/`
+- Subscene sample: `libuipc-samples/examples/forward/29_subscene/`

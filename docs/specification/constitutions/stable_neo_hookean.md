@@ -45,6 +45,15 @@ $$
 $$
 
 $E$, $\lambda_L$ and $\mu_L$ have units Pa; $\nu$ is dimensionless.
+The 3D `youngs_poisson` conversion accepts finite $E\geq 0$ and
+$-1<\nu<0.5$, including auxetic values such as $-0.5$. The plane-stress
+`ElasticModuli2D.youngs_poisson` conversion uses $-1<\nu<1$.
+For `youngs_shear(E, G)`, use finite positive moduli with $E/G<3$ in
+3D or $E/G<4$ in plane stress. A tetrahedron with $E=0$ (or both
+Lamé coefficients zero) retains its mass and has zero elastic energy,
+stress and stiffness. The displayed energy formula with $\mu/\lambda$
+applies to nonzero stiffness. Material optimization still requires a
+positive native $\lambda$ on a tetrahedron with a selected material input.
 The native C++ and Python `StableNeoHookean.apply_to` defaults are
 $E=120000$ Pa, $\nu=0.49$, and mass density $\rho=1000$ kg/m$^3$.
 Blender defaults to $E=100000$ Pa, $\nu=0.49$, and $\rho=200$ kg/m$^3$,

@@ -22,6 +22,17 @@ void FiniteElementConstitutionDiffParmReporter::do_build(FiniteElementDiffParmRe
 {
     auto& fem = require<FiniteElementMethod>();
 
+    auto uids = world().scene().constitution_tabular().uids();
+
+    auto this_uid = uid();
+
+    auto find = std::ranges::binary_search(uids, this_uid);
+    if(!find)
+    {
+        throw SimSystemException(fmt::format("UID {} not found in the constitution tabular, shutdown diff parm.",
+                                             this_uid));
+    }
+
     BuildInfo this_info;
     do_build(this_info);
 
@@ -81,7 +92,7 @@ void FiniteElementConstitutionDiffParmReporter::connect()
                 name());
 }
 
-void FiniteElementConstitutionDiffParmReporter::init()
+void FiniteElementConstitutionDiffParmReporter::do_init()
 {
     FiniteElementMethod::FilteredInfo info{&fem(), dim(), m_constitution->m_index_in_dim};
     do_init(info);

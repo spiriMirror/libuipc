@@ -201,6 +201,8 @@ class GlobalTrajectoryFilter final : public SimSystem
     virtual void do_apply_recover(RecoverInfo& info) override final;
 
     friend class SimEngine;
+    friend class AdjointMethod;
+    friend class PenetrationFreeLearningRate;
     friend class ContactExporterManager;
     // called by SimEngine and ContactExporterManager; reusable (SimEngine's
     // Newton loop only) inflates a trajectory detection by the candidate skin;

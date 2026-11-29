@@ -2,6 +2,33 @@
 
 ## pybind structure (`src/pybind/pyuipc/`)
 
+Define differentiable attribute indices before world initialization. A
+nonnegative entry in `diff/<name>` selects a physical parameter, and a
+negative entry leaves that component unchanged. Initialization checks the
+matching floating-point attribute and freezes the index and parameter
+layout. Broadcast validates all connections before updating any value.
+`World.has_scene(scene)` checks scene identity without changing world state.
+
+The adjoint feature's two-buffer call is the ordinary trajectory backward.
+The optional third argument requests single-step sensitivities, which a
+backend must explicitly implement. A successful output selection or a
+replaced native tape changes the trajectory version. Raw buffer offsets
+count elements even in nested subviews; strides and element sizes are bytes.
+
+The optional `uipc.torch` adapter is imported explicitly; importing `uipc`
+does not import PyTorch. Its Python-only autograd, output-selection and
+rejected-design tests run against a feature double:
+`python -m unittest discover -s scripts/tests -p test_diff_torch_adapter.py`.
+These checks do not replace a native CUDA trajectory or finite differences.
+
+The first native acceptance gate is
+`python docs/tutorial/code/differentiable_particle.py`. With velocities
+controlled by a one-dimensional design it checks x positions 0.2 and 0.4,
+the gradient -0.08 and the terminal value 0.432 after an SGD step. The
+independent trajectory tests in `python/tests/test_diff_torch_runtime.py`
+perturb initial position and velocity at two step sizes over one to three
+frames, including the zero-carryover case.
+
 `PYBIND11_MODULE(pyuipc, m)` in the entry `module.cpp`:
 
 - Submodules: `unit`, `geometry`, `constitution`, `diff_sim`, `core`, `backend`, `builtin`, `usd`. The `usd` module object is created unconditionally, but USD classes are registered only when `UIPC_WITH_USD_SUPPORT` is enabled.
@@ -144,6 +171,10 @@ torch/warp adapters still require their own optional frameworks.
 
 **Development mode (`python/pyproject.toml` + `python/setup.py`)**:
 
+- The direct CMake build, XMake build, and staged development Python package
+  use version `1.0.0`. Keep these declarations in sync when bumping the
+  source version. Official wheels still derive their version from Git tags
+  via the root `pyproject.toml`.
 - The root backend remains `scikit_build_core.build`, with Git-derived
   distribution metadata. Build requirements explicitly include pybind11,
   pybind11-stubgen, numpy and typing_extensions. No custom PEP 517 shim,

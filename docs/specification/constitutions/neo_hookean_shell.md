@@ -70,6 +70,16 @@ $$
 E_\triangle = \Psi\,A_0(2r).
 $$
 
+### Numerical evaluation
+
+Energy, gradient and Hessian are evaluated after translating the current
+triangle so that its first vertex is at the origin. The density above depends
+only on edge differences, so this translation leaves all three quantities
+unchanged in exact arithmetic. It avoids cancellation in the generated
+absolute-coordinate determinant polynomial for small triangles away from the
+world origin. The reference metric, constitutive law and forward Hessian
+projection are unchanged.
+
 ## Attributes
 
 On `triangles`:

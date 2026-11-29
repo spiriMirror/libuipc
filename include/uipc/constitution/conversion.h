@@ -10,10 +10,11 @@ inline void EG_to_lame(Float E, Float G, Float& lambda, Float& mu, Float& poisso
     //tex: $\mu = G$
     mu = G;
     //tex: $\lambda = \frac{G(E-2 G)}{3 G-E}$
-    lambda = G * (E - 2 * G) / (3 * G - E);
+    const Float ratio = E / G;
+    lambda            = G * ((ratio - 2) / (3 - ratio));
 
     //tex: $\nu = {\frac {E}{2G}}-1$
-    poisson = E / (2 * G) - 1;
+    poisson = ratio / 2 - 1;
 }
 
 inline void lame_to_EG(Float lambda, Float mu, Float& E, Float& G, Float& poisson)
@@ -48,9 +49,10 @@ inline void EP_to_lame(Float E, Float poission, Float& lambda, Float& mu)
 
 inline void EG_to_lame_2D(Float E, Float G, Float& lambda, Float& mu, Float& poisson)
 {
-    lambda  = 2 * G * (E - 2 * G) / (4 * G - E);
-    mu      = G;
-    poisson = E / (2 * G) - 1;
+    const Float ratio = E / G;
+    lambda            = G * (2 * (ratio - 2) / (4 - ratio));
+    mu                = G;
+    poisson           = ratio / 2 - 1;
 }
 
 inline void EP_to_lame_2D(Float E, Float poisson, Float& lambda, Float& mu)

@@ -277,6 +277,7 @@ class SimplexTrajectoryFilter : public TrajectoryFilter
 
   private:
     friend class GlobalDCDFilter;
+    friend class ContactAdjointMethodReplayer;
     Impl m_impl;
 
     virtual void do_build() override final;

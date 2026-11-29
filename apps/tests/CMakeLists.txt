@@ -30,7 +30,7 @@ function(uipc_add_test name)
 
     set(is_gpu_test OFF)
     if(UIPC_WITH_CUDA_BACKEND
-       AND (name STREQUAL "backend_cuda" OR name STREQUAL "sim_case"
+       AND (name STREQUAL "backend_cuda" OR name STREQUAL "sim_case" OR name STREQUAL "diff_sim"
             OR name STREQUAL "regression" OR name STREQUAL "sanity_check"))
         set(is_gpu_test ON)
     endif()
@@ -53,6 +53,8 @@ add_subdirectory(common)
 add_subdirectory(sanity_check)
 
 if(UIPC_WITH_CUDA_BACKEND)
+    add_subdirectory(diff_local)
+    add_subdirectory(diff_sim)
     add_subdirectory(backends)
     add_subdirectory(sim_case)
     add_subdirectory(regression)
