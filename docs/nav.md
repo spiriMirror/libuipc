@@ -1,5 +1,6 @@
 - [Home](index.md)
 - [Build & Install](build_install/index.md)
+    - [Differentiable Simulation Setup](build_install/differentiable.md)
     - [Windows](build_install/windows.md)
     - [Linux](build_install/linux.md)
     - [Linux-Docker](build_install/docker.md)

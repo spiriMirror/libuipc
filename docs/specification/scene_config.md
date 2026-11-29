@@ -238,28 +238,33 @@ negative resistance is the explicit opt-in marker for adaptive kappa and is
 not clamped. When a scene-derived corridor is computable, it takes precedence
 over the configured fallback bounds.
 
-## Collision detection, validation, differentiation, and diagnostics
+## Differentiable simulation
 
 | Key | Type | Default | Valid domain / choices | Meaning |
 | --- | --- | --- | --- | --- |
-| `collision_detection/method` | string | `"info_stackless_bvh"` | `"info_stackless_bvh"`; optionally `"info_stackless_bvh_v0"`, `"stackless_bvh"`, `"linear_bvh"` | Broad-phase trajectory filter. Keep the default unless benchmarking or diagnosing the broad phase. |
-| `sanity_check/enable` | flag | `1` | `0`, `1` | Runs pre-initialization intersection and distance checks. A failed check makes the world invalid. |
-| `sanity_check/mode` | string | `"normal"` | `"normal"`, `"quiet"` | `normal` also writes diagnostic geometry when a check fails; `quiet` reports the failure without exporting that geometry. |
 | `diff_sim/enable` | flag | `0` | `0`, `1` | Initializes differentiable-simulation state. Calling non-const `scene.diff_sim()` sets this flag automatically; do so before world initialization. |
 | `diff_sim/linear_system/tol_rate` | float, unitless | `1e-14` | `(0, 1)` | Relative target for the preconditioned adjoint residual measure in each reverse frame. The test is described below. |
 | `diff_sim/linear_system/max_iter` | integer, iterations | `30000` | `>= 1` | Iteration budget for the PCG adjoint solve of one frame. Backward raises an exception if the recomputed residual misses its target. |
 | `diff_sim/linear_system/use_cuda_graph` | integer mode, unitless | `2` | `0`, `1`, `2` | Fused PCG uses plain launches (0), block replay (1), or a conditional WHILE graph (2). Mode 2 falls back to mode 1 when conditional graphs are unavailable. The plain `linear_pcg` solver runs without graph replay. |
-| `extras/debug/dump_surface` | flag | `0` | `0`, `1` | Dumps intermediate surface state during the nonlinear solve. Produces substantial output. |
-| `extras/debug/dump_linear_system` | flag | `0` | `0`, `1` | Dumps assembled global linear systems for diagnosis. |
-| `extras/debug/dump_linear_pcg` | flag | `0` | `0`, `1` | Dumps PCG vectors for `linear_pcg`. `fused_pcg` warns and ignores this option. |
-| `extras/debug/dump_mas_matrices` | flag | `0` | `0`, `1` | Dumps MAS matrices when the MAS FEM preconditioner is active. |
-| `extras/strict_mode/enable` | flag | `0` | `0`, `1` | Converts nonlinear/line-search limit warnings into errors in `engine.status()`. The world then reports `is_valid() == false`. Recommended for automated validation, not exploratory tuning. |
 
 For the adjoint equation $H\lambda=b$, the final check recomputes
 $r=b-H\lambda$ and accepts the frame only when
 $|r^T M^{-1}r|\leq\eta\, b^T M^{-1}b$, where $M^{-1}$ is the applied
 preconditioner and $\eta$ is `diff_sim/linear_system/tol_rate`.
 This is not an absolute tolerance on $\|r\|$.
+
+## Collision detection, validation, and diagnostics { #collision-detection-validation-differentiation-and-diagnostics }
+
+| Key | Type | Default | Valid domain / choices | Meaning |
+| --- | --- | --- | --- | --- |
+| `collision_detection/method` | string | `"info_stackless_bvh"` | `"info_stackless_bvh"`; optionally `"info_stackless_bvh_v0"`, `"stackless_bvh"`, `"linear_bvh"` | Broad-phase trajectory filter. Keep the default unless benchmarking or diagnosing the broad phase. |
+| `sanity_check/enable` | flag | `1` | `0`, `1` | Runs pre-initialization intersection and distance checks. A failed check makes the world invalid. |
+| `sanity_check/mode` | string | `"normal"` | `"normal"`, `"quiet"` | `normal` also writes diagnostic geometry when a check fails; `quiet` reports the failure without exporting that geometry. |
+| `extras/debug/dump_surface` | flag | `0` | `0`, `1` | Dumps intermediate surface state during the nonlinear solve. Produces substantial output. |
+| `extras/debug/dump_linear_system` | flag | `0` | `0`, `1` | Dumps assembled global linear systems for diagnosis. |
+| `extras/debug/dump_linear_pcg` | flag | `0` | `0`, `1` | Dumps PCG vectors for `linear_pcg`. `fused_pcg` warns and ignores this option. |
+| `extras/debug/dump_mas_matrices` | flag | `0` | `0`, `1` | Dumps MAS matrices when the MAS FEM preconditioner is active. |
+| `extras/strict_mode/enable` | flag | `0` | `0`, `1` | Converts nonlinear/line-search limit warnings into errors in `engine.status()`. The world then reports `is_valid() == false`. Recommended for automated validation, not exploratory tuning. |
 
 The three alternate collision selectors are compiled only when
 `UIPC_WITH_CUDA_LEGACY_COLLISION=ON` (CMake, the default) or

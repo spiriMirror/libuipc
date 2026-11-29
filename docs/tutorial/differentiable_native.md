@@ -7,6 +7,9 @@ vector `y`, and computes a gradient for a scalar loss `L(y)`. In PyTorch the
 adapter supplies the output derivative for you. See the
 [PyTorch frontend tutorial](differentiable_simulation.md).
 
+For a first installation, follow the [build and native gradient check](../build_install/differentiable.md).
+The C++ interface does not require Python bindings, and the NumPy interface does not require PyTorch.
+
 ## From an initial velocity to a loss gradient
 
 The following programs move one particle in free space for two steps of

@@ -73,6 +73,8 @@ are projected in both prediction and velocity history. The tests retain
 the upstream virtual-history starter, not the comparison fork's initial
 backward-Euler step.
 
+For a fresh environment, use the [installation and gradient check](../docs/build_install/differentiable.md)
+to verify the loaded extension and run an analytic backward example before comparing two builds.
 CTest groups `uipc.diff_local` and `uipc.diff_sim` cover the CUDA operators
 and complete adjoints. The user-facing [native](../docs/tutorial/differentiable_native.md)
 and [PyTorch](../docs/tutorial/differentiable_simulation.md) guides use the

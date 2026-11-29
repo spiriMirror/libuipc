@@ -153,7 +153,8 @@ Full guide (incl. Docker and CUDA/driver compatibility notes): [Build & Install]
 ## Quick Start (Python)
 
 For gradient-based design or control with a build of this checkout, see
-the [PyTorch example](docs/tutorial/differentiable_simulation.md) and the
+the [installation and gradient check](docs/build_install/differentiable.md),
+the [PyTorch example](docs/tutorial/differentiable_simulation.md), and the
 [list of supported physical parameters](docs/specification/differentiable_parameters.md).
 Ordinary forward simulation does not require PyTorch or trajectory recording.
 

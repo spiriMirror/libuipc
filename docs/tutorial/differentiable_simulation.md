@@ -9,7 +9,7 @@ your parameter map and accumulates the result in `parameter.U().grad`.
 Build this checkout with the CUDA backend and Python
 bindings enabled, and install PyTorch in the interpreter that loads that build.
 CPU PyTorch tensors work with the native CUDA simulation. See the
-[source build instructions](../build_install/index.md)
+[installation and gradient check](../build_install/differentiable.md)
 or the [native feature interface for C++ and NumPy](differentiable_native.md).
 
 ## From a design variable to a loss
