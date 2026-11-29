@@ -25,6 +25,8 @@
 
 #include <finite_element/codim_1d_constitution.h>
 #include <finite_element/codim_1d_constitution_diff_parm_reporter.h>
+#include <finite_element/fem_diff_sim_manager.h>
+#include <sim_engine.h>
 #include <finite_element/constitutions/hookean_spring_1d_function.h>
 #include <kernel_cout.h>
 #include <cuda_tool/cuda_tool.h>
@@ -109,6 +111,62 @@ namespace
         }
     }
 
+    __global__ void hookean_spring_rest_products(
+        cuda_tool::CBufferView<Vector2i>          indices,
+        cuda_tool::CBufferView<Float>             kappas,
+        cuda_tool::CBufferView<Float>             rest_lengths,
+        cuda_tool::CBufferView<Float>             thicknesses,
+        cuda_tool::CBufferView<Float>             mass_areas,
+        cuda_tool::CBufferView<Float>             density,
+        cuda_tool::CBufferView<Vector3>           xs,
+        cuda_tool::CBufferView<Vector3>           rest,
+        cuda_tool::CBufferView<Vector3>           predicted,
+        cuda_tool::CBufferView<Vector3>           external_accelerations,
+        cuda_tool::CBufferView<Vector4>           soft_targets,
+        cuda_tool::CBufferView<IndexT>            fixed,
+        cuda_tool::CBufferView<Vector3i>          param_indices,
+        cuda_tool::TripletMatrixView<Float, 3, 1> products,
+        Float                                     dt)
+    {
+        const auto e = blockIdx.x * blockDim.x + threadIdx.x;
+        if(e >= indices.size() || mass_areas(e) == 0)
+            return;
+        const auto    idx    = indices(e);
+        const auto    length = rest_lengths(e);
+        const Vector3 dL     = (rest(idx(1)) - rest(idx(0))) / length;
+        const Float r = edge_thickness(thicknesses(idx(0)), thicknesses(idx(1)));
+        // With cross section A, the integrated spring force at its second
+        // endpoint is dt^2 A k (|x1-x0|/L-1) times the current unit edge.
+        const Vector3 force1 = -dt * dt * std::numbers::pi * r * r * kappas(e)
+                               / (length * length) * (xs(idx(1)) - xs(idx(0)));
+        for(int v = 0; v < 2; ++v)
+        {
+            const auto i = idx(v);
+            if(fixed(i))
+                continue;
+            Vector3 dx = xs(i) - predicted(i);
+            if(external_accelerations.size())
+                dx += dt * dt * external_accelerations(i);
+            if(soft_targets.size())
+            {
+                const auto target = soft_targets(i);
+                dx += target(3) * (xs(i) - target.head<3>());
+            }
+            const Vector3 dG =
+                (v == 1 ? force1 : -force1) + (density(i) * mass_areas(e) / 2) * dx;
+            for(int p = 0; p < 2; ++p)
+                for(int axis = 0; axis < 3; ++axis)
+                {
+                    const auto parameter = param_indices(idx(p))(axis);
+                    if(parameter >= 0)
+                        products(12 * e + 6 * v + 3 * p + axis)
+                            .write(i,
+                                   parameter,
+                                   ((p == 1 ? dL(axis) : -dL(axis)) * dG).eval());
+                }
+        }
+    }
+
 }  // namespace
 
 namespace
@@ -159,6 +217,7 @@ namespace
         Float                                  dt,
         double                                 Pi,
         bool                                   gradient_only,
+        bool                                   project_hessian,
         int                                    n)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
@@ -186,7 +245,8 @@ namespace
             Matrix6x6 H;
             NS::ddEddX(H, kappa, X, L0);
             H *= Vdt2;
-            make_spd(H);
+            if(project_hessian)
+                make_spd(H);
             TripletMatrixAssembler MA{H3x3s};
             MA.half_block<StencilSize>(I * HalfHessianSize).write(idx, H);
         }
@@ -285,6 +345,7 @@ class HookeanSpring1D final : public Codim1DConstitution
                 info.dt(),
                 std::numbers::pi,
                 info.gradient_only(),
+                !engine().is_backward(),
                 n);
         }
     }
@@ -298,7 +359,15 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
 
     virtual U64 get_uid() const noexcept override { return 12ull; }
 
-    virtual void do_build(BuildInfo& info) override {}
+    virtual void do_build(BuildInfo& info) override
+    {
+        rest_manager = &require<FEMDiffSimManager>();
+        fem_method   = &require<FiniteElementMethod>();
+    }
+
+    FEMDiffSimManager*   rest_manager = nullptr;
+    FiniteElementMethod* fem_method   = nullptr;
+    bool                 has_rest     = false;
 
     vector<IndexT> h_diff_parm_indices;
     vector<IndexT> h_edge_indices;
@@ -348,6 +417,14 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
 
         edge_indices.resize(h_edge_indices.size());
         edge_indices.view().copy_from(h_edge_indices.data());
+
+        info.for_each(world().scene().rest_geometries(),
+                      [&](const ForEachInfo&, geometry::SimplicialComplex& sc)
+                      {
+                          if(auto attr = sc.vertices().find<Vector3i>("diff/position"))
+                              for(const auto& indices : attr->view())
+                                  has_rest |= indices.maxCoeff() >= 0;
+                      });
     }
 
     virtual void do_update(DiffParmUpdateInfo& info) override
@@ -381,7 +458,8 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
         auto parm_count    = diff_parm_indices.size();
         auto triplet_count = stencil_dim * parm_count;
 
-        info.triplet_count(triplet_count);
+        info.triplet_count(triplet_count
+                           + (has_rest ? 12 * constitution().kappas.size() : 0));
     }
 
     virtual void do_assemble(DiffParmInfo& info) override
@@ -392,6 +470,29 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
         auto pGpP = info.pGpP();
 
         auto N = diff_parm_indices.size();
+
+        if(has_rest && info.indices().size())
+        {
+            const auto count  = info.indices().size();
+            const auto offset = info.constitution_info().primitive_offset;
+            auto       kernel = hookean_spring_rest_products;
+            kernel<<<best_grid_dim(count, kernel), best_block_dim(kernel)>>>(
+                info.indices(),
+                constitution().kappas.cview(),
+                info.rest_lengths(),
+                info.thicknesses(),
+                rest_manager->rod_rest_areas().subview(offset, count),
+                rest_manager->rest_mass_density(),
+                info.xs(),
+                info.x_bars(),
+                fem_method->x_tildes(),
+                fem_method->vertex_external_force_accs(),
+                rest_manager->soft_position_targets(),
+                info.is_fixed(),
+                rest_manager->rest_parameter_indices(),
+                pGpP.subview(2 * N, 12 * count),
+                info.dt());
+        }
 
         {
             const int task_count = static_cast<int>(N);

@@ -58,13 +58,13 @@ namespace sym::abd_arap
         }
     }
 
-    // Function to flatten a matrix into a vector
+    // q and dEdq store affine matrix entries row by row.
     template <typename T>
     __host__ __device__ Eigen::Matrix<T, 9, 1> vec(const Eigen::Matrix<T, 3, 3>& mat)
     {
         Eigen::Matrix<T, 9, 1> vector;
-        vector << mat(0, 0), mat(1, 0), mat(2, 0), mat(0, 1), mat(1, 1),
-            mat(2, 1), mat(0, 2), mat(1, 2), mat(2, 2);
+        vector << mat(0, 0), mat(0, 1), mat(0, 2), mat(1, 0), mat(1, 1),
+            mat(1, 2), mat(2, 0), mat(2, 1), mat(2, 2);
         return vector;
     }
 

@@ -32,6 +32,7 @@
 #include <affine_body/affine_body_diff_parm_reporter.h>
 #include <affine_body/constitutions/diff_volume_function.h>
 #include <affine_body/constitutions/ortho_potential_function.h>
+#include <affine_body/constitutions/shape_stiffness_adjoint.h>
 #include <utils/make_spd.h>
 #include <sim_engine.h>
 #include <utils/fixed_bank_soa_evd.h>
@@ -42,6 +43,14 @@ namespace uipc::backend::cuda
 namespace
 {
     namespace AOP = sym::abd_ortho_potential;
+
+    struct OrthoGradient
+    {
+        __device__ static void gradient(Vector9& out, const Vector12& q)
+        {
+            AOP::dEdq(out, Float{1}, q);
+        }
+    };
 
     __global__ void ortho_potential_compute_energy_kernel(
         cuda_tool::BufferView<Float>     shape_energies,
@@ -156,7 +165,19 @@ class OrthoPotential final : public AffineBodyConstitution
 
     cuda_tool::DeviceBuffer<Float> kappas;
 
-    virtual void do_build(AffineBodyConstitution::BuildInfo& info) override {}
+    AffineShapeStiffnessAdjoint<OrthoGradient> stiffness_adjoint;
+
+    virtual void do_build(AffineBodyConstitution::BuildInfo& info) override
+    {
+        if(auto* manager = find<GlobalDiffSimManager>())
+            stiffness_adjoint.register_callbacks(
+                *manager,
+                *this,
+                require<AffineBodyDynamics>(),
+                kappas,
+                world().scene().dt(),
+                [this] { return world().scene().diff_sim().parameters().view(); });
+    }
 
     U64 get_uid() const override { return ConstitutionUID; }
 
@@ -185,6 +206,7 @@ class OrthoPotential final : public AffineBodyConstitution
         };
 
         async_copy(span{h_kappas}, kappas);
+        stiffness_adjoint.init(info, world());
     }
 
     virtual void do_compute_energy(ComputeEnergyInfo& info) override

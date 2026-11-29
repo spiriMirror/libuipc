@@ -4,6 +4,10 @@ Headers: `include/uipc/constitution/`; implementations: `src/constitution/`; mat
 
 ## Basic Mechanisms
 
+New models must follow the [forward and adjoint requirements](../docs/development/index.md#adding-a-constitution).
+The [binding reference](../docs/specification/differentiable_parameters.md)
+states which model inputs participate in the CUDA adjoint.
+
 - Base classes `IConstitution` / `Constitution` (`constitution.h`); constraint base class `Constraint` (`constraint.h`).
 - Unified usage: `constitution.apply_to(geometry, params...)` — writes the UID into `meta().create<U64>(builtin::constitution_uid)` and writes parameters into vertex/instance attributes. The backend claims geometries by UID.
 - **UID convention**: official `[0, 2^32-1]`, user-defined `[2^32, 2^64-1]`. Registration lives in `include/uipc/builtin/constitution_uid_collection.h` plus `constitution_uid_auto_register.h`; there is no `constitution_uid.h`.

@@ -159,6 +159,20 @@ record it here in the same commit.**
     code analysis or a reproducer before changing the hot path or treating the
     finding as a merge blocker. (Set 2026-09-11 and refined 2026-11-25.)
 
+## Constitution differentiation
+
+- A new constitution must deliver its energy, state gradient, and state
+  Hessian together with the corresponding differentiable implementation.
+  List the physical parameters and reference geometry it differentiates.
+  Derive parameter products from the implemented forward equations, and
+  accumulate them through the existing coupled frame adjoint.
+- A history-dependent constitution must also record the state used by the
+  converged forward equations and differentiate its state update across
+  frames. A forward Hessian or a parameter binding alone is not adjoint
+  support. Add local derivative checks and at least one end-to-end
+  finite-difference test on converged forward trajectories before declaring
+  support.
+
 ## Task-scoped (recorded for context, not general policy)
 
 - 2026-11-29 local differentiable port: build an incremental, testable

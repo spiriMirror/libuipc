@@ -4,6 +4,7 @@
 #include <uipc/builtin/attribute_name.h>
 #include <cuda_tool/eigen.h>
 #include <limits>
+#include <numbers>
 
 namespace uipc::backend::cuda
 {
@@ -66,16 +67,37 @@ namespace
         global_rest(global_offset + vertices(i)) = rest(vertices(i));
     }
 
-    __global__ void FEMDiffSimManager_clear_shell_mass_kernel(
-        cuda_tool::CBufferView<IndexT> vertices,
-        cuda_tool::CBufferView<Float>  density,
-        cuda_tool::BufferView<Float>   masses)
+    __global__ void FEMDiffSimManager_clear_mass_kernel(cuda_tool::CBufferView<IndexT> vertices,
+                                                        cuda_tool::CBufferView<Float> density,
+                                                        cuda_tool::BufferView<Float> masses)
     {
         const auto i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i >= vertices.size())
             return;
         if(density(vertices(i)) > 0)
             masses(vertices(i)) = 0;
+    }
+
+    __global__ void FEMDiffSimManager_update_rod_reference_kernel(
+        cuda_tool::CBufferView<IndexT>   selected,
+        cuda_tool::CBufferView<Vector2i> edges,
+        cuda_tool::CBufferView<Vector3>  rest,
+        cuda_tool::CBufferView<Float>    rest_areas,
+        cuda_tool::CBufferView<Float>    density,
+        cuda_tool::BufferView<Float>     lengths,
+        cuda_tool::BufferView<Float>     masses)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= selected.size())
+            return;
+        const auto  e      = selected(i);
+        const auto  edge   = edges(e);
+        const Float length = (rest(edge(1)) - rest(edge(0))).norm();
+        lengths(e)         = length;
+        for(int j = 0; j < 2; ++j)
+            if(density(edge(j)) > 0)
+                cuda_tool::atomic_add(&masses(edge(j)),
+                                      density(edge(j)) * length * rest_areas(e) / 2);
     }
 
     __global__ void FEMDiffSimManager_update_shell_reference_kernel(
@@ -151,6 +173,8 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
     vector<Vector3i> full_indices(vertex_count, -Vector3i::Ones());
     vector<Float>    mass_density(vertex_count, 0);
     vector<IndexT>   mass_vertices;
+    vector<IndexT>   edges;
+    vector<Float>    rod_areas;
     vector<IndexT>   triangles;
     vector<IndexT>   tetrahedra;
     vector<Float>    orientations;
@@ -176,9 +200,11 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
             if(!selected)
                 return;
             const auto uid = I.geo_info().dim_uid.uid;
+            const bool rod   = sc.dim() == 1 && uid == 12;
             const bool shell = sc.dim() == 2 && (uid == 11 || uid == 819 || uid == 820);
-            const bool tet = sc.dim() == 3 && uid == 10;
-            UIPC_ASSERT_THROW(shell || tet, "FEM rest derivatives require native SNK1 tetrahedra or supported shells (10, 11, 819, 820)");
+            const bool tet   = sc.dim() == 3 && (uid == 9 || uid == 10);
+            UIPC_ASSERT_THROW(rod || shell || tet,
+                              "FEM rest derivatives require a supported spring, membrane, or tetrahedral constitution (9, 10, 11, 12, 819, 820)");
             RestMesh    check{I.geo_info().geo_slot_index,
                            sc.dim(),
                            uid,
@@ -204,6 +230,21 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
                     mass_density[v] = vertex_density ? vertex_density->view()[i] :
                                                        mesh_density->view()[0];
                 mass_vertices.push_back(static_cast<IndexT>(v));
+            }
+            if(rod)
+            {
+                if(rod_areas.empty())
+                    rod_areas.resize(finite_element_method->codim_1ds().size());
+                const auto thickness = sc.vertices().find<Float>(builtin::thickness);
+                const auto topo = sc.edges().topo().view();
+                for(SizeT i = 0; i < topo.size(); ++i)
+                {
+                    const auto e = I.geo_info().primitive_offset + i;
+                    const auto r = thickness ? thickness->view()[topo[i](0)] : Float{0};
+                    edges.push_back(static_cast<IndexT>(e));
+                    // Match the rest-volume convention used by compute_vertex_volume.
+                    rod_areas[e] = r == 0 ? Float{1} : r * r * std::numbers::pi;
+                }
             }
             if(shell)
                 for(SizeT i = 0; i < sc.triangles().size(); ++i)
@@ -232,6 +273,8 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
     rest_parameter_indices.copy_from(full_indices);
     rest_mass_density.copy_from(mass_density);
     updated_mass_vertices.copy_from(mass_vertices);
+    updated_edges.copy_from(edges);
+    rod_rest_areas.copy_from(rod_areas);
     updated_triangles.copy_from(triangles);
     updated_tetrahedra.copy_from(tetrahedra);
     tetrahedron_orientation.copy_from(orientations);
@@ -278,7 +321,7 @@ void FEMDiffSimManager::Impl::validate_parms(backend::WorldVisitor& world) const
                                   i);
             }
         }
-        else
+        else if(mesh.dim == 2)
         {
             UIPC_ASSERT_THROW(sc->triangles().size() == mesh.primitive_count,
                               "Differentiable shell topology changed");
@@ -293,6 +336,24 @@ void FEMDiffSimManager::Impl::validate_parms(backend::WorldVisitor& world) const
                 const Vector3 a = x[t(1)] - x[t(0)], b = x[t(2)] - x[t(0)];
                 UIPC_ASSERT_THROW(a.cross(b).norm() > tolerance * a.norm() * b.norm(),
                                   "Rest update would degenerate shell triangle {}",
+                                  i);
+            }
+        }
+        else
+        {
+            const auto edges = sc->edges().topo().view();
+            UIPC_ASSERT_THROW(edges.size() == mesh.primitive_count,
+                              "Differentiable spring topology changed");
+            for(SizeT i = 0; i < edges.size(); ++i)
+            {
+                const auto edge = edges[i];
+                UIPC_ASSERT_THROW(
+                    ((edge.array() + static_cast<IndexT>(mesh.vertex_offset)).matrix()
+                     == fem.h_codim_1ds[mesh.primitive_offset + i]),
+                    "Differentiable spring topology changed");
+                const Float length = (x[edge(1)] - x[edge(0)]).norm();
+                UIPC_ASSERT_THROW(std::isfinite(length) && length > 0,
+                                  "Rest update would degenerate spring edge {}",
                                   i);
             }
         }
@@ -315,9 +376,21 @@ void FEMDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
         vertex_reporter->vertex_offset());
     if(updated_mass_vertices.size())
     {
-        auto clear = FEMDiffSimManager_clear_shell_mass_kernel;
+        auto clear = FEMDiffSimManager_clear_mass_kernel;
         clear<<<cuda_tool::best_grid_dim(updated_mass_vertices.size(), clear), cuda_tool::best_block_dim(clear)>>>(
             updated_mass_vertices.cview(), rest_mass_density.cview(), fem.masses.view());
+    }
+    if(updated_edges.size())
+    {
+        auto kernel = FEMDiffSimManager_update_rod_reference_kernel;
+        kernel<<<cuda_tool::best_grid_dim(updated_edges.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
+            updated_edges.cview(),
+            fem.codim_1ds.cview(),
+            fem.x_bars.cview(),
+            rod_rest_areas.cview(),
+            rest_mass_density.cview(),
+            fem.rest_lengths.view(),
+            fem.masses.view());
     }
     if(updated_triangles.size())
     {

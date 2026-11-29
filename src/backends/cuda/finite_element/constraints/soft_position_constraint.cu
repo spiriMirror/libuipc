@@ -26,6 +26,7 @@
 #include <finite_element/fem_diff_sim_manager.h>
 #include <diff_sim/adjoint_method_replayer.h>
 #include <diff_sim/frame_history.h>
+#include <diff_sim/global_diff_sim_manager.h>
 #include <animator/global_animator.h>
 #include <uipc/builtin/attribute_name.h>
 
@@ -33,6 +34,33 @@ namespace uipc::backend::cuda
 {
 namespace
 {
+    __global__ void soft_position_parameter_products(
+        cuda_tool::CBufferView<IndexT>     active,
+        cuda_tool::CBufferView<Vector3>    targets,
+        cuda_tool::CBufferView<Float>      strengths,
+        cuda_tool::CBufferView<Vector4i>   bindings,
+        cuda_tool::CBufferView<Vector3>    positions,
+        cuda_tool::CBufferView<Float>      masses,
+        cuda_tool::CDenseVectorView<Float> adjoint,
+        cuda_tool::BufferView<Float>       gradient,
+        IndexT                             offset)
+    {
+        const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= active.size())
+            return;
+        const auto vertex = active(i);
+        const auto bind   = bindings(vertex);
+        const auto mass   = masses(vertex);
+        const Vector3 lambda = adjoint.segment<3>(offset + 3 * vertex).as_eigen();
+        for(int axis = 0; axis < 3; ++axis)
+            if(bind(axis) >= 0)
+                cuda_tool::atomic_add(&gradient(bind(axis)),
+                                      mass * strengths(i) * lambda(axis));
+        if(bind(3) >= 0)
+            cuda_tool::atomic_add(&gradient(bind(3)),
+                                  -mass * lambda.dot(positions(vertex) - targets(i)));
+    }
+
     __global__ void SoftPositionConstraint_do_compute_energy_kernel(
         Float                           substep_ratio,
         cuda_tool::BufferView<IndexT>   indices,
@@ -291,6 +319,62 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
         m_animator  = &require<FiniteElementAnimator>();
         m_animation = &require<GlobalAnimator>();
         m_rest      = &require<FEMDiffSimManager>();
+        m_fem       = &require<FiniteElementMethod>();
+        auto& diff  = require<GlobalDiffSimManager>();
+        diff.on_initialize(this, [this] { init_bindings(); });
+        diff.on_adjoint_product(this,
+                                [this](const auto& info) { accumulate(info); });
+    }
+
+    void init_bindings()
+    {
+        vector<Vector4i> bindings;
+        const auto       scene = world().scene();
+        for(const auto& slot : scene.geometries())
+        {
+            const auto* sc = slot->geometry().as<geometry::SimplicialComplex>();
+            if(!sc)
+                continue;
+            auto offset = sc->meta().find<IndexT>(builtin::backend_fem_vertex_offset);
+            if(!offset)
+                continue;
+            auto uids = sc->meta().find<VectorXu64>(builtin::constraint_uids);
+            if(!uids || !(uids->view()[0].array() == m_owner->uid()).any())
+                continue;
+            auto targets   = sc->vertices().find<Vector3i>("diff/aim_position");
+            auto strengths = sc->vertices().find<IndexT>("diff/strength_ratio");
+            if(!targets && !strengths)
+                continue;
+            if(bindings.empty())
+                bindings.resize(m_fem->xs().size(), -Vector4i::Ones());
+            for(SizeT i = 0; i < sc->vertices().size(); ++i)
+            {
+                auto& ids = bindings[offset->view()[0] + i];
+                if(targets)
+                    ids.head<3>() = targets->view()[i];
+                if(strengths)
+                    ids(3) = strengths->view()[i];
+            }
+        }
+        m_bindings.copy_from(bindings);
+    }
+
+    void accumulate(const GlobalDiffSimManager::AdjointProductInfo& info)
+    {
+        const auto active = m_owner->constrained_vertices.cview();
+        if(!m_bindings.size() || !active.size())
+            return;
+        auto k = soft_position_parameter_products;
+        k<<<cuda_tool::best_grid_dim(active.size(), k), cuda_tool::best_block_dim(k)>>>(
+            active,
+            m_owner->aim_positions.cview(),
+            m_owner->strength_ratios.cview(),
+            m_bindings.cview(),
+            m_fem->xs(),
+            m_fem->masses(),
+            info.adjoint,
+            info.parameter_gradient,
+            m_fem->dof_offset(info.frame));
     }
 
     void do_record(RecordInfo& info) override
@@ -348,6 +432,8 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
     FiniteElementAnimator*  m_animator  = nullptr;
     GlobalAnimator*         m_animation = nullptr;
     FEMDiffSimManager*      m_rest      = nullptr;
+    FiniteElementMethod*              m_fem       = nullptr;
+    cuda_tool::DeviceBuffer<Vector4i> m_bindings;
     FrameHistory<IndexT>    m_vertices;
     FrameHistory<Vector3>   m_targets;
     FrameHistory<Float>     m_strengths;

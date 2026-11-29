@@ -39,6 +39,8 @@ class FEMDiffSimManager final : public SimSystem
         cuda_tool::DeviceBuffer<Float>    rest_mass_density;
         cuda_tool::DeviceBuffer<Vector4>  soft_position_targets;
         cuda_tool::DeviceBuffer<IndexT>   updated_mass_vertices;
+        cuda_tool::DeviceBuffer<IndexT>   updated_edges;
+        cuda_tool::DeviceBuffer<Float>    rod_rest_areas;
         cuda_tool::DeviceBuffer<IndexT>   updated_triangles;
         cuda_tool::DeviceBuffer<IndexT>   updated_tetrahedra;
         cuda_tool::DeviceBuffer<Float>    tetrahedron_orientation;
@@ -55,6 +57,10 @@ class FEMDiffSimManager final : public SimSystem
     auto rest_mass_density() const noexcept
     {
         return m_impl.rest_mass_density.cview();
+    }
+    auto rod_rest_areas() const noexcept
+    {
+        return m_impl.rod_rest_areas.cview();
     }
     bool has_rest_parameters() const noexcept
     {

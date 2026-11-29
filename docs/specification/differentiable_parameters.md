@@ -31,14 +31,19 @@ value binding. Derivative support depends on the model.
 | FEM initial position | Current vertices, `diff/position` (3) | Input vertex coordinates. The mesh transform maps them to the initial world-space position. Select free motion components. |
 | Initial velocity | Current FEM vertices, `diff/velocity` (3), or current affine body instances, `diff/velocity` (4 × 4) | In the affine matrix, entries `[0:3, 3]` control translational velocity and the upper-left block controls the affine velocity. Keep the bottom row unselected. |
 | Affine body initial pose | Current instances, `diff/transform` (4 × 4) | Select entries of the first three rows of a free body's transform. Translation is in column 3. |
-| Rest shape | Rest vertices, `diff/position` (3) | Reference coordinates for supported tetrahedra, membranes, discrete shell bending and closed affine body surfaces. These enter rest geometry and derived quantities such as mass. |
-| Tetrahedral material | Current tetrahedra, `diff/lambda`, `diff/mu` | Native `StableNeoHookean` Lamé coefficients. Require finite $\lambda>0$ and $\mu\geq0$. |
+| Rest shape | Rest vertices, `diff/position` (3) | Reference coordinates for SNK1 and ARAP tetrahedra, supported membranes and elastic shell hinges, Hookean line meshes with optional Kirchhoff bending, and closed affine-body volume boundaries. These enter rest geometry and derived quantities such as mass. |
+| Tetrahedral material | Current tetrahedra, `diff/lambda`, `diff/mu`, or `diff/kappa` | Native `StableNeoHookean` uses finite Lamé coefficients with $\lambda>0$ and $\mu\geq0$. FEM `ARAP` uses finite nonnegative `kappa`. |
 | Membrane material | Current triangles, `diff/lambda`, `diff/mu` | `LinearElasticShell` and `NeoHookeanShell`. Require finite coefficients with $\mu>0$ and $\lambda+\mu>0$. |
 | Directional cloth material | Current triangles, `diff/lambda`, `diff/mu`, `diff/stretch_stiffness_b`, `diff/strain_rate` | For `StrainLimitingBaraffWitkinShell`, these are first-direction stretch, shear, optional second-direction stretch, and cubic strain-extension coefficient. Values are finite and nonnegative. Without a separate `stretch_stiffness_b` value, both stretch directions use `lambda`. |
 | Bending stiffness | Current edges, `diff/bending_stiffness` | Stiffness used by `DiscreteShellBending`. |
+| Line elasticity | Current edges, `diff/kappa` | `HookeanSpring` axial stiffness. |
+| Rod bending stiffness | Current vertices, `diff/bending_stiffness` | `KirchhoffRodBending` stiffness at the middle vertex of a bending stencil. |
+| Affine shape stiffness | Current instances, `diff/kappa` | The shape-energy coefficient of OrthoPotential and affine ARAP. This is not a contact stiffness. |
 | Contact coefficients | `scene.contact_tabular().contact_models()`, `diff/friction_rate`, `diff/resistance` | Scalar indices per contact-model row. Resistance acts through the forward stiffness clamp described below. |
 | Joint targets and efforts | Joint geometry edges, `diff/aim_angle`, `diff/external_torque` (revolute), `diff/aim_distance`, `diff/external_force` (prismatic) | Bind the value supplied by the corresponding driving or effort constitution. The joint's activation and passive-control settings still apply. |
-| Affine position target | Current instances, `diff/aim_transform` (4 × 4) | Select target transform entries in the first three rows of an active `SoftTransformConstraint`. |
+| Affine soft transform | Current instances, `diff/aim_transform` (4 × 4), `diff/strength_ratio` (2) | Optimize target transform entries in the first three rows, or the translation and linear-motion strengths of an active `SoftTransformConstraint`. Frame overrides apply only to the target transform. |
+| FEM soft position | Current vertices, `diff/aim_position` (3), `diff/strength_ratio` | World-space target and dimensionless strength of `SoftPositionConstraint`. |
+| Applied load | Current FEM vertices, `diff/external_force` (3), or affine instances, `diff/external_force` (12) | Per-vertex forces or generalized affine body loads. The first three affine entries are translation forces. Only active loads contribute in each frame. |
 
 **Current and rest positions have different effects.** To vary an initial
 FEM position while keeping its reference shape fixed, copy the rest geometry
@@ -55,15 +60,20 @@ inertial force and the mass-scaled position constraint when vertex masses
 are derived from rest area or volume. An explicit vertex mass is constant
 under the same rest-shape change.
 For prescribed FEM soft-position animation, the backward solve uses each
-frame's active vertices, target positions and strengths. This applies when
-differentiating supported inputs such as initial velocities or rest
-coordinates; the animation callback itself is not differentiated.
+frame's active vertices, target positions and strengths. Load and soft-target
+callbacks may prescribe the active set or unbound values. Do not overwrite
+the values sourced from `P` inside a callback; the callback itself is not
+differentiated.
 
 Keep reference elements nondegenerate and preserve topology. Affine rest
 shape uses a closed oriented triangle boundary with valid volume and mass.
-The supported model set covers the indicated fields. Rod constitutions,
-plastic evolution, differentiation through topology changes, and higher-order
-autograd fall outside its scope.
+The supported model set covers the indicated fields. Rest-shape derivatives
+include edge-length-dependent mass for line elements unless masses are
+prescribed. The Kirchhoff forward energy uses the adjacent rest lengths,
+not a rest turning angle. Rest-shape optimization of affine open shells
+and affine rods, direct density or thickness bindings, plastic evolution,
+differentiation through topology changes, and higher-order autograd fall
+outside the scope of these bindings.
 
 ## Frame-specific controls
 

@@ -96,8 +96,18 @@ struct RestDerivative
     Float    volume;
 };
 
-UIPC_GENERIC UIPC_INLINE RestDerivative rest_derivative(
-    const Vector12& current, const Vector12& rest, Float mu, Float lambda, int column)
+struct RestGeometryDerivative
+{
+    Matrix3x3 inverse;
+    Matrix3x3 inverse_derivative;
+    Matrix3x3 deformation;
+    Matrix3x3 deformation_derivative;
+    Float     volume;
+    Float     volume_derivative;
+};
+
+UIPC_GENERIC UIPC_INLINE RestGeometryDerivative
+rest_geometry_derivative(const Vector12& current, const Vector12& rest, int column)
 {
     const Matrix3x3 D      = edges(rest);
     const Matrix3x3 B      = cuda_tool::eigen::inverse(D);
@@ -110,17 +120,32 @@ UIPC_GENERIC UIPC_INLINE RestDerivative rest_derivative(
         dD(axis, vertex - 1) = 1;
     const Matrix3x3 dB = -B * dD * B;
     const Matrix3x3 Ds = edges(current);
-    const Matrix3x3 F = Ds * B, dF = Ds * dB;
-    Matrix3x3       P;
-    snk1::dEdF(P, mu, lambda, F);
-    const Matrix3x3 dP      = stress_differential(F, dF, mu, lambda);
-    const auto      shapes  = fem::tetrahedron_shape_gradients(B);
-    const auto      dshapes = fem::tetrahedron_shape_gradients(dB);
+    return {B, dB, Ds * B, Ds * dB, V, V * (B * dD).trace()};
+}
+
+UIPC_GENERIC UIPC_INLINE RestDerivative map_rest_derivative(const RestGeometryDerivative& geometry,
+                                                            const Matrix3x3& P,
+                                                            const Matrix3x3& dP)
+{
+    const auto shapes = fem::tetrahedron_shape_gradients(geometry.inverse);
+    const auto dshapes = fem::tetrahedron_shape_gradients(geometry.inverse_derivative);
     RestDerivative  result;
-    result.volume = V * (B * dD).trace();
+    result.volume = geometry.volume_derivative;
+    const Float V = geometry.volume;
     for(int i = 0; i < 4; ++i)
         result.gradient.segment<3>(3 * i) =
             (result.volume * P + V * dP) * shapes.col(i) + V * P * dshapes.col(i);
     return result;
+}
+
+UIPC_GENERIC UIPC_INLINE RestDerivative rest_derivative(
+    const Vector12& current, const Vector12& rest, Float mu, Float lambda, int column)
+{
+    const auto geometry = rest_geometry_derivative(current, rest, column);
+    Matrix3x3  P;
+    snk1::dEdF(P, mu, lambda, geometry.deformation);
+    const Matrix3x3 dP =
+        stress_differential(geometry.deformation, geometry.deformation_derivative, mu, lambda);
+    return map_rest_derivative(geometry, P, dP);
 }
 }  // namespace uipc::backend::cuda::tet_diff

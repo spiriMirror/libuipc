@@ -8,6 +8,7 @@
 #include <diff_sim/frame_history.h>
 #include <animator/global_animator.h>
 #include <uipc/builtin/attribute_name.h>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -19,8 +20,11 @@ namespace soft_target_diff
         cuda_tool::CBufferView<IndexT>              bodies,
         cuda_tool::CBufferView<Vector2>             strengths,
         cuda_tool::CBufferView<Vector12i>           indices,
+        cuda_tool::CBufferView<Vector2i>            strength_indices,
         cuda_tool::CBufferView<IndexT>              fixed,
         cuda_tool::CBufferView<ABDJacobiDyadicMass> masses,
+        cuda_tool::CBufferView<Vector12>            current,
+        cuda_tool::CBufferView<Vector12>            targets,
         cuda_tool::CDenseVectorView<Float>          adjoint,
         cuda_tool::BufferView<Float>                gradient,
         IndexT                                      dof_offset)
@@ -32,11 +36,33 @@ namespace soft_target_diff
         if(fixed(body))
             return;
         const Vector12 lambda = adjoint.segment<12>(dof_offset + 12 * body).as_eigen();
-        const Vector12 product = apply_constraint_mass(masses(body), strengths(i), lambda);
         const auto p = indices(body);
-        for(int k = 0; k < 12; ++k)
-            if(p(k) >= 0)
-                cuda_tool::atomic_add(&gradient(p(k)), product(k));
+        if(p.maxCoeff() >= 0)
+        {
+            const Vector12 product =
+                apply_constraint_mass(masses(body), strengths(i), lambda);
+            for(int k = 0; k < 12; ++k)
+                if(p(k) >= 0)
+                    cuda_tool::atomic_add(&gradient(p(k)), product(k));
+        }
+        if(!strength_indices.size())
+            return;
+        const auto strength = strength_indices(body);
+        if(strength.maxCoeff() < 0)
+            return;
+        // At a converged frame the animation interpolation is complete.
+        // M_s = s_t M_cm + s_r (M - M_cm), so its two columns are
+        // M_cm (q - q_aim) and (M - M_cm) (q - q_aim).
+        const Vector12 dq = current(body) - targets(i);
+        const Vector12 translation =
+            apply_constraint_mass(masses(body), Vector2{1, 0}, dq);
+        if(strength(0) >= 0)
+            cuda_tool::atomic_add(&gradient(strength(0)), -lambda.dot(translation));
+        if(strength(1) >= 0)
+        {
+            const Vector12 rotation = masses(body) * dq - translation;
+            cuda_tool::atomic_add(&gradient(strength(1)), -lambda.dot(rotation));
+        }
     }
 
     static __global__ void body_control_map_kernel(cuda_tool::CBufferView<IndexT> bodies,
@@ -105,6 +131,8 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
         m_rest      = &this->template require<ABDDiffSimManager>();
         m_diff      = &this->template require<GlobalDiffSimManager>();
         m_diff->on_initialize(this, [this] { init(); });
+        m_diff->on_parm_validate(this,
+                                 [this](const auto&) { validate_strengths(); });
         m_diff->on_adjoint_product(this,
                                    [this](const auto& info) { accumulate(info); });
     }
@@ -140,6 +168,49 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
         return result;
     }
 
+    void init_strengths()
+    {
+        vector<Vector2i> selected(m_abd->qs().size(), -Vector2i::Ones());
+        const auto       geometries = this->world().scene().geometries();
+        for(const auto& info : m_animator->geometries(m_owner->uid()))
+        {
+            const auto* sc =
+                geometries[info.geo_slot_index]->geometry().template as<geometry::SimplicialComplex>();
+            const auto binding =
+                sc->instances().template find<Vector2i>("diff/strength_ratio");
+            if(!binding)
+                continue;
+            const auto offset = sc->meta()
+                                    .template find<IndexT>(builtin::backend_abd_body_offset)
+                                    ->view()[0];
+            const auto indices = binding->view();
+            for(SizeT i = 0; i < indices.size(); ++i)
+            {
+                selected[offset + i] = indices[i];
+                for(int axis = 0; axis < 2; ++axis)
+                    if(indices[i](axis) >= 0)
+                        m_strength_parameters.insert(indices[i](axis));
+            }
+        }
+        validate_strengths();
+        if(!m_strength_parameters.empty())
+            m_strength_indices.copy_from(selected);
+    }
+
+    void validate_strengths()
+    {
+        if(m_strength_parameters.empty())
+            return;
+        const auto values = this->world().scene().diff_sim().parameters().view();
+        for(IndexT index : m_strength_parameters)
+        {
+            UIPC_ASSERT_THROW(static_cast<SizeT>(index) < values.size(),
+                              "Affine transform strength parameter index out of range");
+            UIPC_ASSERT_THROW(std::isfinite(values[index]) && values[index] >= 0,
+                              "Differentiable affine transform strengths must be finite and nonnegative");
+        }
+    }
+
     void init()
     {
         const auto upload = [](cuda_tool::DeviceBuffer<Vector12i>& device,
@@ -155,6 +226,7 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
                 frames.insert(frame);
         for(SizeT frame : frames)
             upload(m_frame_indices[frame], indices(frame));
+        init_strengths();
     }
 
     void do_record(RecordInfo& info) override
@@ -215,8 +287,11 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
             m_owner->constrained_bodies.cview(),
             m_owner->strength_ratios.cview(),
             selected,
+            m_strength_indices.cview(),
             m_abd->body_is_fixed(),
             m_abd->body_masses(),
+            m_abd->qs(),
+            m_owner->aim_transforms.cview(),
             info.adjoint,
             info.parameter_gradient,
             offset);
@@ -256,6 +331,8 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
     FrameHistory<Vector12>                              m_targets;
     FrameHistory<Vector2>                               m_strengths;
     cuda_tool::DeviceBuffer<Vector12i>                  m_base_indices;
+    cuda_tool::DeviceBuffer<Vector2i>                   m_strength_indices;
+    std::set<IndexT>                                    m_strength_parameters;
     std::map<SizeT, cuda_tool::DeviceBuffer<Vector12i>> m_frame_indices;
     cuda_tool::DeviceBuffer<IndexT>                     m_body_to_control;
 };
