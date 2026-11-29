@@ -4,6 +4,8 @@
 > for host frame ranges to compile with CUDA 12.8 and MSVC 14.44.
 > Return-dependent Python lifetime policies check the result before running
 > on pybind11 3.1.0, so `uipc.view` reports invalid arguments as `TypeError`.
+> The Linux internal CUDA test fixtures report zero coordinates for their
+> synthetic linear systems through the current-DOF interface.
 
 > **Local differentiable port (2026-11-29).** On `diff-port-incremental`,
 > see the [commit map and validation gates](diff-port-incremental.md).

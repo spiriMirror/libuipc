@@ -243,6 +243,10 @@ namespace in_place_prelaunch_test
             info.satisfied(true);
         }
         void do_retrieve_solution(GlobalLinearSystem::SolutionInfo&) override {}
+        void do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info) override
+        {
+            info.dofs().buffer_view().fill(Float{0});
+        }
         Float do_diag_norm(GlobalLinearSystem::DiagNormInfo&) override
         {
             return Float{1};
@@ -330,6 +334,10 @@ namespace in_place_prelaunch_test
             info.satisfied(true);
         }
         void do_retrieve_solution(GlobalLinearSystem::SolutionInfo&) override {}
+        void do_report_dofs(GlobalLinearSystem::CurrentDofInfo& info) override
+        {
+            info.dofs().buffer_view().fill(Float{0});
+        }
         Float do_diag_norm(GlobalLinearSystem::DiagNormInfo&) override
         {
             return Float{1};
