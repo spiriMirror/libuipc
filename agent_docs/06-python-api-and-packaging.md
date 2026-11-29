@@ -171,6 +171,10 @@ torch/warp adapters still require their own optional frameworks.
 
 **Development mode (`python/pyproject.toml` + `python/setup.py`)**:
 
+- The direct CMake build, XMake build, and staged development Python package
+  use version `1.0.0`. Keep these declarations in sync when bumping the
+  source version. Official wheels still derive their version from Git tags
+  via the root `pyproject.toml`.
 - The root backend remains `scikit_build_core.build`, with Git-derived
   distribution metadata. Build requirements explicitly include pybind11,
   pybind11-stubgen, numpy and typing_extensions. No custom PEP 517 shim,
