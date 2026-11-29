@@ -1834,10 +1834,10 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
 REGISTER_SIM_SYSTEM(AffineBodyRevoluteJointLimit);
 
 class RevoluteJointAdjoint final
-    : public JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, true>
+    : public JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, AffineBodyRevoluteJointLimit, true>
 {
     using Base =
-        JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, true>;
+        JointAdjointReplayer<AffineBodyRevoluteJoint, AffineBodyDrivingRevoluteJoint, AffineBodyRevoluteJointExternalForceConstraint, AffineBodyRevoluteJointLimit, true>;
 
   public:
     using Base::Base;

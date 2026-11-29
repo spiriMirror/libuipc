@@ -8,6 +8,7 @@
 #include <diff_sim/global_diff_sim_manager.h>
 #include <diff_sim/initial_state_diff.h>
 #include <uipc/geometry/simplicial_complex.h>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -143,7 +144,7 @@ namespace joint_diff
 // Native controls keep their forward equations. This optional component stores
 // the controls consumed by each frame and contracts their derivatives after its
 // coupled adjoint solve, including the first-frame initial-pose dependence.
-template <class Joint, class Driver, class Force, bool Revolute>
+template <class Joint, class Driver, class Force, class Limit, bool Revolute>
 class JointAdjointReplayer : public AdjointMethodReplayer
 {
   public:
@@ -156,11 +157,16 @@ class JointAdjointReplayer : public AdjointMethodReplayer
         m_joint   = &this->template require<Joint>();
         m_driver  = this->template find<Driver>();
         m_force   = this->template find<Force>();
+        m_limit   = this->template find<Limit>();
         m_abd     = &this->template require<AffineBodyDynamics>();
         m_rest    = &this->template require<ABDDiffSimManager>();
         m_initial = &this->template require<InitialStateDiff>();
         m_diff    = &this->template require<GlobalDiffSimManager>();
         m_diff->on_initialize(this, [this] { init(); });
+        m_diff->on_parm_validate(this,
+                                 [this](const auto&) { validate_strengths(); });
+        m_diff->on_parm_update(
+            this, [this](const auto& info) { update_strengths(info); });
         m_diff->on_adjoint_product(this,
                                    [this](const auto& info) { accumulate(info); });
     }
@@ -218,10 +224,100 @@ class JointAdjointReplayer : public AdjointMethodReplayer
         return found == frames.end() ? base.cview() : found->second.cview();
     }
 
+    struct StrengthBinding
+    {
+        vector<IndexT>                  host;
+        cuda_tool::DeviceBuffer<IndexT> device;
+    };
+
+    template <typename Geometries>
+    void initialize_strength(const Geometries& geometry_infos,
+                             std::string_view  field,
+                             SizeT             count,
+                             StrengthBinding&  binding)
+    {
+        const auto geometries = this->world().scene().geometries();
+        bool       selected   = false;
+        for(const auto& info : geometry_infos)
+        {
+            const auto* mesh =
+                geometries[info.geo_slot_index]->geometry().template as<geometry::SimplicialComplex>();
+            const auto slot = mesh->edges().template find<IndexT>(field);
+            if(!slot)
+            {
+                binding.host.insert(binding.host.end(), mesh->edges().size(), -1);
+                continue;
+            }
+            for(IndexT index : slot->view())
+            {
+                binding.host.push_back(index);
+                selected = selected || index >= 0;
+            }
+        }
+        if(selected)
+        {
+            UIPC_ASSERT_THROW(binding.host.size() == count,
+                              "Joint strength layout mismatch for {}",
+                              field);
+            binding.device.copy_from(binding.host);
+        }
+        else
+            binding.host.clear();
+    }
+
+    void validate_strengths()
+    {
+        const auto params = this->world().scene().diff_sim().parameters().view();
+        for(const auto* binding : {&m_structural_strength, &m_driving_strength, &m_limit_strength})
+            for(IndexT index : binding->host)
+            {
+                if(index < 0)
+                    continue;
+                UIPC_ASSERT_THROW(static_cast<SizeT>(index) < params.size(),
+                                  "Joint strength parameter index out of range");
+                UIPC_ASSERT_THROW(std::isfinite(params[index]) && params[index] >= 0,
+                                  "Differentiable joint strengths must be finite and nonnegative");
+            }
+    }
+
+    auto structural_strength()
+    {
+        if constexpr(Revolute)
+            return m_joint->strength_ratio.view();
+        else
+            return m_joint->strength_ratios.view();
+    }
+
+    void update_strengths(const GlobalDiffSimManager::DiffParmUpdateInfo& info)
+    {
+        const auto update = [&](const StrengthBinding&       binding,
+                                cuda_tool::BufferView<Float> strengths)
+        {
+            const auto count = binding.device.size();
+            if(!count)
+                return;
+            auto kernel = joint_diff::update_joint_strengths_kernel;
+            kernel<<<cuda_tool::best_grid_dim(count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                binding.device.cview(), info.parameters(), strengths);
+        };
+        update(m_structural_strength, structural_strength());
+        if(m_limit)
+            update(m_limit_strength, m_limit->strengths.view());
+        // The driver already reads each step's strength from its scene attribute.
+    }
+
     void init()
     {
+        const auto count = m_joint->body_ids.size();
+        initialize_strength(m_joint->inter_geo_info(), "diff/strength_ratio", count, m_structural_strength);
+        if(m_limit)
+            initialize_strength(m_limit->inter_geo_info(), "diff/limit/strength", count, m_limit_strength);
         if(m_driver)
         {
+            initialize_strength(m_driver->animated_inter_geo_info(),
+                                "diff/driving/strength_ratio",
+                                count,
+                                m_driving_strength);
             initialize_indices(*m_driver.view(),
                                Revolute ? "diff/aim_angle" : "diff/aim_distance",
                                m_target_indices,
@@ -250,6 +346,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
             m_axes.resize_discard(axes.size());
             m_axes.view().copy_from(axes.data());
         }
+        validate_strengths();
     }
 
     auto coordinate_values()
@@ -417,25 +514,40 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 dt * dt,
                 output);
         }
-        if(m_rest->diff_triangles().size() && m_joint->body_ids.size())
+        const auto shape_count = m_rest->diff_triangles().size();
+        if(m_joint->body_ids.size()
+           && (shape_count || m_structural_strength.device.size()
+               || m_driving_strength.device.size() || m_limit_strength.device.size()))
         {
-            m_mass_weights.resize_discard(m_abd->qs().size());
-            m_mass_weights.view().fill(0);
+            cuda_tool::BufferView<Float> weights;
+            if(shape_count)
+            {
+                m_mass_weights.resize_discard(m_abd->qs().size());
+                m_mass_weights.view().fill(0);
+                weights = m_mass_weights.view();
+            }
             joint_diff::MassInputs inputs;
             inputs.bodies  = m_joint->body_ids.cview();
             inputs.current = m_abd->qs();
-            if constexpr(Revolute)
-                inputs.structural_strength = m_joint->strength_ratio.cview();
-            else
-                inputs.structural_strength = m_joint->strength_ratios.cview();
+            inputs.previous            = m_abd->q_prevs();
+            inputs.masses              = m_abd->body_masses();
+            inputs.structural_strength = structural_strength();
+            inputs.structural_indices  = m_structural_strength.device.cview();
+            inputs.driving_indices     = m_driving_strength.device.cview();
+            inputs.limit_indices       = m_limit_strength.device.cview();
             inputs.a = basis_a();
             inputs.b = basis_b();
+            inputs.previous_coordinate = coordinate_values();
             if constexpr(Revolute)
+            {
                 inputs.endpoints = m_joint->rest_positions.cview();
+                inputs.initial   = m_joint->init_angles.cview();
+            }
             else
             {
                 inputs.normal   = m_joint->rest_ns.cview();
                 inputs.binormal = m_joint->rest_bs.cview();
+                inputs.initial  = m_joint->init_distances.cview();
             }
             if(m_driver)
             {
@@ -443,16 +555,18 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 inputs.passive             = m_driver->is_passive.cview();
                 inputs.driving_strength    = m_driver->strength_ratios.cview();
                 inputs.targets             = target_values();
-                inputs.previous_coordinate = coordinate_values();
-                if constexpr(Revolute)
-                    inputs.initial = m_joint->init_angles.cview();
-                else
-                    inputs.initial = m_joint->init_distances.cview();
+            }
+            if(m_limit)
+            {
+                inputs.lower = m_limit->lowers.cview();
+                inputs.upper = m_limit->uppers.cview();
             }
             auto weights_kernel =
-                joint_diff::joint_mass_weights_kernel<Revolute, joint_diff::Accumulation>;
+                joint_diff::joint_strength_and_mass_products_kernel<Revolute, joint_diff::Accumulation>;
             weights_kernel<<<cuda_tool::best_grid_dim(inputs.bodies.size(), weights_kernel), cuda_tool::best_block_dim(weights_kernel)>>>(
-                inputs, output, m_mass_weights.view());
+                inputs, output, weights);
+            if(!shape_count)
+                return;
             auto project = joint_diff::project_mass_weights_kernel;
             project<<<cuda_tool::best_grid_dim(m_rest->diff_triangles().size(), project), cuda_tool::best_block_dim(project)>>>(
                 m_rest->diff_triangles(),
@@ -468,6 +582,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
     Joint*                          m_joint = nullptr;
     SimSystemSlot<Driver>           m_driver;
     SimSystemSlot<Force>            m_force;
+    SimSystemSlot<Limit>            m_limit;
     AffineBodyDynamics*             m_abd     = nullptr;
     ABDDiffSimManager*              m_rest    = nullptr;
     InitialStateDiff*               m_initial = nullptr;
@@ -476,6 +591,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
     std::map<SizeT, cuda_tool::DeviceBuffer<IndexT>> m_target_frames, m_effort_frames;
     cuda_tool::DeviceBuffer<Vector6> m_axes;
     cuda_tool::DeviceBuffer<Float>   m_mass_weights;
+    StrengthBinding m_structural_strength, m_driving_strength, m_limit_strength;
     FrameHistory<Float>              m_coordinate_history, m_target_history,
         m_strength_history, m_effort_history;
     FrameHistory<IndexT> m_target_active_history, m_passive_history, m_force_active_history;

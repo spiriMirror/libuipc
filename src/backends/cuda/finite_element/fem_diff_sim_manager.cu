@@ -3,6 +3,7 @@
 #include <finite_element/finite_element_vertex_reporter.h>
 #include <uipc/builtin/attribute_name.h>
 #include <cuda_tool/eigen.h>
+#include <cmath>
 #include <limits>
 #include <numbers>
 
@@ -18,6 +19,51 @@ namespace
         const auto i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i < vertices.size())
             per_vertex(vertices(i)) << targets(i), strengths(i);
+    }
+
+    __global__ void apply_explicit_masses(cuda_tool::CBufferView<Vector2i> bindings,
+                                          cuda_tool::CBufferView<Float> parameters,
+                                          cuda_tool::BufferView<Float> masses)
+    {
+        const auto k = blockIdx.x * blockDim.x + threadIdx.x;
+        if(k < bindings.size())
+        {
+            const auto binding = bindings(k);
+            masses(binding(0)) = parameters(binding(1));
+        }
+    }
+
+    __global__ void differentiate_explicit_masses(
+        cuda_tool::CBufferView<Vector2i>   bindings,
+        cuda_tool::CBufferView<IndexT>     fixed,
+        cuda_tool::CBufferView<Vector3>    xs,
+        cuda_tool::CBufferView<Vector3>    predicted,
+        cuda_tool::CBufferView<Vector3>    external_acceleration,
+        cuda_tool::CBufferView<Vector4>    soft_targets,
+        cuda_tool::CDenseVectorView<Float> adjoint,
+        cuda_tool::BufferView<Float>       gradient,
+        IndexT                             dof_offset,
+        Float                              dt)
+    {
+        const auto k = blockIdx.x * blockDim.x + threadIdx.x;
+        if(k >= bindings.size())
+            return;
+        const auto binding = bindings(k);
+        const auto i       = binding(0);
+        if(fixed(i))
+            return;
+        Vector3 derivative = xs(i) - predicted(i);
+        // The predictor embeds F/m. Its derivative cancels the explicit
+        // force contribution to the derivative of m*(x - x_tilde).
+        if(external_acceleration.size())
+            derivative += (dt * dt) * external_acceleration(i);
+        if(soft_targets.size())
+        {
+            const auto target = soft_targets(i);
+            derivative += target(3) * (xs(i) - target.head<3>());
+        }
+        const Vector3 lambda = adjoint.segment<3>(dof_offset + 3 * i).as_eigen();
+        cuda_tool::atomic_add(&gradient(binding(1)), -lambda.dot(derivative));
     }
 
     __global__ void FEMDiffSimManager_update_tet_reference_kernel(
@@ -139,7 +185,8 @@ void FEMDiffSimManager::set_soft_position_constraints(cuda_tool::CBufferView<Ind
                                                       cuda_tool::CBufferView<Float> strengths)
 {
     auto& data = m_impl.soft_position_targets;
-    if(!has_rest_parameters() || !vertices.size())
+    if((!has_rest_parameters() && !m_impl.explicit_mass_bindings.size())
+       || !vertices.size())
     {
         data.resize_discard(0);
         return;
@@ -165,10 +212,50 @@ void FEMDiffSimManager::do_build()
     m_impl.global_diff_sim_manager->on_parm_update(this,
                                                    [this](GlobalDiffSimManager::DiffParmUpdateInfo& info)
                                                    { m_impl.update_parms(info); });
+    m_impl.global_diff_sim_manager->on_adjoint_product(
+        this,
+        [this](const GlobalDiffSimManager::AdjointProductInfo& info)
+        {
+            if(m_impl.explicit_mass_bindings.size())
+            {
+                const auto dt = world().scene().config().find<Float>("dt")->view()[0];
+                m_impl.accumulate_explicit_mass_gradient(info, dt);
+            }
+        });
+}
+
+void FEMDiffSimManager::Impl::accumulate_explicit_mass_gradient(
+    const GlobalDiffSimManager::AdjointProductInfo& info, Float dt)
+{
+    const auto  count = explicit_mass_bindings.size();
+    const auto* fem   = finite_element_method;
+    auto        k     = differentiate_explicit_masses;
+    k<<<cuda_tool::best_grid_dim(count, k), cuda_tool::best_block_dim(k)>>>(
+        explicit_mass_bindings.cview(),
+        fem->is_fixed(),
+        fem->xs(),
+        fem->x_tildes(),
+        fem->vertex_external_force_accs(),
+        soft_position_targets.cview(),
+        info.adjoint,
+        info.parameter_gradient,
+        fem->dof_offset(info.frame),
+        dt);
 }
 
 void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
 {
+    finite_element_method->for_each(
+        world.scene().geometries(),
+        [&](const FiniteElementMethod::ForEachInfo& info, geometry::SimplicialComplex& sc)
+        {
+            if(auto indices = sc.vertices().find<IndexT>("diff/mass"))
+                for(auto&& [i, id] : enumerate(indices->view()))
+                    if(id >= 0)
+                        h_explicit_mass_bindings.emplace_back(
+                            static_cast<IndexT>(info.geo_info().vertex_offset + i), id);
+        });
+    explicit_mass_bindings.copy_from(h_explicit_mass_bindings);
     const auto       vertex_count = finite_element_method->xs().size();
     vector<Vector3i> full_indices(vertex_count, -Vector3i::Ones());
     vector<Float>    mass_density(vertex_count, 0);
@@ -283,6 +370,14 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
 
 void FEMDiffSimManager::Impl::validate_parms(backend::WorldVisitor& world) const
 {
+    const auto parameters = world.scene().diff_sim().parameters().view();
+    for(const auto& binding : h_explicit_mass_bindings)
+    {
+        const auto id = static_cast<SizeT>(binding(1));
+        UIPC_ASSERT_THROW(id < parameters.size() && std::isfinite(parameters[id])
+                              && parameters[id] > 0,
+                          "A differentiable FEM vertex mass must be finite and positive");
+    }
     const auto      geometries = world.scene().rest_geometries();
     const auto&     fem        = finite_element_method->m_impl;
     constexpr Float tolerance  = 64 * std::numeric_limits<Float>::epsilon();
@@ -362,6 +457,14 @@ void FEMDiffSimManager::Impl::validate_parms(backend::WorldVisitor& world) const
 
 void FEMDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateInfo& info)
 {
+    if(explicit_mass_bindings.size())
+    {
+        auto k = apply_explicit_masses;
+        k<<<cuda_tool::best_grid_dim(explicit_mass_bindings.size(), k), cuda_tool::best_block_dim(k)>>>(
+            explicit_mass_bindings.cview(),
+            info.parameters(),
+            finite_element_method->m_impl.masses.view());
+    }
     if(v_indices.size() == 0)
         return;
     vertex_reporter->request_attribute_update();

@@ -24,7 +24,7 @@ def quiet_native_iterations():
 
 
 def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, schedule=False, limits=False,
-                  velocity_tol=1e-10, adjoint_tol=1e-14):
+                  velocity_tol=1e-10, adjoint_tol=1e-14, strength_parameter=None):
     cfg = Scene.default_config()
     cfg["gravity"] = [[0.0], [0.0], [0.0]]
     cfg["dt"] = 0.02
@@ -39,6 +39,9 @@ def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, 
     baseline = [0.15 if target else (0.03 if revolute else 1.0), 0.1, 0.05]
     if schedule:
         baseline += [0.7 * baseline[0], 1.2 * baseline[0]]
+    if strength_parameter:
+        baseline += [{"strength_ratio": 20., "driving/strength_ratio": 10.,
+                      "limit/strength": .02}[strength_parameter]]
     parameter = DiffSimParameter(scene, len(baseline))
     with torch.no_grad():
         parameter.U().copy_(torch.tensor(baseline, dtype=torch.float64))
@@ -95,6 +98,8 @@ def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, 
     if limits:
         limit = AffineBodyRevoluteJointLimit() if revolute else AffineBodyPrismaticJointLimit()
         limit.apply_to(joint_mesh, -0.02, 0.02, 0.02)
+    if strength_parameter:
+        joint_mesh.edges().create("diff/" + strength_parameter, len(baseline) - 1)
     scene.objects().create("joint").geometries().create(joint_mesh)
     engine = Engine("cuda", str(tmp_path))
     world = World(engine)
@@ -190,3 +195,38 @@ def test_active_joint_limits_keep_control_and_initial_gradients(tmp_path, revolu
                 assert engine.frame_stats()["converged"]
             fd = (values[0]-8*values[1]+8*values[2]-values[3])/(12*step)
             assert abs(gradient[axis].item()-fd) < 2e-7+2e-4*abs(fd), (revolute, frames, axis, step, gradient.tolist(), fd)
+
+
+@pytest.mark.parametrize("revolute", [False, True], ids=["prismatic", "revolute"])
+@pytest.mark.parametrize("field", ["strength_ratio", "driving/strength_ratio", "limit/strength"])
+def test_joint_strength_uses_native_stiffness_scaling(tmp_path, revolute, field):
+    # Native drive pushes past the upper limit when testing its strength.
+    engine, world, p, module = control_world(
+        tmp_path, revolute, True, 1, limits=field == "limit/strength",
+        velocity_tol=1e-12 if field == "limit/strength" else 1e-9,
+        adjoint_tol=1e-18 if field == "limit/strength" else 1e-14,
+        strength_parameter=field,
+    )
+    # Observe a coordinate with a nonzero derivative, rather than summing
+    # nearly cancelling entries of the affine transform.
+    coordinate = {"strength_ratio": 11 if revolute else 5,
+                  "driving/strength_ratio": 4 if revolute else 11,
+                  "limit/strength": 4 if revolute else 2}[field]
+    def loss():
+        y = module()[coordinate]
+        assert engine.frame_stats()["converged"]
+        return y
+
+    loss().backward()
+    analytic = p.U().grad[-1].item()
+    base = p.U()[-1].item()
+    for scale in (1e-3, 3e-4):
+        step = base * scale
+        with torch.no_grad():
+            p.U()[-1] = base + step
+            plus = loss().item()
+            p.U()[-1] = base - step
+            minus = loss().item()
+        fd = (plus - minus) / (2 * step)
+        assert abs(fd) > 1e-7
+        assert analytic == pytest.approx(fd, abs=2e-10, rel=2e-4)

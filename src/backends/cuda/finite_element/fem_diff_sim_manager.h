@@ -20,6 +20,8 @@ class FEMDiffSimManager final : public SimSystem
         void init(backend::WorldVisitor& world);
         void update_parms(GlobalDiffSimManager::DiffParmUpdateInfo& info);
         void validate_parms(backend::WorldVisitor& world) const;
+        void accumulate_explicit_mass_gradient(const GlobalDiffSimManager::AdjointProductInfo& info,
+                                               Float dt);
 
         struct RestMesh
         {
@@ -32,12 +34,14 @@ class FEMDiffSimManager final : public SimSystem
 
         vector<Vector3i> h_v_parm_indices;
         vector<IndexT>   h_v_indices;
+        vector<Vector2i> h_explicit_mass_bindings;  // FEM vertex, design index
 
         cuda_tool::DeviceBuffer<Vector3i> v_parm_indices;
         cuda_tool::DeviceBuffer<IndexT>   v_indices;
         cuda_tool::DeviceBuffer<Vector3i> rest_parameter_indices;
         cuda_tool::DeviceBuffer<Float>    rest_mass_density;
         cuda_tool::DeviceBuffer<Vector4>  soft_position_targets;
+        cuda_tool::DeviceBuffer<Vector2i> explicit_mass_bindings;
         cuda_tool::DeviceBuffer<IndexT>   updated_mass_vertices;
         cuda_tool::DeviceBuffer<IndexT>   updated_edges;
         cuda_tool::DeviceBuffer<Float>    rod_rest_areas;

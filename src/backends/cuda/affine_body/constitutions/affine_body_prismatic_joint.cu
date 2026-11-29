@@ -1827,10 +1827,10 @@ class AffineBodyPrismaticJointLimit final : public InterAffineBodyConstitution
 REGISTER_SIM_SYSTEM(AffineBodyPrismaticJointLimit);
 
 class PrismaticJointAdjoint final
-    : public JointAdjointReplayer<AffineBodyPrismaticJoint, AffineBodyDrivingPrismaticJoint, AffineBodyPrismaticJointExternalForceConstraint, false>
+    : public JointAdjointReplayer<AffineBodyPrismaticJoint, AffineBodyDrivingPrismaticJoint, AffineBodyPrismaticJointExternalForceConstraint, AffineBodyPrismaticJointLimit, false>
 {
     using Base =
-        JointAdjointReplayer<AffineBodyPrismaticJoint, AffineBodyDrivingPrismaticJoint, AffineBodyPrismaticJointExternalForceConstraint, false>;
+        JointAdjointReplayer<AffineBodyPrismaticJoint, AffineBodyDrivingPrismaticJoint, AffineBodyPrismaticJointExternalForceConstraint, AffineBodyPrismaticJointLimit, false>;
 
   public:
     using Base::Base;

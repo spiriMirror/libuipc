@@ -2,61 +2,98 @@
 #include <affine_body/joint_parameter_derivatives.h>
 #include <affine_body/abd_jacobi_matrix.h>
 #include <affine_body/constitutions/diff_volume_function.h>
+#include <affine_body/constitutions/joint_limit_penalty.h>
 #include <cuda_tool/cuda_tool.h>
 
 namespace uipc::backend::cuda::joint_diff
 {
+static __global__ void update_joint_strengths_kernel(cuda_tool::CBufferView<IndexT> indices,
+                                                     cuda_tool::CBufferView<Float> parameters,
+                                                     cuda_tool::BufferView<Float> strengths)
+{
+    const auto i = blockIdx.x * blockDim.x + threadIdx.x;
+    if(i < indices.size())
+    {
+        const auto index = indices(i);
+        if(index >= 0)
+            strengths(i) = parameters(index);
+    }
+}
+
 struct MassInputs
 {
     cuda_tool::CBufferView<Vector2i> bodies;
-    cuda_tool::CBufferView<Vector12> endpoints, current;
+    cuda_tool::CBufferView<Vector12>            endpoints, current, previous;
+    cuda_tool::CBufferView<ABDJacobiDyadicMass> masses;
     cuda_tool::CBufferView<Vector6>  a, b, normal, binormal;
-    cuda_tool::CBufferView<Float>    structural_strength, driving_strength,
-        targets, initial, previous_coordinate;
+    cuda_tool::CBufferView<Float> structural_strength, driving_strength,
+        targets, initial, previous_coordinate, lower, upper;
     cuda_tool::CBufferView<IndexT> driving_active, passive;
+    cuda_tool::CBufferView<IndexT> structural_indices, driving_indices, limit_indices;
 };
 
 template <bool Revolute, class Accumulation>
-static __global__ void joint_mass_weights_kernel(MassInputs   input,
-                                                 Accumulation output,
-                                                 cuda_tool::BufferView<Float> weights)
+static __global__ void joint_strength_and_mass_products_kernel(
+    MassInputs input, Accumulation output, cuda_tool::BufferView<Float> weights)
 {
     const auto i = blockIdx.x * blockDim.x + threadIdx.x;
     if(i >= input.bodies.size())
         return;
+    const IndexT structural =
+        input.structural_indices.size() ? input.structural_indices(i) : -1;
+    const IndexT driving = input.driving_indices.size() ? input.driving_indices(i) : -1;
+    const IndexT limit = input.limit_indices.size() ? input.limit_indices(i) : -1;
+    const bool need_mass = weights.size() != 0;
+    if(!need_mass && structural < 0 && driving < 0 && limit < 0)
+        return;
     const auto     bodies = input.bodies(i);
     const Vector12 qi = input.current(bodies(0)), qj = input.current(bodies(1));
-    Vector24       gradient;
-    const Float    stiffness = input.structural_strength(i);
-    if constexpr(Revolute)
+    const Vector24 lambda       = output.pair_adjoint(bodies);
+    Float          mass_product = 0;
+    if(need_mass || structural >= 0)
     {
-        namespace J  = sym::affine_body_revolute_joint;
-        const auto p = input.endpoints(i);
-        Vector6    f, g;
-        J::Faxis<Float>(f, p.head<3>(), p.segment<3>(3), qi, p.segment<3>(6), p.tail<3>(), qj);
-        J::dEaxisdFaxis<Float>(g, stiffness, f);
-        J::JaxisT_Gaxis<Float>(
-            gradient, g, p.head<3>(), p.segment<3>(3), p.segment<3>(6), p.tail<3>());
+        Vector24 gradient;
+        if constexpr(Revolute)
+        {
+            namespace J  = sym::affine_body_revolute_joint;
+            const auto p = input.endpoints(i);
+            Vector6    f, g;
+            J::Faxis<Float>(
+                f, p.head<3>(), p.segment<3>(3), qi, p.segment<3>(6), p.tail<3>(), qj);
+            J::dEaxisdFaxis<Float>(g, Float{1}, f);
+            J::JaxisT_Gaxis<Float>(
+                gradient, g, p.head<3>(), p.segment<3>(3), p.segment<3>(6), p.tail<3>());
+        }
+        else
+        {
+            namespace J  = sym::affine_body_prismatic_joint;
+            const auto c = input.a(i), t = input.b(i), n = input.normal(i),
+                       b = input.binormal(i);
+            Vector9 f, g;
+            J::F01<Float>(f, c.head<3>(), t.head<3>(), qi, c.tail<3>(), t.tail<3>(), qj);
+            J::dE01dF01<Float>(g, Float{1}, f);
+            J::J01T_G01<Float>(
+                gradient, g, c.head<3>(), t.head<3>(), c.tail<3>(), t.tail<3>());
+            Vector24 rotation;
+            J::dE23dQ<Float>(
+                rotation, Float{1}, n.head<3>(), b.head<3>(), qi, n.tail<3>(), b.tail<3>(), qj);
+            gradient += rotation;
+        }
+        const Float product = -gradient.dot(lambda);
+        if(structural >= 0)
+        {
+            const Float mass =
+                input.masses(bodies(0)).mass() + input.masses(bodies(1)).mass();
+            cuda_tool::atomic_add(&output.parameters(structural), mass * product);
+        }
+        if(need_mass)
+            mass_product += input.structural_strength(i) * product;
     }
-    else
-    {
-        namespace J  = sym::affine_body_prismatic_joint;
-        const auto c = input.a(i), t = input.b(i), n = input.normal(i),
-                   b = input.binormal(i);
-        Vector9 f, g;
-        J::F01<Float>(f, c.head<3>(), t.head<3>(), qi, c.tail<3>(), t.tail<3>(), qj);
-        J::dE01dF01<Float>(g, stiffness, f);
-        J::J01T_G01<Float>(gradient, g, c.head<3>(), t.head<3>(), c.tail<3>(), t.tail<3>());
-        Vector24 rotation;
-        J::dE23dQ<Float>(
-            rotation, stiffness, n.head<3>(), b.head<3>(), qi, n.tail<3>(), b.tail<3>(), qj);
-        gradient += rotation;
-    }
-    if(input.driving_active.size() && input.driving_active(i))
+    if((need_mass || driving >= 0) && input.driving_active.size() && input.driving_active(i))
     {
         const Float target =
             input.passive(i) ? input.previous_coordinate(i) : input.targets(i);
-        Vector24 driving;
+        Vector24 gradient;
         if constexpr(Revolute)
         {
             namespace J  = sym::affine_body_driving_revolute_joint;
@@ -65,9 +102,9 @@ static __global__ void joint_mass_weights_kernel(MassInputs   input,
             J::F01_q<Float>(f, a.head<3>(), a.tail<3>(), qi, b.head<3>(), b.tail<3>(), qj);
             const Float shifted = driving_theta_tilde(
                 f, target, input.initial(i), input.previous_coordinate(i));
-            J::dEdF01<Float>(g, input.driving_strength(i), f, shifted);
+            J::dEdF01<Float>(g, Float{1}, f, shifted);
             J::J01T_G01<Float>(
-                driving, g, a.head<3>(), a.tail<3>(), b.head<3>(), b.tail<3>());
+                gradient, g, a.head<3>(), a.tail<3>(), b.head<3>(), b.tail<3>());
         }
         else
         {
@@ -75,17 +112,55 @@ static __global__ void joint_mass_weights_kernel(MassInputs   input,
             const auto c = input.a(i), t = input.b(i);
             Vector9    f, g;
             J::F01_q<Float>(f, c.head<3>(), t.head<3>(), qi, c.tail<3>(), t.tail<3>(), qj);
-            J::dE01dF01<Float>(g, input.driving_strength(i), f, target - input.initial(i));
+            J::dE01dF01<Float>(g, Float{1}, f, target - input.initial(i));
             J::J01T_G01<Float>(
-                driving, g, c.head<3>(), t.head<3>(), c.tail<3>(), t.tail<3>());
+                gradient, g, c.head<3>(), t.head<3>(), c.tail<3>(), t.tail<3>());
         }
-        gradient += driving;
+        const Float product = -gradient.dot(lambda);
+        if(driving >= 0)
+        {
+            const Float mass =
+                input.masses(bodies(0)).mass() + input.masses(bodies(1)).mass();
+            cuda_tool::atomic_add(&output.parameters(driving), mass * product);
+        }
+        if(need_mass)
+            mass_product += input.driving_strength(i) * product;
     }
-    // Both native stiffnesses scale with (mass_i + mass_j). Evaluate the native
-    // gradient with that factor removed, then contract against the same adjoint.
-    const Float sensitivity = -gradient.dot(output.pair_adjoint(bodies));
-    cuda_tool::atomic_add(&weights(bodies(0)), sensitivity);
-    cuda_tool::atomic_add(&weights(bodies(1)), sensitivity);
+    if(limit >= 0)
+    {
+        Float      x;
+        Vector24   dx_dq;
+        const auto a = input.a(i), b = input.b(i);
+        if constexpr(Revolute)
+        {
+            namespace L = sym::affine_body_revolute_joint_limit;
+            const auto pi = input.previous(bodies(0)), pj = input.previous(bodies(1));
+            Float delta;
+            L::DeltaTheta<Float>(delta, a, qi, pi, b, qj, pj);
+            x = input.previous_coordinate(i) - input.initial(i) + delta;
+            L::dDeltaTheta_dQ<Float>(dx_dq, a, qi, pi, b, qj, pj);
+        }
+        else
+        {
+            const auto coordinate = prismatic_coordinate(qi, qj, a, b);
+            x                     = coordinate.value;
+            dx_dq                 = coordinate.gradient;
+        }
+        // Limits use their absolute prescribed strength, without a mass scale.
+        Float dE_dx, d2E_dx2;
+        joint_limit::eval_penalty_derivatives<Float>(x,
+                                                     input.lower(i) - input.initial(i),
+                                                     input.upper(i) - input.initial(i),
+                                                     Float{1},
+                                                     dE_dx,
+                                                     d2E_dx2);
+        cuda_tool::atomic_add(&output.parameters(limit), -dE_dx * dx_dq.dot(lambda));
+    }
+    if(need_mass)
+    {
+        cuda_tool::atomic_add(&weights(bodies(0)), mass_product);
+        cuda_tool::atomic_add(&weights(bodies(1)), mass_product);
+    }
 }
 
 static __global__ void project_mass_weights_kernel(
