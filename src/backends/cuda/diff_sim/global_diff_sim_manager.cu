@@ -68,8 +68,8 @@ void GlobalDiffSimManager::do_build()
 
 void GlobalDiffSimManager::Impl::init(WorldVisitor& world)
 {
-    auto& diff_sim   = world.scene().diff_sim();
-    auto  parm_view  = diff_sim.parameters().view();
+    auto& diff_sim  = world.scene().diff_sim();
+    auto  parm_view = diff_sim.parameters().view();
     total_parm_count = checked_adjoint_extent(0, parm_view.size(), "Physical parameters");
     committed_parameters.assign(parm_view.begin(), parm_view.end());
 
@@ -373,6 +373,18 @@ void GlobalDiffSimManager::on_adjoint_product(SimSystem* system,
 void GlobalDiffSimManager::accumulate_products(const AdjointProductInfo& info)
 {
     for(auto&& accumulate : m_impl.on_adjoint_product.view())
+        accumulate(info);
+}
+
+void GlobalDiffSimManager::on_adjoint_rhs(SimSystem* system,
+                                          std::function<void(const AdjointRhsInfo&)>&& f)
+{
+    m_impl.on_adjoint_rhs.register_action(*system, std::move(f));
+}
+
+void GlobalDiffSimManager::accumulate_rhs(const AdjointRhsInfo& info)
+{
+    for(auto&& accumulate : m_impl.on_adjoint_rhs.view())
         accumulate(info);
 }
 

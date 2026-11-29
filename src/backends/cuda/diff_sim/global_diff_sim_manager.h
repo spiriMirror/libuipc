@@ -109,6 +109,13 @@ class GlobalDiffSimManager final : public SimSystem
         cuda_tool::BufferView<Float>       parameter_gradient;
     };
 
+    struct AdjointRhsInfo
+    {
+        SizeT                             frame;
+        cuda_tool::DenseVectorView<Float> trajectory_rhs;
+        cuda_tool::BufferView<Float>      parameter_gradient;
+    };
+
     class Impl
     {
       public:
@@ -139,6 +146,7 @@ class GlobalDiffSimManager final : public SimSystem
         SimActionCollection<void(DiffParmUpdateInfo&)> on_parm_validate;
         SimActionCollection<void()>                    on_initialize;
         SimActionCollection<void(const AdjointProductInfo&)> on_adjoint_product;
+        SimActionCollection<void(const AdjointRhsInfo&)>     on_adjoint_rhs;
 
         // NOTE:
         // local_triplet_pGpP only consider the triplet at current frame.
@@ -187,6 +195,7 @@ class GlobalDiffSimManager final : public SimSystem
     void on_initialize(SimSystem* system, std::function<void()>&& f);
     void on_adjoint_product(SimSystem* system,
                             std::function<void(const AdjointProductInfo&)>&& f);
+    void on_adjoint_rhs(SimSystem* system, std::function<void(const AdjointRhsInfo&)>&& f);
 
   private:
     virtual void do_build() override;
@@ -197,6 +206,7 @@ class GlobalDiffSimManager final : public SimSystem
     friend class AdjointMethod;
     void assemble(SizeT frame);  // only be called by AdjointMethod
     void accumulate_products(const AdjointProductInfo& info);
+    void accumulate_rhs(const AdjointRhsInfo& info);
 
     friend class UpdateParameterFeatureOverrider;
     friend class GlobalLearningRateManager;

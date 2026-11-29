@@ -292,6 +292,10 @@ void AdjointMethod::compute_dLdP(cuda_tool::BufferView<Float>  out_dLdP,
         // 2) replay to frame i
         replay(i);
 
+        // Internal constitutive updates from frame i to i+1 can contribute
+        // to the current bias term before the mechanical adjoint is solved.
+        m_impl.global_diff_sim_manager->accumulate_rhs({i, f.view(), out_dLdP});
+
         // 3) assemble H[ii], H[ij] and pG[i]pP
         {
             Timer timer{"Assemble System"};

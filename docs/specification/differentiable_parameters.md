@@ -36,6 +36,7 @@ value binding. Derivative support depends on the model.
 | Membrane material | Current triangles, `diff/lambda`, `diff/mu` | `LinearElasticShell` and `NeoHookeanShell`. Require finite coefficients with $\mu>0$ and $\lambda+\mu>0$. |
 | Directional cloth material | Current triangles, `diff/lambda`, `diff/mu`, `diff/stretch_stiffness_b`, `diff/strain_rate` | For `StrainLimitingBaraffWitkinShell`, these are first-direction stretch, shear, optional second-direction stretch, and cubic strain-extension coefficient. Values are finite and nonnegative. Without a separate `stretch_stiffness_b` value, both stretch directions use `lambda`. |
 | Bending stiffness | Current edges, `diff/bending_stiffness` | Stiffness used by `DiscreteShellBending`. |
+| Plastic shell hinges | Current edges, `diff/bending_stiffness`, `diff/bending_hardening_modulus`, and `diff/bending_yield_threshold` (strain) or `diff/bending_yield_stress` (stress) | The yield binding sets the initial value. The adjoint differentiates the plastic angle and yield state across frames, including dependence on supported membrane rest geometry. |
 | Line elasticity | Current edges, `diff/kappa` | `HookeanSpring` axial stiffness. |
 | Rod bending stiffness | Current vertices, `diff/bending_stiffness` | `KirchhoffRodBending` stiffness at the middle vertex of a bending stencil. |
 | Affine shape stiffness | Current instances, `diff/kappa` | The shape-energy coefficient of OrthoPotential and affine ARAP. This is not a contact stiffness. |
@@ -71,9 +72,14 @@ The supported model set covers the indicated fields. Rest-shape derivatives
 include edge-length-dependent mass for line elements unless masses are
 prescribed. The Kirchhoff forward energy uses the adjacent rest lengths,
 not a rest turning angle. Rest-shape optimization of affine open shells
-and affine rods, direct density or thickness bindings, plastic evolution,
+and affine rods, direct density or thickness bindings,
 differentiation through topology changes, and higher-order autograd fall
 outside the scope of these bindings.
+
+Plastic hinge gradients follow the elastic or yielded branch used in the
+recorded trajectory. A derivative at a yield switch, angle unwrap switch,
+or degenerate hinge is not covered. Compare perturbed trajectories on a
+consistent branch when validating these inputs.
 
 ## Frame-specific controls
 
