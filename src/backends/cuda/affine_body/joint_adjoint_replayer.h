@@ -579,8 +579,8 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 weights = m_mass_weights.view();
             }
             joint_diff::MassInputs inputs;
-            inputs.bodies  = m_joint->body_ids.cview();
-            inputs.current = m_abd->qs();
+            inputs.bodies              = m_joint->body_ids.cview();
+            inputs.current             = m_abd->qs();
             inputs.previous            = m_abd->q_prevs();
             inputs.masses              = m_abd->body_masses();
             inputs.structural_strength = structural_strength();
@@ -589,8 +589,8 @@ class JointAdjointReplayer : public AdjointMethodReplayer
             inputs.limit_indices       = m_limit_strength.device.cview();
             inputs.lower_indices       = m_lower_bound.device.cview();
             inputs.upper_indices       = m_upper_bound.device.cview();
-            inputs.a = basis_a();
-            inputs.b = basis_b();
+            inputs.a                   = basis_a();
+            inputs.b                   = basis_b();
             inputs.previous_coordinate = coordinate_values();
             if constexpr(Revolute)
             {
@@ -605,15 +605,15 @@ class JointAdjointReplayer : public AdjointMethodReplayer
             }
             if(m_driver)
             {
-                inputs.driving_active      = m_driver->is_constrained.cview();
-                inputs.passive             = m_driver->is_passive.cview();
-                inputs.driving_strength    = m_driver->strength_ratios.cview();
-                inputs.targets             = target_values();
+                inputs.driving_active   = m_driver->is_constrained.cview();
+                inputs.passive          = m_driver->is_passive.cview();
+                inputs.driving_strength = m_driver->strength_ratios.cview();
+                inputs.targets          = target_values();
             }
             if(m_limit)
             {
-                inputs.lower = m_limit->lowers.cview();
-                inputs.upper = m_limit->uppers.cview();
+                inputs.lower          = m_limit->lowers.cview();
+                inputs.upper          = m_limit->uppers.cview();
                 inputs.limit_strength = m_limit->strengths.cview();
             }
             auto weights_kernel =
@@ -648,7 +648,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
     cuda_tool::DeviceBuffer<Float>   m_mass_weights;
     ScalarBinding m_structural_strength, m_driving_strength, m_limit_strength;
     ScalarBinding m_lower_bound, m_upper_bound;
-    FrameHistory<Float>              m_coordinate_history, m_target_history,
+    FrameHistory<Float> m_coordinate_history, m_target_history,
         m_strength_history, m_effort_history;
     FrameHistory<IndexT> m_target_active_history, m_passive_history, m_force_active_history;
 };

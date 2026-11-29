@@ -22,10 +22,10 @@ static __global__ void update_joint_strengths_kernel(cuda_tool::CBufferView<Inde
 
 struct MassInputs
 {
-    cuda_tool::CBufferView<Vector2i> bodies;
+    cuda_tool::CBufferView<Vector2i>            bodies;
     cuda_tool::CBufferView<Vector12>            endpoints, current, previous;
     cuda_tool::CBufferView<ABDJacobiDyadicMass> masses;
-    cuda_tool::CBufferView<Vector6>  a, b, normal, binormal;
+    cuda_tool::CBufferView<Vector6>             a, b, normal, binormal;
     cuda_tool::CBufferView<Float> structural_strength, driving_strength,
         targets, initial, previous_coordinate, lower, upper, limit_strength;
     cuda_tool::CBufferView<IndexT> driving_active, passive;

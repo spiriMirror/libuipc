@@ -12,5 +12,6 @@ TEST_CASE("adjoint index limits are checked before allocation", "[diff][index]")
     REQUIRE(checked_adjoint_extent(limit, 0, "test") == limit);
     REQUIRE_THROWS_AS(checked_adjoint_extent(limit - 2, 3, "test"), Exception);
     REQUIRE_THROWS_AS(checked_adjoint_extent(0, limit + 1, "test"), Exception);
-    REQUIRE_THROWS_AS(checked_adjoint_extent(std::numeric_limits<SizeT>::max(), 1, "test"), Exception);
+    REQUIRE_THROWS_AS(checked_adjoint_extent(std::numeric_limits<SizeT>::max(), 1, "test"),
+                      Exception);
 }

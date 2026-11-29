@@ -428,15 +428,15 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
         m_strengths.clear();
     }
 
-    SoftPositionConstraint* m_owner     = nullptr;
-    FiniteElementAnimator*  m_animator  = nullptr;
-    GlobalAnimator*         m_animation = nullptr;
-    FEMDiffSimManager*      m_rest      = nullptr;
+    SoftPositionConstraint*           m_owner     = nullptr;
+    FiniteElementAnimator*            m_animator  = nullptr;
+    GlobalAnimator*                   m_animation = nullptr;
+    FEMDiffSimManager*                m_rest      = nullptr;
     FiniteElementMethod*              m_fem       = nullptr;
     cuda_tool::DeviceBuffer<Vector4i> m_bindings;
-    FrameHistory<IndexT>    m_vertices;
-    FrameHistory<Vector3>   m_targets;
-    FrameHistory<Float>     m_strengths;
+    FrameHistory<IndexT>              m_vertices;
+    FrameHistory<Vector3>             m_targets;
+    FrameHistory<Float>               m_strengths;
 };
 REGISTER_SIM_SYSTEM(SoftPositionConstraintReplayer);
 }  // namespace uipc::backend::cuda

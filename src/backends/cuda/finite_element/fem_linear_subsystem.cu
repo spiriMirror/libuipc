@@ -930,7 +930,9 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
 
     // 0) record dof info
     if(sim_engine->has_diff_system())
-        fem().set_dof_info(sim_engine->frame(), info.gradients().offset(), info.gradients().size());
+        fem().set_dof_info(sim_engine->frame(),
+                           info.gradients().offset(),
+                           info.gradients().size());
 
     bool has_complement =
         has_flags(info.component_flags(), GlobalLinearSystem::ComponentFlags::Complement);

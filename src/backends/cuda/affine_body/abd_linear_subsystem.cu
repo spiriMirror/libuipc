@@ -1385,8 +1385,9 @@ void ABDLinearSubsystem::do_assemble(GlobalLinearSystem::DiagInfo& info)
 {
     // Parameter and history derivatives use this frame's global ABD DoF range.
     if(engine().has_diff_system())
-        m_impl.abd().set_dof_info(
-            engine().frame(), info.gradients().offset(), info.gradients().size());
+        m_impl.abd().set_dof_info(engine().frame(),
+                                  info.gradients().offset(),
+                                  info.gradients().size());
     m_impl.assemble(info);
 }
 

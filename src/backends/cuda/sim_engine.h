@@ -71,8 +71,11 @@ class SimEngine final : public backend::SimEngine
     SimEngine& operator=(const SimEngine&) = delete;
 
     SimEngineState state() const noexcept;
-    bool is_backward() const noexcept { return m_is_backward; }
-    bool has_diff_system() const noexcept { return m_global_diff_sim_manager != nullptr; }
+    bool           is_backward() const noexcept { return m_is_backward; }
+    bool           has_diff_system() const noexcept
+    {
+        return m_global_diff_sim_manager != nullptr;
+    }
     bool frame_completed() const noexcept { return m_frame_completed; }
 
     SizeT newton_iter() const noexcept;

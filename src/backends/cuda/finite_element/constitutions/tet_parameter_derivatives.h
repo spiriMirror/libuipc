@@ -129,7 +129,7 @@ UIPC_GENERIC UIPC_INLINE RestDerivative map_rest_derivative(const RestGeometryDe
 {
     const auto shapes = fem::tetrahedron_shape_gradients(geometry.inverse);
     const auto dshapes = fem::tetrahedron_shape_gradients(geometry.inverse_derivative);
-    RestDerivative  result;
+    RestDerivative result;
     result.volume = geometry.volume_derivative;
     const Float V = geometry.volume;
     for(int i = 0; i < 4; ++i)

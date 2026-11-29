@@ -239,12 +239,12 @@ class StaticJointMassProducts : public SimSystem
             info.parameter_gradient);
     }
 
-    Joint*                         m_joint = nullptr;
-    GlobalDiffSimManager*          m_diff  = nullptr;
-    AffineBodyDynamics*            m_abd   = nullptr;
-    ABDDiffSimManager*             m_rest  = nullptr;
+    Joint*                          m_joint = nullptr;
+    GlobalDiffSimManager*           m_diff  = nullptr;
+    AffineBodyDynamics*             m_abd   = nullptr;
+    ABDDiffSimManager*              m_rest  = nullptr;
     vector<IndexT>                  m_host_strength_indices;
     cuda_tool::DeviceBuffer<IndexT> m_strength_indices;
-    cuda_tool::DeviceBuffer<Float> m_weights;
+    cuda_tool::DeviceBuffer<Float>  m_weights;
 };
 }  // namespace uipc::backend::cuda

@@ -287,9 +287,9 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
             if(!selected)
                 return;
             const auto uid = I.geo_info().dim_uid.uid;
-            const bool rod   = sc.dim() == 1 && uid == 12;
+            const bool rod = sc.dim() == 1 && uid == 12;
             const bool shell = sc.dim() == 2 && (uid == 11 || uid == 819 || uid == 820);
-            const bool tet   = sc.dim() == 3 && (uid == 9 || uid == 10);
+            const bool tet = sc.dim() == 3 && (uid == 9 || uid == 10);
             UIPC_ASSERT_THROW(rod || shell || tet,
                               "FEM rest derivatives require a supported spring, membrane, or tetrahedral constitution (9, 10, 11, 12, 819, 820)");
             RestMesh    check{I.geo_info().geo_slot_index,
