@@ -67,7 +67,8 @@ For the optional differentiable pipeline in this branch, start with the
 - The latest cross-cutting inspection is [doc 14](14-project-audit.md). It separates
   reproduced/source-confirmed problems from risks and optimization opportunities;
   its listed implementation fixes have not been applied.
-- `libuipc-samples/` is a tracked submodule with 54 current example directories, including directional cloth sample 53; the examples are numbered 0 through 53.
+- `libuipc-samples/` tracks 54 forward examples under `examples/forward/`
+  and 20 differentiable examples under `examples/backward/`.
 - Incremental Scene commits are lossless relative to a compatible full baseline,
   including removals, sparse IDs, and contact/subscene tables. They are not
   standalone Scene files; read doc 11 for baseline and lifecycle requirements.

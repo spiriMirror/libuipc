@@ -121,11 +121,11 @@ not as a requirement for physical coupling.
 ## Deeper examples and implementation evidence
 
 - ABD/FEM stack:
-  [`48_abd_fem_cube_stack`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/48_abd_fem_cube_stack/main.py)
+  [`48_abd_fem_cube_stack`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/forward/48_abd_fem_cube_stack/main.py)
 - rigid wall with cloth/FEM:
-  [`51_cube_wall_cloth`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/51_cube_wall_cloth/main.py)
+  [`51_cube_wall_cloth`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/forward/51_cube_wall_cloth/main.py)
 - material-dependent rigid contact:
-  [`10_ramp_sliding`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/10_ramp_sliding/main.py)
+  [`10_ramp_sliding`](https://github.com/spiriMirror/libuipc-samples/blob/main/examples/forward/10_ramp_sliding/main.py)
 - C++ mixed-contact regressions:
   [`18_abd_fem_contact.cpp`](https://github.com/spiriMirror/libuipc/blob/main/apps/tests/sim_case/18_abd_fem_contact.cpp)
   and

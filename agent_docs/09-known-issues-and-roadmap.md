@@ -625,7 +625,8 @@ assertions).
 ## Samples submodule state (spiriMirror/libuipc-samples)
 
 The root repository tracks this repository as the `libuipc-samples/` submodule.
-It currently has 54 example directories numbered 0 through 53.
+It has forward examples numbered 0 through 53 under `examples/forward/`
+and differentiable examples numbered 0 through 19 under `examples/backward/`.
 
 - `45_robot_hand` — URDF robot hand (ABD links + soft transform
   constraints) + ABD cube on the ground, manual GUI posing (sliders +

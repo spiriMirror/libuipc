@@ -54,42 +54,44 @@ libuipc is organized in three layers: a friendly scene API on top, a reusable si
 
 ## Catalogue
 
-Runnable examples live in [libuipc-samples/examples/](https://github.com/spiriMirror/libuipc-samples/tree/main/examples) — each is a self-contained `main.py` with a GUI (run/stop) and most support `--headless [N]` benchmarking. Highlights:
+See the [forward simulation examples](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward)
+and [differentiable optimization examples](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/backward).
+Selected forward scenes support headless benchmarking.
 
 ### Stiff-GIPC Benchmark Suite (46–51)
 
 The portable small/standard/stress workloads and same-environment comparison
 protocol are documented in [Testing and Benchmarks](https://spirimirror.github.io/libuipc-doc/development/testing_and_benchmarks/).
 
-- [46: set_case2](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/46_stiff_gipc_benchmark)
-- [47: set_case7](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/47_mas_bunny)
-- [48: set_case1](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/48_abd_fem_cube_stack)
-- [49: set_case4](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/49_pinned_cloth)
-- [50: set_case5](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/50_twisting_bar)
-- [51: set_case6](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/51_cube_wall_cloth)
+- [46: set_case2](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/46_stiff_gipc_benchmark)
+- [47: set_case7](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/47_mas_bunny)
+- [48: set_case1](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/48_abd_fem_cube_stack)
+- [49: set_case4](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/49_pinned_cloth)
+- [50: set_case5](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/50_twisting_bar)
+- [51: set_case6](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/51_cube_wall_cloth)
 
 ### Robotics
 
-- [45: robot hand (URDF links + soft constraints + ABD cube)](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/45_robot_hand)
-- [52: four-finger robot hand grasps and places a free ABD apple](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/52_robot_hand_grasp_apple)
+- [45: robot hand (URDF links + soft constraints + ABD cube)](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/45_robot_hand)
+- [52: four-finger robot hand grasps and places a free ABD apple](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/52_robot_hand_grasp_apple)
 
 ### FEM & Cloth
 
-- [3: periodically pressed tetrahedron](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/3_periodically_pressed_tetrahedron)
-- [11: bunny + cloth](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/11_bunny_cloth)
-- [23: Kirchhoff rod bending](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/23_kirchoff_rod_bending)
-- [24: sewing pattern](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/24_sewing_pattern)
-- [34: cloth stack](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/34_cloth_stack)
-- [36: vertex stitch family](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/36_vertex_stitch_family)
+- [3: periodically pressed tetrahedron](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/3_periodically_pressed_tetrahedron)
+- [11: bunny + cloth](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/11_bunny_cloth)
+- [23: Kirchhoff rod bending](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/23_kirchoff_rod_bending)
+- [24: sewing pattern](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/24_sewing_pattern)
+- [34: cloth stack](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/34_cloth_stack)
+- [36: vertex stitch family](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/36_vertex_stitch_family)
 
 ### Rigid Bodies, Joints & Coupling
 
-- [2: walking cube](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/2_walking_cube)
-- [6: wrecking balls](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/6_wrecking_balls)
-- [10: ramp sliding](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/10_ramp_sliding)
-- [12: soft transform constraint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/12_soft_transform_constraint)
-- [17: revolute joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/17_affine_body_revolute_joint)
-- [18: pendulum joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/18_pendulum_joint)
+- [2: walking cube](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/2_walking_cube)
+- [6: wrecking balls](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/6_wrecking_balls)
+- [10: ramp sliding](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/10_ramp_sliding)
+- [12: soft transform constraint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/12_soft_transform_constraint)
+- [17: revolute joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/17_affine_body_revolute_joint)
+- [18: pendulum joint](https://github.com/spiriMirror/libuipc-samples/tree/main/examples/forward/18_pendulum_joint)
 
 
 ## Installation
