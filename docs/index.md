@@ -11,7 +11,7 @@ Both **<font color=red>C++</font>** and **<font color=red>Python</font>** APIs a
 
 ## Introduction
 
-**Libuipc** provides a unified **GPU** incremental potential contact framework for rigid bodies, soft bodies, cloth, rods, and their couplings. Its frictional contact pipeline targets non-penetration from valid initial geometry through successful collision and solve steps; this is not a guarantee for invalid inputs or failed solves. Forward simulation is the primary supported workflow. Differentiable-simulation APIs exist for selected paths, while broad backward-simulation coverage remains under development.
+**Libuipc** provides a unified **GPU** incremental potential contact framework for rigid bodies, soft bodies, cloth, rods, and their couplings. Its frictional contact pipeline targets non-penetration from valid initial geometry through successful collision and solve steps; this is not a guarantee for invalid inputs or failed solves. For inverse problems, the CUDA backend differentiates supported FEM and affine-body models through contact, friction and joints. See [supported models and parameters](specification/differentiable_parameters.md) for the scope of the backward solve.
 
 We are **actively** developing Libuipc and will continue to add more features and improve its performance. We welcome any feedback and contributions from the community!
 

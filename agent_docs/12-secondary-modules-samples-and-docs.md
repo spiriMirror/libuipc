@@ -48,17 +48,15 @@ in-frame collision response. Sources/tests:
 
 ## Differentiable Simulation
 
-The public scaffolding is real but the feature is still experimental:
+The CUDA backend records converged BDF1 frames and computes first-order loss
+gradients for [supported physical inputs](../docs/specification/differentiable_parameters.md).
+Bind inputs through the mutable `scene.diff_sim()` before world initialization.
+After a successful checkpoint recovery, record a new trajectory from frame zero
+before requesting a trajectory gradient.
 
-- `include/uipc/diff_sim/` defines parameters and feature interfaces;
-- `Scene::diff_sim()` (non-const) turns `diff_sim/enable` on;
-- parameter collections support scalar/vector/matrix connections, build, and
-  broadcast;
-- successful `World::recover` broadcasts registered parameters;
-- CUDA-side management lives in `src/backends/cuda/diff_sim/`.
-
-The user docs still label DiffSim “Coming Soon”. Do not promise a stable end-to-end
-workflow or compatibility until a working public example and release test exist.
+The [installation check](../docs/build_install/differentiable.md) exercises
+the backward solve through either NumPy or PyTorch. For implementation and
+regression work, start with the [port and validation guide](diff-port-incremental.md).
 
 ## Optional USD and VDB Modules
 
