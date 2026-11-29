@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 torch = pytest.importorskip("torch")
 
-from uipc import Engine, Scene, World, Logger, builtin, view
+from uipc import Engine, Exception as UIPCException, Scene, World, Logger, builtin, view
 from uipc.constitution import (
     AffineBodyConstitution, AffineBodyPrismaticJoint, AffineBodyRevoluteJoint,
     AffineBodyDrivingPrismaticJoint, AffineBodyDrivingRevoluteJoint,
@@ -24,7 +24,7 @@ def quiet_native_iterations():
 
 
 def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, schedule=False, limits=False,
-                  velocity_tol=1e-10, adjoint_tol=1e-14, strength_parameter=None):
+                  velocity_tol=1e-10, adjoint_tol=1e-14, strength_parameter=None, bound_parameter=None):
     cfg = Scene.default_config()
     cfg["gravity"] = [[0.0], [0.0], [0.0]]
     cfg["dt"] = 0.02
@@ -37,11 +37,15 @@ def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, 
     cfg["diff_sim"]["linear_system"]["tol_rate"] = adjoint_tol
     scene = Scene(cfg)
     baseline = [0.15 if target else (0.03 if revolute else 1.0), 0.1, 0.05]
+    limit_origin = .37 if bound_parameter else .0
+    baseline[0] += limit_origin
     if schedule:
         baseline += [0.7 * baseline[0], 1.2 * baseline[0]]
     if strength_parameter:
         baseline += [{"strength_ratio": 20., "driving/strength_ratio": 10.,
                       "limit/strength": .02}[strength_parameter]]
+    if bound_parameter:
+        baseline += [limit_origin + {"lower": -.02, "upper": .02}[bound_parameter]]
     parameter = DiffSimParameter(scene, len(baseline))
     with torch.no_grad():
         parameter.U().copy_(torch.tensor(baseline, dtype=torch.float64))
@@ -97,7 +101,11 @@ def control_world(tmp_path, revolute, target, frames, passive=False, dynamic=1, 
         joint_mesh.edges().create(f"{name}/frame/4", float(0.9 * baseline[0]))
     if limits:
         limit = AffineBodyRevoluteJointLimit() if revolute else AffineBodyPrismaticJointLimit()
-        limit.apply_to(joint_mesh, -0.02, 0.02, 0.02)
+        limit.apply_to(joint_mesh, limit_origin - .02, limit_origin + .02, .02)
+        if bound_parameter:
+            init_name = "init_angle" if revolute else "init_distance"
+            view(joint_mesh.edges().find(init_name))[:] = limit_origin
+            joint_mesh.edges().create("diff/limit/" + bound_parameter, len(baseline) - 1)
     if strength_parameter:
         joint_mesh.edges().create("diff/" + strength_parameter, len(baseline) - 1)
     scene.objects().create("joint").geometries().create(joint_mesh)
@@ -230,3 +238,39 @@ def test_joint_strength_uses_native_stiffness_scaling(tmp_path, revolute, field)
         fd = (plus - minus) / (2 * step)
         assert abs(fd) > 1e-7
         assert analytic == pytest.approx(fd, abs=2e-10, rel=2e-4)
+
+
+@pytest.mark.parametrize("revolute", [False, True], ids=["prismatic", "revolute"])
+@pytest.mark.parametrize("bound", ["lower", "upper"])
+def test_joint_limit_bound_gradients_include_interval_width(tmp_path, revolute, bound):
+    # The drive pushes through the upper bound. Moving the opposite lower
+    # bound still affects loss by changing the interval normalization.
+    engine, world, p, module = control_world(
+        tmp_path, revolute, True, 1, limits=True,
+        velocity_tol=1e-12, adjoint_tol=1e-18, bound_parameter=bound,
+    )
+    coordinate = 4 if revolute else 2
+
+    def loss():
+        y = module()[coordinate]
+        assert engine.frame_stats()["converged"]
+        return y
+
+    baseline = loss()
+    baseline.backward()
+    ad = p.U().grad[-1].item()
+    base = p.U()[-1].item()
+    with torch.no_grad():
+        for h in (1e-4, 3e-5):
+            p.U()[-1] = base + h
+            plus = loss().item()
+            p.U()[-1] = base - h
+            minus = loss().item()
+            fd = (plus - minus) / (2 * h)
+            assert abs(fd) > 1e-4
+            assert ad == pytest.approx(fd, abs=2e-8, rel=3e-4)
+        p.U()[-1] = .37 + (.02 if bound == "lower" else -.02)
+        with pytest.raises(UIPCException, match="finite nonzero width"):
+            module()
+        p.U()[-1] = base
+        torch.testing.assert_close(loss(), baseline.detach(), atol=2e-10, rtol=0)

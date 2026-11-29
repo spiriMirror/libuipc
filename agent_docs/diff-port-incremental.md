@@ -101,3 +101,35 @@ imply that all 21 examples received independent finite differences. The
 forward baseline and all stage reports for this build are in the private
 `output/port-verify/` directory. Tests do not rely on that directory when
 run on a new checkout.
+
+## Constitution derivative follow-up
+
+The [binding reference](../docs/specification/differentiable_parameters.md)
+is authoritative per model and field. Do not infer derivative support from
+`diff/` attribute acceptance. In the old ARAP tetrahedral path a valid
+`diff/kappa` binding changed the initial forward stiffness but returned a
+zero adjoint. The native CUDA regression now compares that gradient and
+rest-position gradients with converged forward perturbations.
+
+- `a374f5ac`: FEM/affine ARAP and affine shape stiffness, rod and spring
+  geometry, prescribed loads, and soft-constraint targets/strengths.
+  The targeted Python suite passed 77 tests; both native differentiation
+  groups passed.
+- `a04888f6`: strain- and stress-plastic hinge state pullbacks. Both
+  five-frame yielding cases passed two-step FD and repeated backward on
+  one recording. The targeted Python suite passed 37 tests. Forward plastic
+  restart and residual-shape controls passed 490 assertions in three cases.
+- `1c4f0798`: explicit FEM vertex mass and fixed, spherical, revolute and
+  prismatic joint strengths. The targeted Python suite passed 74 tests.
+  All nine native CTest groups passed at this checkpoint.
+- Revolute/prismatic finite-width limit bounds: the native local and
+  trajectory adjoint suites and all 14 targeted Python cases passed on
+  the subsequent build. The tests exercise both active sides, initial
+  coordinate offsets and rollback of invalid widths.
+
+These suite counts overlap. The stages used a private Windows CUDA build.
+Unrecorded forward tests for a particle, an affine body and plane friction
+matched the upstream baseline. Direct density/thickness and the
+section-dependent rest mass of affine shells and rods require additional
+forward data and derivative paths; do not treat the closed-solid mass
+formulas as a substitute.

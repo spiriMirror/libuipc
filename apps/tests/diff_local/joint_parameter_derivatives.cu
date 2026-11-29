@@ -1,10 +1,38 @@
 #include <catch2/catch_test_macros.hpp>
 #include <uipc/common/vector.h>
 #include <affine_body/joint_parameter_derivatives.h>
+#include <affine_body/constitutions/joint_limit_penalty.h>
 #include <affine_body/constitutions/ortho_potential_function.h>
 
 using namespace uipc;
 using namespace uipc::backend::cuda;
+
+TEST_CASE("joint_limit_bound_gradient_keeps_width_derivatives", "[diff][fd][joint]")
+{
+    const Float lower = .13, upper = .36, strength = .8;
+    const auto  state_gradient = [&](Float x, Float l, Float u)
+    {
+        Float gradient, hessian;
+        joint_limit::eval_penalty_derivatives<Float>(x, l, u, strength, gradient, hessian);
+        return gradient;
+    };
+    for(Float x : {.07, .2, .47})
+    {
+        const Vector2 analytic =
+            joint_limit::eval_penalty_bound_derivatives(x, lower, upper, strength);
+        for(Float h : {1e-5, 3e-6})
+        {
+            const Float dl = (state_gradient(x, lower + h, upper)
+                              - state_gradient(x, lower - h, upper))
+                             / (2 * h);
+            const Float du = (state_gradient(x, lower, upper + h)
+                              - state_gradient(x, lower, upper - h))
+                             / (2 * h);
+            REQUIRE(std::abs(analytic(0) - dl) < 1e-6);
+            REQUIRE(std::abs(analytic(1) - du) < 1e-6);
+        }
+    }
+}
 
 TEST_CASE("revolute_absolute_limit_angle_has_no_spurious_history_derivative", "[diff][fd][joint]")
 {

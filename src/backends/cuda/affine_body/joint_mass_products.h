@@ -27,9 +27,10 @@ struct MassInputs
     cuda_tool::CBufferView<ABDJacobiDyadicMass> masses;
     cuda_tool::CBufferView<Vector6>  a, b, normal, binormal;
     cuda_tool::CBufferView<Float> structural_strength, driving_strength,
-        targets, initial, previous_coordinate, lower, upper;
+        targets, initial, previous_coordinate, lower, upper, limit_strength;
     cuda_tool::CBufferView<IndexT> driving_active, passive;
-    cuda_tool::CBufferView<IndexT> structural_indices, driving_indices, limit_indices;
+    cuda_tool::CBufferView<IndexT> structural_indices, driving_indices,
+        limit_indices, lower_indices, upper_indices;
 };
 
 template <bool Revolute, class Accumulation>
@@ -43,8 +44,10 @@ static __global__ void joint_strength_and_mass_products_kernel(
         input.structural_indices.size() ? input.structural_indices(i) : -1;
     const IndexT driving = input.driving_indices.size() ? input.driving_indices(i) : -1;
     const IndexT limit = input.limit_indices.size() ? input.limit_indices(i) : -1;
+    const IndexT p_lower = input.lower_indices.size() ? input.lower_indices(i) : -1;
+    const IndexT p_upper = input.upper_indices.size() ? input.upper_indices(i) : -1;
     const bool need_mass = weights.size() != 0;
-    if(!need_mass && structural < 0 && driving < 0 && limit < 0)
+    if(!need_mass && structural < 0 && driving < 0 && limit < 0 && p_lower < 0 && p_upper < 0)
         return;
     const auto     bodies = input.bodies(i);
     const Vector12 qi = input.current(bodies(0)), qj = input.current(bodies(1));
@@ -126,7 +129,7 @@ static __global__ void joint_strength_and_mass_products_kernel(
         if(need_mass)
             mass_product += input.driving_strength(i) * product;
     }
-    if(limit >= 0)
+    if(limit >= 0 || p_lower >= 0 || p_upper >= 0)
     {
         Float      x;
         Vector24   dx_dq;
@@ -147,14 +150,26 @@ static __global__ void joint_strength_and_mass_products_kernel(
             dx_dq                 = coordinate.gradient;
         }
         // Limits use their absolute prescribed strength, without a mass scale.
-        Float dE_dx, d2E_dx2;
-        joint_limit::eval_penalty_derivatives<Float>(x,
-                                                     input.lower(i) - input.initial(i),
-                                                     input.upper(i) - input.initial(i),
-                                                     Float{1},
-                                                     dE_dx,
-                                                     d2E_dx2);
-        cuda_tool::atomic_add(&output.parameters(limit), -dE_dx * dx_dq.dot(lambda));
+        const Float lower   = input.lower(i) - input.initial(i);
+        const Float upper   = input.upper(i) - input.initial(i);
+        const Float product = -dx_dq.dot(lambda);
+        if(limit >= 0)
+        {
+            Float dE_dx, d2E_dx2;
+            joint_limit::eval_penalty_derivatives<Float>(x, lower, upper, Float{1}, dE_dx, d2E_dx2);
+            cuda_tool::atomic_add(&output.parameters(limit), dE_dx * product);
+        }
+        if(p_lower >= 0 || p_upper >= 0)
+        {
+            const Vector2 bound_derivatives = joint_limit::eval_penalty_bound_derivatives(
+                x, lower, upper, input.limit_strength(i));
+            if(p_lower >= 0)
+                cuda_tool::atomic_add(&output.parameters(p_lower),
+                                      bound_derivatives(0) * product);
+            if(p_upper >= 0)
+                cuda_tool::atomic_add(&output.parameters(p_upper),
+                                      bound_derivatives(1) * product);
+        }
     }
     if(need_mass)
     {
