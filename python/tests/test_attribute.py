@@ -19,6 +19,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import weakref
+
 import pytest 
 import numpy as np
 import uipc
@@ -94,6 +96,22 @@ def test_view_of_every_slot_class():
 
     with pytest.raises(TypeError):
         view(sc)
+
+
+@pytest.mark.basic
+@pytest.mark.parametrize("get_view", [view, lambda slot: slot.view()],
+                         ids=["uipc.view", "slot.view"])
+def test_string_view_retains_slot(get_view):
+    sc = tetmesh(np.eye(4, 3), np.array([[0, 1, 2, 3]]))
+    slot = sc.instances().create("label", "abc")
+    slot_ref = weakref.ref(slot)
+    span = get_view(slot)
+    del sc, slot
+
+    assert slot_ref() is not None
+    assert span[0] == "abc"
+    del span
+    assert slot_ref() is None
 
 
 @pytest.mark.basic

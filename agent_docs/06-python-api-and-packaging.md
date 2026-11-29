@@ -107,6 +107,11 @@ overload. The signature names the union of the 20 classes (stubs keep the same
 accepted argument types). A new numeric slot class must be added to both the
 `DEF_ATTRIBUTE_SLOT` list and `NumericSlotTypes` (import asserts the counts).
 
+`KeepAliveOnReturn` keeps the first argument alive through the returned view
+or accessor. With pybind11 3.1.0 it checks for an actual result before calling
+the stock policy, so a rejected overload can continue dispatch and eventually
+raise `TypeError`. [pybind11 #6183](https://github.com/pybind/pybind11/pull/6183)
+
 `as_numpy` builds arrays through `make_array`, which reuses the dtype
 `py::dtype(buffer_info)` derives from the PEP 3118 format, created once per
 scalar type (`buffer_dtype`), instead of calling numpy's format parser on every

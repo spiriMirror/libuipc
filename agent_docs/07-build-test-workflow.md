@@ -68,6 +68,10 @@ the unresolved references and defer the failure to load time. Keep the direct
 source attachment, `-rdc=true`, project `src/` include, and final-target backend
 definitions together. The repository contract guards this boundary.
 
+`FrameHistory` uses a host `std::vector` for frame offsets and counts.
+CUDA 12.8 with MSVC 14.44 fails to instantiate the PMR allocator for this
+table. The recorded state and the live snapshot are both CUDA device buffers.
+
 ## Test System
 
 **C++ (Catch2, `apps/tests/`)**: `uipc_add_test(<name>)` produces `uipc_test_<name>`, linked against the `app` utility library (`AssetDir`, etc.):

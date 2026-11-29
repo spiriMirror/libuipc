@@ -1,5 +1,10 @@
 # Handoff — Current State of the Repo
 
+> **PR #527 CI follow-up (2026-11-29).** `FrameHistory` uses `std::vector`
+> for host frame ranges to compile with CUDA 12.8 and MSVC 14.44.
+> Return-dependent Python lifetime policies check the result before running
+> on pybind11 3.1.0, so `uipc.view` reports invalid arguments as `TypeError`.
+
 > **Local differentiable port (2026-11-29).** On `diff-port-incremental`,
 > see the [commit map and validation gates](diff-port-incremental.md).
 > The owner handles publication. Do not push this branch.

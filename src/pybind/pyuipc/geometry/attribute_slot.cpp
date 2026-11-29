@@ -157,7 +157,7 @@ void def_class_StringSpan(py::module& m)
         .def(
             "__iter__",
             [](span<T>& v) { return py::make_iterator(v.begin(), v.end()); },
-            py::keep_alive<0, 1>())
+            KeepAliveOnReturn())
         .def("__getitem__",
              [](span<T>& v, size_t i) -> LRef
              {
@@ -211,7 +211,7 @@ void def_attribute_slot_string(py::module& m)
     class_AttributeSlotString.def(
         "view",
         [](AttributeSlot<std::string>& self) { return self.view(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get a view of the string attribute data.
 Returns:
     StringSpan: View of string attribute data.)");
@@ -222,7 +222,7 @@ Returns:
         "view",
         [](AttributeSlot<std::string>& self) { return view(self); },
         py::arg("slot"),
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get a view of a string attribute slot.
 Args:
     slot: AttributeSlotString to view.

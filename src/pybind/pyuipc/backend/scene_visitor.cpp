@@ -29,14 +29,14 @@ Args:
     class_SceneVisitor.def(
         "geometries",
         [](SceneVisitor& self) { return self.geometries(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get all geometries.
 Returns:
     GeometrySlotSpan: Span of geometry slots.)");
     class_SceneVisitor.def(
         "pending_geometries",
         [](SceneVisitor& self) { return self.pending_geometries(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get pending geometries.
 Returns:
     GeometrySlotSpan: Span of pending geometry slots.)");
@@ -44,7 +44,7 @@ Returns:
     class_SceneVisitor.def(
         "rest_geometries",
         [](SceneVisitor& self) { return self.rest_geometries(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get rest geometries.
 Returns:
     GeometrySlotSpan: Span of rest geometry slots.)");
@@ -52,7 +52,7 @@ Returns:
     class_SceneVisitor.def(
         "pending_rest_geometries",
         [](SceneVisitor& self) { return self.pending_rest_geometries(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get pending rest geometries.
 Returns:
     GeometrySlotSpan: Span of pending rest geometry slots.)");

@@ -155,7 +155,7 @@ Args:
     class_Scene.def(
         "config",
         [](Scene& self) { return self.config(); },
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get the scene configuration.
 Returns:
     ConfigAttributes: Attribute collection for the scene configuration.)");
@@ -182,7 +182,7 @@ World.init(scene) calls this automatically before backend initialization.)");
         "objects",  //
         [](S<Scene> scene) { return SceneObjects{std::move(scene)}; },
         py::return_value_policy::move,
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get the objects collection.
 Returns:
     Objects: Collection of objects in the scene.)");
@@ -190,7 +190,7 @@ Returns:
         "geometries",  //
         [](Scene& self) { return self.geometries(); },
         py::return_value_policy::move,
-        py::keep_alive<0, 1>(),
+        KeepAliveOnReturn(),
         R"(Get the geometries collection.
 Returns:
     Geometries: Collection of geometries in the scene.)");

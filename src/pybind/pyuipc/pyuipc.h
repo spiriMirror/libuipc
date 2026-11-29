@@ -5,6 +5,7 @@
 #include <pyuipc/exception.h>
 #include <pyuipc/as_numpy.h>
 #include <pyuipc/common/json.h>
+#include <pyuipc/common/keep_alive.h>
 
 namespace pyuipc
 {

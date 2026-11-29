@@ -18,13 +18,13 @@ Args:
     world: World to visit.)");
     class_WorldVisitor.def("scene",
                            &WorldVisitor::scene,
-                           py::keep_alive<0, 1>(),
+                           KeepAliveOnReturn(),
                            R"(Get the scene visitor.
 Returns:
     SceneVisitor: Scene visitor.)");
     class_WorldVisitor.def("animator",
                            &WorldVisitor::animator,
-                           py::keep_alive<0, 1>(),
+                           KeepAliveOnReturn(),
                            R"(Get the animator visitor.
 Returns:
     AnimatorVisitor: Animator visitor.)");

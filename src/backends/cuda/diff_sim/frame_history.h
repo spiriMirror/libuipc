@@ -1,8 +1,8 @@
 #pragma once
 #include <type_define.h>
 #include <cuda_tool/cuda_tool.h>
-#include <uipc/common/vector.h>
 #include <uipc/common/log.h>
+#include <vector>
 
 namespace uipc::backend::cuda
 {
@@ -62,7 +62,8 @@ class FrameHistory
         SizeT offset;
         SizeT count;
     };
-    vector<Range>              m_frames;
+    // CUDA 12.8 with MSVC 14.44 cannot instantiate the PMR allocator here.
+    std::vector<Range>         m_frames;
     cuda_tool::DeviceBuffer<T> m_data;
     cuda_tool::DeviceBuffer<T> m_live;
 };
