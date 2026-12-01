@@ -66,15 +66,22 @@ SimEngine::SimEngine(EngineCreateInfo* info)
         auto device_id = info->config["gpu"]["device"].get<IndexT>();
 
         // get gpu device count
-        int device_count;
+        int device_count = 0;
         CUDA_TOOL_CHECK(cudaGetDeviceCount(&device_count));
-        if(device_id >= device_count)
+        if(device_count <= 0)
         {
-            UIPC_WARN_WITH_LOCATION("Cannot find device with id {}. Using device 0 instead.",
-                                    device_id);
+            throw SimEngineException("No CUDA-capable device found.");
+        }
+        if(device_id < 0 || device_id >= device_count)
+        {
+            UIPC_WARN_WITH_LOCATION("Invalid device id {} (available range: [0, {})). Using device 0 instead.",
+                                    device_id,
+                                    device_count);
 
             device_id = 0;
         }
+
+        CUDA_TOOL_CHECK(cudaSetDevice(device_id));
 
         cudaDeviceProp prop;
         CUDA_TOOL_CHECK(cudaGetDeviceProperties(&prop, device_id));

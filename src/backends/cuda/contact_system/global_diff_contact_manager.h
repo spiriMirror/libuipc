@@ -182,8 +182,14 @@ class GlobalDiffContactManager : public SimSystem
         cuda_tool::DeviceTripletMatrix<Float, 3, 1> triplet_pGpP;
         // Parameter triplets retain duplicates; downstream accumulation sums them.
 
-        cuda_tool::DeviceBuffer<IndexT> selected_pGpP;
-        cuda_tool::DeviceBuffer<IndexT> selected_pGpP_offsets;
+        struct DiffParmSelection
+        {
+            cuda_tool::DeviceBuffer<IndexT> selected;
+            cuda_tool::DeviceBuffer<IndexT> offsets;
+        };
+        vector<DiffParmSelection>         diff_parm_selections;
+        vector<ClassifyInfo>              diff_parm_classify_infos;
+        cuda_tool::ReadbackBuffer<IndexT> diff_parm_selected_counts;
         vector<cuda_tool::DeviceTripletMatrix<Float, 3, 1>> classified_pGpP;
 
 

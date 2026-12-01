@@ -437,18 +437,35 @@ class GlobalLinearSystem : public SimSystem
         // The solve was only enqueued and its iteration count is read later
         // through IterativeSolver::do_pending_iter_count().
         void iter_count_pending() { m_iter_count_pending = true; }
+        bool require_nonnegative_initial_rz() const
+        {
+            return m_require_nonnegative_initial_rz;
+        }
+        void initial_rz(Float value)
+        {
+            m_initial_rz     = value;
+            m_has_initial_rz = true;
+        }
+        void  initial_rz_pending() { m_initial_rz_pending = true; }
+        bool  has_initial_rz() const { return m_has_initial_rz; }
+        bool  has_initial_rz_pending() const { return m_initial_rz_pending; }
+        Float initial_rz() const { return m_initial_rz; }
 
       private:
         friend class Impl;
         friend class GlobalLinearSystem;
         DenseVectorView  m_x;
         CDenseVectorView m_b;
-        SizeT            m_iter_count               = 0;
-        Float            m_tolerance_override       = -1;
-        SizeT            m_iteration_limit_override = 0;
-        IndexT           m_graph_mode_override      = -1;
-        bool             m_iter_count_pending       = false;
-        Impl*            m_impl                     = nullptr;
+        SizeT            m_iter_count                     = 0;
+        Float            m_tolerance_override             = -1;
+        SizeT            m_iteration_limit_override       = 0;
+        IndexT           m_graph_mode_override            = -1;
+        bool             m_iter_count_pending             = false;
+        bool             m_require_nonnegative_initial_rz = false;
+        bool             m_has_initial_rz                 = false;
+        bool             m_initial_rz_pending             = false;
+        Float            m_initial_rz                     = 0;
+        Impl*            m_impl                           = nullptr;
     };
 
     class CurrentDofInfo
@@ -751,9 +768,17 @@ class GlobalLinearSystem : public SimSystem
 
     void collect_dofs(cuda_tool::BufferView<Float>   selected,
                       cuda_tool::CBufferView<IndexT> indices);
+    struct AdjointInitialMeasure
+    {
+        bool  provided = false;
+        bool  pending  = false;
+        Float value    = 0;
+    };
+
     void prepare_adjoint_system();
-    void solve_adjoint_variable(cuda_tool::DenseVectorView<Float>  lambda,
-                                cuda_tool::CDenseVectorView<Float> rhs);
+    AdjointInitialMeasure solve_adjoint_variable(cuda_tool::DenseVectorView<Float> lambda,
+                                                 cuda_tool::CDenseVectorView<Float> rhs);
+    Float pending_adjoint_initial_rz();
 
     // only be called by SimEngine::do_advance()
     Float diag_norm();

@@ -381,14 +381,25 @@ void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,
     auto& system = m_impl.global_linear_system->m_impl;
     m_impl.residual.resize(rhs.size());
     m_impl.preconditioned.resize(rhs.size());
-    system.apply_preconditioner(m_impl.preconditioned.view(),
-                                m_impl.frame_rhs.cview(),
-                                m_impl.never_converged.cview());
-    const Float initial_measure =
-        system.ctx.dot(m_impl.frame_rhs.cview(), m_impl.preconditioned.cview());
-    UIPC_ASSERT_THROW(std::isfinite(initial_measure) && initial_measure >= 0,
-                      "Invalid initial preconditioned adjoint residual");
-    m_impl.global_linear_system->solve_adjoint_variable(lambda, m_impl.frame_rhs.cview());
+    const auto initial = m_impl.global_linear_system->solve_adjoint_variable(
+        lambda, m_impl.frame_rhs.cview());
+    Float initial_measure = 0;
+    if(initial.provided && !initial.pending)
+    {
+        initial_measure = initial.value;
+        UIPC_ASSERT_THROW(std::isfinite(initial_measure) && initial_measure >= 0,
+                          "Invalid initial preconditioned adjoint residual");
+    }
+    else if(!initial.provided)
+    {
+        system.apply_preconditioner(m_impl.preconditioned.view(),
+                                    m_impl.frame_rhs.cview(),
+                                    m_impl.never_converged.cview());
+        initial_measure =
+            system.ctx.dot(m_impl.frame_rhs.cview(), m_impl.preconditioned.cview());
+        UIPC_ASSERT_THROW(std::isfinite(initial_measure) && initial_measure >= 0,
+                          "Invalid initial preconditioned adjoint residual");
+    }
     {
         auto kernel = AdjointMethod_prepare_rhs_kernel;
         kernel<<<cuda_tool::best_grid_dim(rhs.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
@@ -401,6 +412,12 @@ void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,
                                 m_impl.never_converged.cview());
     const Float final_measure =
         system.ctx.dot(m_impl.residual.cview(), m_impl.preconditioned.cview());
+    if(initial.provided && initial.pending)
+    {
+        initial_measure = m_impl.global_linear_system->pending_adjoint_initial_rz();
+        UIPC_ASSERT_THROW(std::isfinite(initial_measure) && initial_measure >= 0,
+                          "Invalid initial preconditioned adjoint residual");
+    }
     const Float tolerance =
         world().scene().config().find<Float>("diff_sim/linear_system/tol_rate")->view()[0];
     const Float target = tolerance * initial_measure;

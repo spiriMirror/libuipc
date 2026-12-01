@@ -105,7 +105,9 @@ void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
     max_iter = std::max(max_iter, SizeT{1});
     if(info.iteration_limit_override())
         max_iter = info.iteration_limit_override();
-    auto iter = pcg(x, b, max_iter);
+    m_last_initial_rz_valid = false;
+    m_last_initial_rz       = 0;
+    auto iter = pcg(x, b, max_iter, info.require_nonnegative_initial_rz());
 
     logger::info("LinearPCG: frame={} newton_iter={} dof={} max_iter={} -> iters={}",
                  engine().frame(),
@@ -121,6 +123,8 @@ void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
             max_iter);
 
     info.iter_count(iter);
+    if(m_last_initial_rz_valid)
+        info.initial_rz(m_last_initial_rz);
 }
 
 void LinearPCG::dump_r_z(SizeT k)
@@ -243,7 +247,8 @@ void update_p(cuda_tool::DenseVectorView<Float> p, cuda_tool::CDenseVectorView<F
 
 SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
                      cuda_tool::CDenseVectorView<Float> b,
-                     SizeT                              max_iter)
+                     SizeT                              max_iter,
+                     bool                               stop_on_nonpositive_rz0)
 {
     Timer pcg_timer{"PCG"};
 
@@ -274,8 +279,18 @@ SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
 
     // init rz
     // rz = r^T * z
-    rz = ctx().dot(r.cview(), z.cview());
-    check_init_rz_nan_inf(rz);
+    rz                      = ctx().dot(r.cview(), z.cview());
+    m_last_initial_rz       = rz;
+    m_last_initial_rz_valid = true;
+    if(stop_on_nonpositive_rz0)
+    {
+        if(!std::isfinite(rz) || rz <= Float{0.0})
+            return 0;
+    }
+    else
+    {
+        check_init_rz_nan_inf(rz);
+    }
 
     abs_rz0 = std::abs(rz);
 

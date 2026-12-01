@@ -48,6 +48,9 @@ class IterativeSolver : public SimSystem
     // Iteration count of the last solve when do_solve() reported it pending
     // (SolvingInfo::iter_count_pending()); waits for that solve if needed.
     virtual SizeT do_pending_iter_count();
+    // Initial preconditioned residual norm r0^T M^{-1} r0 of an enqueued solve
+    // when do_solve() reported it pending (SolvingInfo::initial_rz_pending()).
+    virtual Float do_pending_initial_rz();
 
 
     /**********************************************************************************************
@@ -100,5 +103,6 @@ class IterativeSolver : public SimSystem
 
     void  solve(GlobalLinearSystem::SolvingInfo& info);
     SizeT pending_iter_count();
+    Float pending_initial_rz();
 };
 }  // namespace uipc::backend::cuda

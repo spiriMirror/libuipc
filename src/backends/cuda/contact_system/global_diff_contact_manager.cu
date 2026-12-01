@@ -35,8 +35,8 @@ namespace
 {
     using namespace cuda_tool;
 
-    template <typename Capture0, typename Capture1>
-    __global__ void GlobalDiffContactManager_diff_k0_kernel(int count, Capture0 mat, Capture1 device_contain_nan)
+    template <typename Capture0>
+    __global__ void GlobalDiffContactManager_diff_k0_kernel(int count, Capture0 mat)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
         if(I >= count)
@@ -47,16 +47,13 @@ namespace
         {
             for(int l = 0; l < 3; ++l)
             {
-                if(isnan(Aij(k, l)))
-                {
-                    printf("NaN detected in triplet %d index %d %d at position (%d, %d)\n",
-                           I,
-                           i,
-                           j,
-                           k,
-                           l);
-                    atomicCAS(device_contain_nan, 0, 1);
-                }
+                UIPC_KERNEL_ASSERT(isfinite(Aij(k, l)),
+                                   "Nonfinite contact diff-dof Hessian at triplet %d (%d, %d) entry (%d, %d)",
+                                   I,
+                                   i,
+                                   j,
+                                   k,
+                                   l);
             }
         }
     }
@@ -361,30 +358,14 @@ void GlobalDiffContactManager::Impl::_build_diff_contact_coeff(WorldVisitor& wor
 void check_matrix_nan(cuda_tool::CTripletMatrixView<Float, 3, 3> mat)
 {
     using namespace cuda_tool;
-    int* device_contain_nan;
-    cudaMalloc(&device_contain_nan, sizeof(int));
-    int initial_value = 0;
-    cudaMemcpy(device_contain_nan, &initial_value, sizeof(int), cudaMemcpyHostToDevice);
-    {
-        const int task_count = static_cast<int>(mat.triplet_count());
-        if(task_count > 0)
-        {
-            auto kernel =
-                GlobalDiffContactManager_diff_k0_kernel<std::decay_t<decltype(mat.viewer())>,
-                                                        std::decay_t<decltype(device_contain_nan)>>;
-            kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
-                task_count, mat.viewer(), device_contain_nan);
-        }
-    }
+    const int task_count = static_cast<int>(mat.triplet_count());
+    if(task_count == 0)
+        return;
 
-    cudaDeviceSynchronize();
-
-    bool host_contain_nan = false;
-    cudaMemcpy(&host_contain_nan, device_contain_nan, sizeof(bool), cudaMemcpyDeviceToHost);
-
-    cudaFree(device_contain_nan);
-
-    UIPC_ASSERT(host_contain_nan == false, "NaN detected in SPMV operation");
+    auto kernel =
+        GlobalDiffContactManager_diff_k0_kernel<std::decay_t<decltype(mat.viewer())>>;
+    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+        task_count, mat.viewer());
 }
 
 void GlobalDiffContactManager::Impl::assemble_diff_dof()
@@ -555,12 +536,22 @@ void GlobalDiffContactManager::Impl::distribute_diff_dof()
 void GlobalDiffContactManager::Impl::distribute_diff_parm()
 {
     using namespace cuda_tool;
-    auto  vertex_count = global_vertex_manager->positions().size();
-    SizeT parm_count   = global_diff_sim_manager->parameters().size();
+    auto       vertex_count = global_vertex_manager->positions().size();
+    SizeT      parm_count   = global_diff_sim_manager->parameters().size();
+    auto       receivers    = diff_parm_receivers.view();
+    const auto N            = triplet_pGpP.triplet_count();
 
-    for(auto&& [i, receiver] : enumerate(diff_parm_receivers.view()))
+    diff_parm_selections.resize(receivers.size());
+    diff_parm_classify_infos.resize(receivers.size());
+    diff_parm_selected_counts.resize_discard(receivers.size());
+
+    // 1) Select and scan every active receiver first so all selected counts
+    //    come back in a single host synchronization.
+    bool has_counts = false;
+    for(auto&& [i, receiver] : enumerate(receivers))
     {
-        ClassifyInfo info;
+        auto& info = diff_parm_classify_infos[i];
+        info       = ClassifyInfo{};
         receiver->report(info);
 
         auto& dst_pGpP = classified_pGpP[i];
@@ -569,69 +560,70 @@ void GlobalDiffContactManager::Impl::distribute_diff_parm()
 
         // Publish the empty classified views too, including when a previous
         // update moved the last selected resistance into the clamped range.
-        if(triplet_pGpP.triplet_count() && !info.is_empty())
+        if(N > 0 && !info.is_empty())
         {
-            const auto N = triplet_pGpP.triplet_count();
+            auto& sel = diff_parm_selections[i];
 
-            // +1 for calculate the total count
-            loose_resize(selected_pGpP, N + 1);
-            loose_resize(selected_pGpP_offsets, N + 1);
+            // +1 for calculating the total count
+            loose_resize(sel.selected, N + 1);
+            loose_resize(sel.offsets, N + 1);
 
-            // select
-            {
-                const int task_count = static_cast<int>(N);
-                if(task_count > 0)
-                {
-                    auto kernel = GlobalDiffContactManager_diff_k3_kernel<
-                        std::decay_t<decltype(selected_pGpP.view(0, N).viewer())>,
-                        std::decay_t<
-                            decltype(VarView<IndexT>{selected_pGpP.data() + N}.viewer())>,
-                        std::decay_t<decltype(triplet_pGpP.cviewer())>,
-                        std::decay_t<decltype(info.hessian_i_range())>>;
-                    kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
-                        task_count,
-                        selected_pGpP.view(0, N).viewer(),
-                        VarView<IndexT>{selected_pGpP.data() + N}.viewer(),
-                        triplet_pGpP.cviewer(),
-                        info.hessian_i_range());
-                }
-            }
+            const int task_count = static_cast<int>(N);
+            auto      kernel     = GlobalDiffContactManager_diff_k3_kernel<
+                std::decay_t<decltype(sel.selected.view(0, N).viewer())>,
+                std::decay_t<decltype(VarView<IndexT>{sel.selected.data() + N}.viewer())>,
+                std::decay_t<decltype(triplet_pGpP.cviewer())>,
+                std::decay_t<decltype(info.gradient_i_range())>>;
+            kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                task_count,
+                sel.selected.view(0, N).viewer(),
+                VarView<IndexT>{sel.selected.data() + N}.viewer(),
+                triplet_pGpP.cviewer(),
+                info.gradient_i_range());
 
-            // scan
-            DeviceScan().ExclusiveSum(selected_pGpP.data(),
-                                      selected_pGpP_offsets.data(),
-                                      selected_pGpP.size());
+            DeviceScan().ExclusiveSum(
+                sel.selected.data(), sel.offsets.data(), sel.selected.size());
 
-            IndexT pGpP_total_count = 0;
-            VarView<IndexT>{selected_pGpP_offsets.data() + N}.copy_to(&pGpP_total_count);
+            diff_parm_selected_counts.copy_from(i, sel.offsets.cview(N, 1));
+            has_counts = true;
+        }
+    }
 
+    if(has_counts)
+    {
+        CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
+    }
+
+    // 2) Scatter the selected entries and publish each receiver's classified view.
+    for(auto&& [i, receiver] : enumerate(receivers))
+    {
+        const auto& info     = diff_parm_classify_infos[i];
+        auto&       dst_pGpP = classified_pGpP[i];
+
+        if(N > 0 && !info.is_empty())
+        {
+            const IndexT pGpP_total_count = diff_parm_selected_counts[i];
             loose_resize_entries(dst_pGpP, pGpP_total_count);
 
-            // fill
             if(pGpP_total_count > 0)
             {
-                {
-                    const int task_count = static_cast<int>(N);
-                    if(task_count > 0)
-                    {
-                        auto kernel = GlobalDiffContactManager_diff_k4_kernel<
-                            std::decay_t<decltype(selected_pGpP.cviewer())>,
-                            std::decay_t<decltype(selected_pGpP_offsets.cviewer())>,
-                            std::decay_t<decltype(triplet_pGpP.cviewer())>,
-                            std::decay_t<decltype(dst_pGpP.viewer())>,
-                            std::decay_t<decltype(info.gradient_i_range())>>;
-                        kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
-                            task_count,
-                            selected_pGpP.cviewer(),
-                            selected_pGpP_offsets.cviewer(),
-                            triplet_pGpP.cviewer(),
-                            dst_pGpP.viewer(),
-                            info.gradient_i_range());
-                    }
-                }
+                const auto& sel        = diff_parm_selections[i];
+                const int   task_count = static_cast<int>(N);
+                auto        kernel = GlobalDiffContactManager_diff_k4_kernel<
+                    std::decay_t<decltype(sel.selected.cviewer())>,
+                    std::decay_t<decltype(sel.offsets.cviewer())>,
+                    std::decay_t<decltype(triplet_pGpP.cviewer())>,
+                    std::decay_t<decltype(dst_pGpP.viewer())>,
+                    std::decay_t<decltype(info.gradient_i_range())>>;
+                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+                    task_count,
+                    sel.selected.cviewer(),
+                    sel.offsets.cviewer(),
+                    triplet_pGpP.cviewer(),
+                    dst_pGpP.viewer(),
+                    info.gradient_i_range());
             }
         }
-
 
         ClassifiedContactDiffParmInfo classified_info;
         classified_info.m_pGpP = dst_pGpP.cview();
