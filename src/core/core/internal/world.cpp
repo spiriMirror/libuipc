@@ -47,6 +47,10 @@ void World::init(internal::Scene& s)
             logger::error("Engine has error after init, world becomes invalid.");
             m_valid = false;
         }
+        else
+        {
+            m_initialized = true;
+        }
     }
     catch(...)
     {
@@ -135,19 +139,20 @@ bool World::dump()
 
 bool World::recover(SizeT aim_frame)
 {
-    if(!m_scene)
+    if(!m_scene || !m_initialized)
     {
-        logger::warn("Scene has not been set, skipping recover. Hint: you may call World::init() first.");
-        return false;
-    }
-
-    if(!m_valid)
-    {
-        logger::error("World is not valid, skipping recover.");
+        logger::warn("Scene has not been initialized, skipping recover. Hint: you may call World::init() first.");
         return false;
     }
 
     auto engine = lock(m_engine);
+
+    if(!m_valid)
+    {
+        logger::warn("World is invalid, clearing engine status and attempting to recover to frame {}.",
+                     aim_frame);
+        engine->status().clear();
+    }
 
     bool success   = engine->recover(aim_frame);
     bool has_error = engine->status().has_error();
@@ -157,9 +162,9 @@ bool World::recover(SizeT aim_frame)
         logger::error("Engine has error after recover, world becomes invalid.");
         m_valid = false;
     }
-
-    if(success && !has_error)
+    else if(success)
     {
+        m_valid = true;
         // if diff_sim is not empty, broadcast parameters
         auto& diff_sim = m_scene->diff_sim();
         if(diff_sim.parameters().size() > 0)

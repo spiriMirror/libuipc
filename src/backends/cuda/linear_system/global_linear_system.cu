@@ -1465,11 +1465,14 @@ void GlobalLinearSystem::Impl::compute_gradient(ComputeGradientInfo& info)
     }
 
     // assemble gradient only
+    auto diag_dof_counts  = diag_dof_offsets_counts.counts();
+    auto diag_dof_offsets = diag_dof_offsets_counts.offsets();
     for(auto&& [i, diag_subsystem] : enumerate(diag_subsystem_view))
     {
         DiagInfo diag_info{this};
-        diag_info.m_index           = diag_subsystem->m_index;
-        diag_info.m_gradients       = info.m_gradients;
+        diag_info.m_index = diag_subsystem->m_index;
+        diag_info.m_gradients =
+            info.m_gradients.subview(diag_dof_offsets[i], diag_dof_counts[i]);
         diag_info.m_hessians        = TripletMatrixView{};
         diag_info.m_gradient_only   = true;
         diag_info.m_component_flags = info.m_flags;

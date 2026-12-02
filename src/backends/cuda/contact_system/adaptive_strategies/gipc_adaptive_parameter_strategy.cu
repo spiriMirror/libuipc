@@ -106,16 +106,37 @@ class GIPCAdaptiveParameterStrategy : public AdaptiveContactParameterReporter
         auto topo_view  = topos->view();
 
         std::vector<Vector2i> h_adaptive_topos;
-        h_adaptive_topos.reserve(topos->size());
+        h_adaptive_kappa_index.clear();
         h_adaptive_kappa_index.reserve(topos->size());
 
-        // copy if a contact model is adaptive
+        // Mirror GlobalContactManager::_build_contact_tabular:
+        // pairs not explicitly overridden inherit default_model's kappa.
+        const bool default_is_adaptive =
+            scene.contact_tabular().default_model_is_user_set()
+            && !kappa_view.empty() && kappa_view[0] < 0.0;
+        std::vector<uint8_t> is_adaptive(N * N, default_is_adaptive ? 1 : 0);
+
         for(auto [i, topo] : uipc::enumerate(topo_view))
         {
-            if(kappa_view[i] < 0.0)
+            const bool entry_adaptive =
+                (i == 0) ? default_is_adaptive : (kappa_view[i] < 0.0);
+            if(entry_adaptive)
+                h_adaptive_kappa_index.push_back(static_cast<IndexT>(i));
+
+            const SizeT x          = static_cast<SizeT>(topo.x());
+            const SizeT y          = static_cast<SizeT>(topo.y());
+            is_adaptive[x * N + y] = entry_adaptive ? 1 : 0;
+            is_adaptive[y * N + x] = entry_adaptive ? 1 : 0;
+        }
+
+        h_adaptive_topos.reserve(N * (N + 1) / 2);
+        for(SizeT i = 0; i < N; ++i)
+        {
+            for(SizeT j = i; j < N; ++j)
             {
-                h_adaptive_topos.push_back(topo);
-                h_adaptive_kappa_index.push_back(i);
+                if(is_adaptive[i * N + j])
+                    h_adaptive_topos.push_back(
+                        Vector2i{static_cast<IndexT>(i), static_cast<IndexT>(j)});
             }
         }
 

@@ -245,15 +245,27 @@ class FEMMASPreconditioner : public LocalPreconditioner
                 local_parts.assign(pv.begin(), pv.end());
             }
 
-            has_parts        = true;
-            IndexT local_max = 0;
+            bool   geo_has_parts = false;
+            IndexT local_max     = -1;
             for(SizeT v = 0; v < geo_info.vertex_count; v++)
             {
                 IndexT local_pid = local_parts[v];
-                part_ids[geo_info.vertex_offset + v] = local_pid + partition_offset;
-                local_max = std::max(local_max, local_pid);
+                if(local_pid >= 0)
+                {
+                    part_ids[geo_info.vertex_offset + v] = local_pid + partition_offset;
+                    local_max     = std::max(local_max, local_pid);
+                    geo_has_parts = true;
+                }
+                else
+                {
+                    part_ids[geo_info.vertex_offset + v] = -1;
+                }
             }
-            partition_offset += local_max + 1;  // next mesh starts after this mesh's max
+            if(geo_has_parts)
+            {
+                has_parts = true;
+                partition_offset += local_max + 1;  // next mesh starts after this mesh's max
+            }
         }
 
         if(!has_parts)

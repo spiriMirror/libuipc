@@ -315,10 +315,7 @@ namespace
         Float thickness = thicknesses(vI);
         Float d_hat     = d_hats(vI);
 
-        Float D;
-        HalfPlaneD(D, P, hP, hN);
-        D = sqrt(D);
-
+        Float   D     = (P - hP).dot(hN);
         Vector3 GradD = hN;
         d_grad(idx)   = GradD;
 
@@ -367,8 +364,15 @@ namespace
         D = sqrt(D);
 
         Vector12 GradD;
-        distance::point_triangle_distance2_gradient(flag, P, T0, T1, T2, GradD);
-        GradD /= 2 * D;
+        if(D > 0)
+        {
+            distance::point_triangle_distance2_gradient(flag, P, T0, T1, T2, GradD);
+            GradD /= 2 * D;
+        }
+        else
+        {
+            GradD.setZero();
+        }
         d_grad(idx) = GradD;
 
         D -= GradD.segment<3>(0).dot(P);
@@ -430,8 +434,15 @@ namespace
         D = sqrt(D);
 
         Vector12 GradD;
-        distance::edge_edge_distance2_gradient(flag, E0, E1, E2, E3, GradD);
-        GradD /= 2 * D;
+        if(D > 0)
+        {
+            distance::edge_edge_distance2_gradient(flag, E0, E1, E2, E3, GradD);
+            GradD /= 2 * D;
+        }
+        else
+        {
+            GradD.setZero();
+        }
         d_grad(idx) = GradD;
 
         D -= GradD.segment<3>(0).dot(E0);

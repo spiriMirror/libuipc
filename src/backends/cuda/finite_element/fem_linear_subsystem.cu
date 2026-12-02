@@ -317,6 +317,8 @@ FEMLinearSubsystem::~FEMLinearSubsystem()
 {
     if(m_impl.gradients_cleared)
         cudaEventDestroy(m_impl.gradients_cleared);
+    if(m_impl.stream_check_stream)
+        cudaStreamDestroy(m_impl.stream_check_stream);
 }
 
 // ref: https://github.com/spiriMirror/libuipc/issues/271
@@ -593,6 +595,13 @@ namespace
             if(m_stream)
                 CUDA_TOOL_CHECK(cudaStreamBeginCapture(m_stream, cudaStreamCaptureModeRelaxed));
         }
+        ~LegacyStreamCheck()
+        {
+            if(m_stream)
+                (void)passed();
+        }
+        LegacyStreamCheck(const LegacyStreamCheck&)            = delete;
+        LegacyStreamCheck& operator=(const LegacyStreamCheck&) = delete;
         // false: a producer used the legacy stream (its launch did not run)
         bool passed()
         {

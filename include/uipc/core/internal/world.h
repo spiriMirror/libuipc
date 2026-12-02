@@ -39,7 +39,8 @@ class UIPC_CORE_API World final : public std::enable_shared_from_this<World>
     // MUST NOT be a shared_ptr to avoid circular reference
     W<internal::Engine> m_engine;
     S<SanityChecker>    m_sanity_checker;
-    bool                m_valid = true;
+    bool                m_initialized = false;
+    bool                m_valid       = true;
     void                _sanity_check();
 };
 }  // namespace uipc::core::internal
