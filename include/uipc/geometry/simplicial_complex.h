@@ -148,6 +148,9 @@ class UIPC_CORE_API SimplicialComplex : public Geometry
 
     virtual S<IGeometry> do_clone() const override;
 
+    virtual void do_build_from_attribute_collections(span<const std::string> names,
+                                                     span<const AttributeCollection*> collections) override;
+
   private:
     // shortcut to the attribute collections
     S<AttributeCollection> m_vertex_attributes;

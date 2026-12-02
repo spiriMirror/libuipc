@@ -8,7 +8,7 @@ struct GaussEliminationInverse
     template <typename T, int N>
     UIPC_INLINE UIPC_GENERIC Eigen::Matrix<T, N, N> operator()(const Eigen::Matrix<T, N, N>& input)
     {
-        Eigen::Matrix<T, N, N> result;
+        Eigen::Matrix<T, N, N> result = Eigen::Matrix<T, N, N>::Zero();
 
         constexpr auto eps = std::numeric_limits<T>::epsilon();
         constexpr int  dim = N;

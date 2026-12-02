@@ -269,4 +269,24 @@ TEST_CASE("cuda_tool PinnedHostBuffer gathers several read-backs for one synchro
     REQUIRE(host[5] == 4);
     REQUIRE(host[7] == 4);
 }
+
+TEST_CASE("cuda_tool BufferView constructed from offset CBufferView preserves offset",
+          "[cuda][cuda_tool][buffer]")
+{
+    DeviceBuffer<int>        device;
+    const std::array<int, 8> init = {10, 20, 30, 40, 50, 60, 70, 80};
+    device.copy_from(init.data(), init.size());
+
+    auto csub = device.cview().subview(3, 4);
+    REQUIRE(csub.offset() == 3);
+    REQUIRE(csub.size() == 4);
+
+    uipc::backend::cuda_tool::BufferView<int> rw{csub};
+    REQUIRE(rw.data() == csub.data());
+    REQUIRE(rw.size() == 4);
+
+    std::array<int, 4> out{};
+    rw.copy_to(out.data());
+    REQUIRE(out == std::array<int, 4>{40, 50, 60, 70});
+}
 }  // namespace

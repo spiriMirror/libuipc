@@ -1,4 +1,5 @@
 #include <uipc/common/json_eigen.h>
+#include <uipc/common/log.h>
 #include <uipc/common/type_traits.h>
 #include <uipc/common/range.h>
 #include <uipc/common/readable_type_name.h>
@@ -77,6 +78,10 @@ void Attribute<T>::do_reorder(span<const SizeT> O) noexcept
 template <typename T>
 void Attribute<T>::do_copy_from(const IAttribute& other, const AttributeCopy& copy)
 {
+    UIPC_ASSERT_THROW(type_name() == other.type_name(),
+                      "Attribute::copy_from type mismatch: expected '{}', got '{}'.",
+                      type_name(),
+                      other.type_name());
     auto& other_attr = static_cast<const Attribute<T>&>(other);
     copy.template copy<T>(m_values, other_attr.m_values);
 }

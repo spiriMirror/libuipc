@@ -2,10 +2,15 @@
 #include <app/asset_dir.h>
 
 #include <uipc/uipc.h>
+#include <uipc/common/resident_thread.h>
 #include <uipc/constitution/affine_body_constitution.h>
 #include <uipc/backend/visitors/scene_visitor.h>
 #include <uipc/core/i_engine.h>
+#include <atomic>
+#include <chrono>
 #include <fstream>
+#include <stdexcept>
+#include <thread>
 
 namespace
 {
@@ -194,4 +199,123 @@ TEST_CASE("none backend settles pending scene mutations on advance", "[world]")
     REQUIRE(visitor.geometries().empty());
     REQUIRE(visitor.rest_geometries().empty());
     REQUIRE(visitor.pending_destroy_ids().empty());
+}
+
+namespace
+{
+class RecoverableFailingEngine final : public uipc::core::IEngine
+{
+  public:
+    bool        fail_next_advance = false;
+    uipc::SizeT recovered_frame   = 0;
+
+  private:
+    void do_init(uipc::core::internal::World&) override {}
+
+    void do_advance() override
+    {
+        if(fail_next_advance)
+        {
+            fail_next_advance = false;
+            m_status.push_back(uipc::core::EngineStatus::error("simulated advance failure"));
+            return;
+        }
+        ++m_frame;
+    }
+
+    void do_sync() override {}
+    void do_retrieve() override {}
+    bool do_dump() override { return true; }
+
+    bool do_recover(uipc::SizeT aim_frame) override
+    {
+        if(aim_frame > m_frame)
+            return false;
+        m_frame         = aim_frame;
+        recovered_frame = aim_frame;
+        return true;
+    }
+
+    uipc::SizeT get_frame() const override { return m_frame; }
+    uipc::core::EngineStatusCollection& get_status() override
+    {
+        return m_status;
+    }
+    const uipc::core::FeatureCollection& get_features() const override
+    {
+        return m_features;
+    }
+
+    uipc::SizeT                        m_frame = 0;
+    uipc::core::EngineStatusCollection m_status;
+    uipc::core::FeatureCollection      m_features;
+};
+}  // namespace
+
+TEST_CASE("world_recover_after_failed_advance", "[core][engine]")
+{
+    using namespace uipc;
+    using namespace uipc::core;
+
+    auto   backend = uipc::make_shared<RecoverableFailingEngine>();
+    auto   output  = AssetDir::output_path(UIPC_RELATIVE_SOURCE_FILE);
+    Engine engine{"custom", backend, output};
+    World  world{engine};
+
+    auto config                      = Scene::default_config();
+    config["sanity_check"]["enable"] = 0;
+    Scene scene{config};
+    world.init(scene);
+    REQUIRE(world.is_valid());
+
+    world.advance();
+    REQUIRE(world.is_valid());
+    REQUIRE(world.frame() == 1);
+    REQUIRE(world.dump());
+
+    backend->fail_next_advance = true;
+    world.advance();
+    REQUIRE_FALSE(world.is_valid());
+
+    REQUIRE(world.recover(1));
+    REQUIRE(world.is_valid());
+    REQUIRE(world.frame() == 1);
+    REQUIRE(backend->recovered_frame == 1);
+
+    world.advance();
+    REQUIRE(world.is_valid());
+    REQUIRE(world.frame() == 2);
+}
+
+TEST_CASE("resident_thread_ready_state_and_exception_safety", "[core][resident_thread]")
+{
+    uipc::ResidentThread worker;
+    REQUIRE(worker.is_ready());
+
+    std::atomic_bool gate{false};
+    std::atomic_bool ran{false};
+    REQUIRE(worker.post(
+        [&]
+        {
+            while(!gate.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            ran.store(true, std::memory_order_release);
+            throw std::runtime_error("expected worker failure");
+        }));
+
+    // Immediately after post(), the thread must not report ready before task completion.
+    REQUIRE_FALSE(worker.is_ready());
+    gate.store(true, std::memory_order_release);
+
+    while(!worker.is_ready())
+        std::this_thread::yield();
+    REQUIRE(ran.load(std::memory_order_acquire));
+
+    // Worker stays alive after catching an exception and executes subsequent tasks.
+    std::atomic_bool second_ran{false};
+    REQUIRE(
+        worker.post([&] { second_ran.store(true, std::memory_order_release); }));
+    while(!worker.is_ready())
+        std::this_thread::yield();
+    REQUIRE(second_ran.load(std::memory_order_acquire));
 }

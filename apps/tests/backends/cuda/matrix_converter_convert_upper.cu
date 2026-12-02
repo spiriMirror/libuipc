@@ -300,3 +300,30 @@ TEST_CASE("matrix converter convert_upper is bitwise ge2sym then convert on 3x3 
         require_bitwise_equal(actual, convert_reference(host));
     }
 }
+
+TEST_CASE("matrix converter ge2sym on empty matrix does not reuse stale count",
+          "[build_solve_focused][matrix_converter][convert_upper]")
+{
+    MatrixConverter<float, 1> converter;
+
+    cuda_tool::DeviceTripletMatrix<float, 1> non_empty;
+    HostTriplets<float, 1>                   host;
+    host.rows        = 2;
+    host.cols        = 2;
+    host.row_indices = {0, 1, 0};
+    host.col_indices = {0, 0, 1};
+    host.values      = {1.0f, 2.0f, 3.0f};
+    upload(host, non_empty);
+    converter.ge2sym(non_empty);
+    REQUIRE(non_empty.triplet_count() == 2);
+
+    cuda_tool::DeviceTripletMatrix<float, 1> empty_triplet;
+    empty_triplet.resize_discard(2, 2, 0);
+    converter.ge2sym(empty_triplet);
+    REQUIRE(empty_triplet.triplet_count() == 0);
+
+    cuda_tool::DeviceBCOOMatrix<float, 1> empty_bcoo;
+    empty_bcoo.resize_discard(2, 2, 0);
+    converter.ge2sym(empty_bcoo);
+    REQUIRE(empty_bcoo.non_zeros() == 0);
+}

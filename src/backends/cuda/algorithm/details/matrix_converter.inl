@@ -857,6 +857,9 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceBCOOMatrix<T, N>& to)
 {
     using namespace cuda_tool;
 
+    if(to.non_zeros() == 0)
+        return;
+
     // alias to reuse the memory
     auto& counts     = unique_counts;
     auto& block_temp = blocks_sorted;
@@ -912,6 +915,9 @@ template <typename T, int N>
 void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceTripletMatrix<T, N>& to)
 {
     using namespace cuda_tool;
+
+    if(to.triplet_count() == 0)
+        return;
 
     // alias to reuse the memory
     auto& counts     = unique_counts;
