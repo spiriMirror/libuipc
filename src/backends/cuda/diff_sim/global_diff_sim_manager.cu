@@ -208,7 +208,7 @@ void GlobalDiffSimManager::Impl::assemble(SizeT frame)
         auto triplet_count = diff_parm_triplet_offset_count.total_count();
 
         local_triplet_pGpP.reshape(M / 3, N);
-        local_triplet_pGpP.resize_triplets(triplet_count);
+        local_triplet_pGpP.resize_triplets_discard(triplet_count);
         initialize_derivative_records(local_triplet_pGpP);
 
         for(auto&& R : diff_parm_reporter_view)
@@ -244,7 +244,7 @@ void GlobalDiffSimManager::Impl::assemble(SizeT frame)
         auto triplet_count = diff_dof_triplet_offset_count.total_count();
 
         local_triplet_H.reshape(N / 3, N / 3);
-        local_triplet_H.resize_triplets(triplet_count);
+        local_triplet_H.resize_triplets_discard(triplet_count);
         initialize_derivative_records(local_triplet_H);
 
         for(auto&& R : diff_dof_reporter_view)

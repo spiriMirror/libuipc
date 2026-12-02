@@ -197,21 +197,13 @@ class GlobalDiffContactManager : public SimSystem
         template <typename T>
         void loose_resize(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
         {
-            if(size > buffer.capacity())
-            {
-                buffer.reserve(size * reserve_ratio);
-            }
-            buffer.resize(size);
+            buffer.resize_discard(size);
         }
 
         template <int M, int N>
         void loose_resize_entries(cuda_tool::DeviceTripletMatrix<Float, M, N>& m, SizeT size)
         {
-            if(size > m.triplet_capacity())
-            {
-                m.reserve_triplets(size * reserve_ratio);
-            }
-            m.resize_triplets(size);
+            m.resize_triplets_discard(size);
         }
     };
 

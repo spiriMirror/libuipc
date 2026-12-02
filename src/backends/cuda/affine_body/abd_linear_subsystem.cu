@@ -605,6 +605,156 @@ namespace
         }
     }
 
+    // One CUDA block owns one (ordered body pair, 3x3 subblock) when
+    // pair_count is small and entries per pair are large, spreading FP64 work
+    // across 16 * pair_count SMs with deterministic, atomic-free reduction.
+    constexpr int ABDDyTopoBlockThreads = 128;
+    constexpr int ABDDyTopoBlockWarps   = ABDDyTopoBlockThreads / 32;
+
+    __global__ void __launch_bounds__(ABDDyTopoBlockThreads)
+        abd_linear_subsystem_aggregate_dytopo_body_pair_blocks_kernel(
+            cuda_tool::CTripletMatrixView<Float, 3, 3> dytopo_effect_hessian,
+            cuda_tool::TripletMatrixView<Float, 3>     dst,
+            cuda_tool::CBufferView<IndexT>             sorted_receiver_indices,
+            cuda_tool::CBufferView<std::uint64_t>      unique_body_pair_keys,
+            cuda_tool::CBufferView<int>                body_pair_counts,
+            cuda_tool::CBufferView<int>                body_pair_offsets,
+            cuda_tool::CBufferView<int>                body_pair_block_offsets,
+            cuda_tool::CBufferView<IndexT>             v2b,
+            cuda_tool::CBufferView<ABDJacobi>          Js,
+            cuda_tool::CBufferView<IndexT>             is_fixed,
+            cuda_tool::BufferView<Matrix12x12>         diag_hessian,
+            IndexT                                     vertex_offset,
+            int                                        body_pair_col_bits,
+            int                                        pair_count)
+    {
+        constexpr int warp_size = 32;
+
+        const int pair_index  = blockIdx.x >> 4;
+        const int block_index = blockIdx.x & 15;
+        if(pair_index >= pair_count)
+            return;
+
+        const int warp_index = threadIdx.x / warp_size;
+        const int lane_index = threadIdx.x & (warp_size - 1);
+
+        const auto pair_key  = unique_body_pair_keys(pair_index);
+        const auto left      = body_pair_left(pair_key, body_pair_col_bits);
+        const auto right     = body_pair_right(pair_key, body_pair_col_bits);
+        const int  block_i   = block_index >> 2;
+        const int  block_j   = block_index & 3;
+        const bool same_body = left == right;
+        const bool has_fixed = is_fixed(left) || is_fixed(right);
+
+        Matrix3x3 sum = Matrix3x3::Zero();
+        if(!has_fixed)
+        {
+            const int pair_offset = body_pair_offsets(pair_index);
+            const int pair_size   = body_pair_counts(pair_index);
+            for(int k = threadIdx.x; k < pair_size; k += ABDDyTopoBlockThreads)
+            {
+                const auto receiver_index = sorted_receiver_indices(pair_offset + k);
+                const auto& [g_i, g_j, H3x3] = dytopo_effect_hessian(receiver_index);
+
+                const auto i      = g_i - vertex_offset;
+                const auto j      = g_j - vertex_offset;
+                const auto body_i = v2b(i);
+                const auto body_j = v2b(j);
+                Matrix3x3  block;
+
+                if(body_i < body_j)
+                {
+                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j);
+                }
+                else if(body_i > body_j)
+                {
+                    block = ABDJacobi::JT_H_J_block(
+                        Js(j).T(), H3x3.transpose(), Js(i), block_i, block_j);
+                }
+                else if(i != j)
+                {
+                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j)
+                            + ABDJacobi::JT_H_J_block(
+                                Js(j).T(), H3x3.transpose(), Js(i), block_i, block_j);
+                }
+                else
+                {
+                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j);
+                }
+                sum += block;
+            }
+
+#pragma unroll
+            for(int delta = warp_size / 2; delta > 0; delta /= 2)
+            {
+#pragma unroll
+                for(int row = 0; row < 3; ++row)
+                {
+#pragma unroll
+                    for(int col = 0; col < 3; ++col)
+                    {
+                        sum(row, col) +=
+                            __shfl_down_sync(0xFFFFFFFFu, sum(row, col), delta);
+                    }
+                }
+            }
+
+            __shared__ Float warp_sums[ABDDyTopoBlockWarps][9];
+            if(lane_index == 0)
+            {
+#pragma unroll
+                for(int row = 0; row < 3; ++row)
+#pragma unroll
+                    for(int col = 0; col < 3; ++col)
+                        warp_sums[warp_index][row * 3 + col] = sum(row, col);
+            }
+            __syncthreads();
+
+            if(threadIdx.x == 0)
+            {
+#pragma unroll
+                for(int w = 1; w < ABDDyTopoBlockWarps; ++w)
+#pragma unroll
+                    for(int row = 0; row < 3; ++row)
+#pragma unroll
+                        for(int col = 0; col < 3; ++col)
+                            sum(row, col) += warp_sums[w][row * 3 + col];
+            }
+        }
+
+        if(threadIdx.x != 0)
+            return;
+
+        if(same_body)
+        {
+            if(!has_fixed)
+            {
+#pragma unroll
+                for(int row = 0; row < 3; ++row)
+                {
+#pragma unroll
+                    for(int col = 0; col < 3; ++col)
+                    {
+                        diag_hessian(left)(3 * block_i + row, 3 * block_j + col) +=
+                            sum(row, col);
+                    }
+                }
+            }
+
+            if(block_i > block_j)
+                return;
+
+            const int output_index = body_pair_block_offsets(pair_index)
+                                     + same_body_upper_block_slot(block_i, block_j);
+            dst(output_index).write(left * 4 + block_i, right * 4 + block_j, sum);
+        }
+        else
+        {
+            const int output_index = body_pair_block_offsets(pair_index) + block_index;
+            dst(output_index).write(left * 4 + block_i, right * 4 + block_j, sum);
+        }
+    }
+
     __global__ void abd_linear_subsystem_retrieve_solution_kernel(
         cuda_tool::BufferView<Vector12> dq, cuda_tool::CDenseVectorView<Float> x, int n)
     {
@@ -1268,24 +1418,48 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_effect(IndexT& offset,
     {
         // Half Contact Hessian
         // ref: https://github.com/spiriMirror/libuipc/issues/272
-        constexpr int block_dim = 16 * 32;
         const int pair_count = static_cast<int>(dytopo_unique_body_pair_count);
         if(pair_count > 0)
-            abd_linear_subsystem_aggregate_dytopo_body_pairs_kernel<<<pair_count, block_dim, 0, stream>>>(
-                dytopo_effect_receiver->hessians(),
-                dytopo_effect_H3x3,
-                dytopo_receiver_indices.cview(),
-                dytopo_unique_body_pair_keys.cview(),
-                dytopo_body_pair_counts.cview(),
-                dytopo_body_pair_offsets.cview(),
-                dytopo_body_pair_block_offsets.cview(),
-                abd().vertex_id_to_body_id.cview(),
-                abd().vertex_id_to_J.cview(),
-                abd().body_id_to_is_fixed.cview(),
-                diag_hessian.view(),
-                vertex_offset,
-                dytopo_body_pair_col_bits,
-                pair_count);
+        {
+            if(pair_count <= 32
+               && dytopo_effect_hessian_count >= static_cast<SizeT>(pair_count) * 64)
+            {
+                abd_linear_subsystem_aggregate_dytopo_body_pair_blocks_kernel<<<pair_count * 16, ABDDyTopoBlockThreads, 0, stream>>>(
+                    dytopo_effect_receiver->hessians(),
+                    dytopo_effect_H3x3,
+                    dytopo_receiver_indices.cview(),
+                    dytopo_unique_body_pair_keys.cview(),
+                    dytopo_body_pair_counts.cview(),
+                    dytopo_body_pair_offsets.cview(),
+                    dytopo_body_pair_block_offsets.cview(),
+                    abd().vertex_id_to_body_id.cview(),
+                    abd().vertex_id_to_J.cview(),
+                    abd().body_id_to_is_fixed.cview(),
+                    diag_hessian.view(),
+                    vertex_offset,
+                    dytopo_body_pair_col_bits,
+                    pair_count);
+            }
+            else
+            {
+                constexpr int block_dim = 16 * 32;
+                abd_linear_subsystem_aggregate_dytopo_body_pairs_kernel<<<pair_count, block_dim, 0, stream>>>(
+                    dytopo_effect_receiver->hessians(),
+                    dytopo_effect_H3x3,
+                    dytopo_receiver_indices.cview(),
+                    dytopo_unique_body_pair_keys.cview(),
+                    dytopo_body_pair_counts.cview(),
+                    dytopo_body_pair_offsets.cview(),
+                    dytopo_body_pair_block_offsets.cview(),
+                    abd().vertex_id_to_body_id.cview(),
+                    abd().vertex_id_to_J.cview(),
+                    abd().body_id_to_is_fixed.cview(),
+                    diag_hessian.view(),
+                    vertex_offset,
+                    dytopo_body_pair_col_bits,
+                    pair_count);
+            }
+        }
     }
 
     offset += H3x3_count;

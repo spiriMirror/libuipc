@@ -48,12 +48,12 @@ q:
     /* Sub Exprs */
     /* Simplified Expr */
     R = kappa
-        * (2 * std::pow(q(10) * q(4) + q(11) * q(5) + q(3) * q(9), 2)
-           + 2 * std::pow(q(10) * q(7) + q(11) * q(8) + q(6) * q(9), 2)
-           + 2 * std::pow(q(3) * q(6) + q(4) * q(7) + q(5) * q(8), 2)
-           + std::pow(std::pow(q(10), 2) + std::pow(q(11), 2) + std::pow(q(9), 2) - 1, 2)
-           + std::pow(std::pow(q(3), 2) + std::pow(q(4), 2) + std::pow(q(5), 2) - 1, 2)
-           + std::pow(std::pow(q(6), 2) + std::pow(q(7), 2) + std::pow(q(8), 2) - 1, 2));
+        * (2 * uipc::backend::cuda::sym_math::sq(q(10) * q(4) + q(11) * q(5) + q(3) * q(9))
+           + 2 * uipc::backend::cuda::sym_math::sq(q(10) * q(7) + q(11) * q(8) + q(6) * q(9))
+           + 2 * uipc::backend::cuda::sym_math::sq(q(3) * q(6) + q(4) * q(7) + q(5) * q(8))
+           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(10)) + uipc::backend::cuda::sym_math::sq(q(11)) + uipc::backend::cuda::sym_math::sq(q(9)) - 1)
+           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(3)) + uipc::backend::cuda::sym_math::sq(q(4)) + uipc::backend::cuda::sym_math::sq(q(5)) - 1)
+           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(6)) + uipc::backend::cuda::sym_math::sq(q(7)) + uipc::backend::cuda::sym_math::sq(q(8)) - 1));
 }
 template <typename T>
 __host__ __device__ void dEdq(Eigen::Vector<T, 9>&        R,
@@ -80,10 +80,10 @@ q:
     /* Sub Exprs */
     auto x0 = 4 * q(3) * q(6) + 4 * q(4) * q(7) + 4 * q(5) * q(8);
     auto x1 = 4 * q(10) * q(4) + 4 * q(11) * q(5) + 4 * q(3) * q(9);
-    auto x2 = 4 * std::pow(q(3), 2) + 4 * std::pow(q(4), 2) + 4 * std::pow(q(5), 2) - 4;
+    auto x2 = 4 * uipc::backend::cuda::sym_math::sq(q(3)) + 4 * uipc::backend::cuda::sym_math::sq(q(4)) + 4 * uipc::backend::cuda::sym_math::sq(q(5)) - 4;
     auto x3 = 4 * q(10) * q(7) + 4 * q(11) * q(8) + 4 * q(6) * q(9);
-    auto x4 = 4 * std::pow(q(6), 2) + 4 * std::pow(q(7), 2) + 4 * std::pow(q(8), 2) - 4;
-    auto x5 = 4 * std::pow(q(10), 2) + 4 * std::pow(q(11), 2) + 4 * std::pow(q(9), 2) - 4;
+    auto x4 = 4 * uipc::backend::cuda::sym_math::sq(q(6)) + 4 * uipc::backend::cuda::sym_math::sq(q(7)) + 4 * uipc::backend::cuda::sym_math::sq(q(8)) - 4;
+    auto x5 = 4 * uipc::backend::cuda::sym_math::sq(q(10)) + 4 * uipc::backend::cuda::sym_math::sq(q(11)) + 4 * uipc::backend::cuda::sym_math::sq(q(9)) - 4;
     /* Simplified Expr */
     R(0) = kappa * (q(3) * x2 + q(6) * x0 + q(9) * x1);
     R(1) = kappa * (q(10) * x1 + q(4) * x2 + q(7) * x0);
@@ -116,15 +116,15 @@ q:
     -> Matrix([[q(0)], [q(1)], [q(2)], [q(3)], [q(4)], [q(5)], [q(6)], [q(7)], [q(8)], [q(9)], [q(10)], [q(11)]])
 *****************************************************************************************************************************/
     /* Sub Exprs */
-    auto x0  = std::pow(q(3), 2);
-    auto x1  = std::pow(q(4), 2);
+    auto x0  = uipc::backend::cuda::sym_math::sq(q(3));
+    auto x1  = uipc::backend::cuda::sym_math::sq(q(4));
     auto x2  = 4 * x1;
-    auto x3  = std::pow(q(6), 2);
+    auto x3  = uipc::backend::cuda::sym_math::sq(q(6));
     auto x4  = 4 * x3;
     auto x5  = x2 + x4;
-    auto x6  = std::pow(q(9), 2);
+    auto x6  = uipc::backend::cuda::sym_math::sq(q(9));
     auto x7  = 4 * x6;
-    auto x8  = std::pow(q(5), 2);
+    auto x8  = uipc::backend::cuda::sym_math::sq(q(5));
     auto x9  = 4 * x8 - 4;
     auto x10 = x7 + x9;
     auto x11 = 4 * q(9);
@@ -150,10 +150,10 @@ q:
     auto x31 = kappa * x11;
     auto x32 = q(4) * x31;
     auto x33 = q(5) * x31;
-    auto x34 = std::pow(q(10), 2);
+    auto x34 = uipc::backend::cuda::sym_math::sq(q(10));
     auto x35 = 4 * x34;
     auto x36 = 4 * x0;
-    auto x37 = std::pow(q(7), 2);
+    auto x37 = uipc::backend::cuda::sym_math::sq(q(7));
     auto x38 = 4 * x37;
     auto x39 = x36 + x38;
     auto x40 = 4 * q(10);
@@ -173,10 +173,10 @@ q:
     auto x54 = q(3) * x11;
     auto x55 = kappa * (q(10) * x42 + x29 + x54);
     auto x56 = kappa * q(10) * x22;
-    auto x57 = std::pow(q(8), 2);
+    auto x57 = uipc::backend::cuda::sym_math::sq(q(8));
     auto x58 = 4 * x57;
     auto x59 = x58 - 4;
-    auto x60 = std::pow(q(11), 2);
+    auto x60 = uipc::backend::cuda::sym_math::sq(q(11));
     auto x61 = 4 * x60;
     auto x62 = x36 + x61;
     auto x63 = x43 * x52;

@@ -754,7 +754,7 @@ void AffineBodyDynamics::Impl::_download_geometry_to_host()
 
     async_copy(body_id_to_q, span{h_body_id_to_q});
 
-    cuda_tool::debug_sync_all();
+    cuda_tool::BufferLaunch().wait();
 }
 
 void AffineBodyDynamics::Impl::write_scene(WorldVisitor& world)

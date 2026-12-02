@@ -62,6 +62,30 @@ TEST_CASE("cuda_tool DeviceVector growth policies", "[cuda][cuda_tool][buffer]")
         REQUIRE(host == std::vector<int>(5, 9));
     }
 
+    SECTION("resize grows geometrically after initial allocation")
+    {
+        DeviceBuffer<int> values;
+        values.resize(4, 1);
+        REQUIRE(values.capacity() == 4);
+
+        values.resize(5, 2);
+        REQUIRE(values.size() == 5);
+        REQUIRE(values.capacity() > 5);
+
+        const auto cap = values.capacity();
+        auto*      ptr = values.data();
+        values.resize(cap);
+        REQUIRE(values.data() == ptr);
+        REQUIRE(values.capacity() == cap);
+
+        std::vector<int> host;
+        values.copy_to(host);
+        REQUIRE(host[0] == 1);
+        REQUIRE(host[3] == 1);
+        REQUIRE(host[4] == 2);
+        REQUIRE(host[5] == 0);
+    }
+
     SECTION("discard resize grows from the latest requirement")
     {
         DeviceBuffer<int> values;

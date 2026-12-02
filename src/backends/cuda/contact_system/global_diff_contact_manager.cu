@@ -385,7 +385,7 @@ void GlobalDiffContactManager::Impl::assemble_diff_dof()
     diff_dof_reporter_offsets_counts.scan();
     auto total_count = diff_dof_reporter_offsets_counts.total_count();
     auto N           = global_vertex_manager->positions().size();
-    triplet_H.resize(N, N, total_count);
+    triplet_H.resize_discard(N, N, total_count);
     initialize_derivative_records(triplet_H);
 
     // 3) Assemble
@@ -427,7 +427,7 @@ void GlobalDiffContactManager::Impl::assemble_diff_parm()
     diff_parm_reporter_offsets_counts.scan();
     auto total_count = diff_parm_reporter_offsets_counts.total_count();
     auto N           = global_vertex_manager->positions().size();
-    triplet_pGpP.resize(N, global_diff_sim_manager->parameters().size(), total_count);
+    triplet_pGpP.resize_discard(N, global_diff_sim_manager->parameters().size(), total_count);
     initialize_derivative_records(triplet_pGpP);
 
     // 3) Assemble
@@ -460,9 +460,10 @@ void GlobalDiffContactManager::Impl::distribute_diff_dof()
         const auto N = bcoo_H.triplet_count();
 
         auto& dstH = classified_H[i];
+        dstH.clear();
         dstH.reshape(vertex_count, vertex_count);
 
-        if(!info.is_empty())
+        if(N > 0 && !info.is_empty())
         {
             // +1 for calculate the total count
             loose_resize(selected_hessian, N + 1);

@@ -28,7 +28,7 @@ N:
 *****************************************************************************************************************************/
 /* Sub Exprs */
 /* Simplified Expr */
-R = std::pow(N(0)*(-P(0) + x(0)) + N(1)*(-P(1) + x(1)) + N(2)*(-P(2) + x(2)), 2);
+R = uipc::backend::cuda::sym_math::sq(N(0)*(-P(0) + x(0)) + N(1)*(-P(1) + x(1)) + N(2)*(-P(2) + x(2)));
 }
 template <typename T>
 __host__ __device__ void dHalfPlaneDdx(Eigen::Vector<T,3>& R, const Eigen::Vector<T,3>& x, const Eigen::Vector<T,3>& P, const Eigen::Vector<T,3>& N)
@@ -89,15 +89,15 @@ auto x1 = N(1)*x0;
 auto x2 = N(2)*x0;
 auto x3 = 2*N(1)*N(2);
 /* Simplified Expr */
-R(0,0) = 2*std::pow(N(0), 2);
+R(0,0) = 2*uipc::backend::cuda::sym_math::sq(N(0));
 R(0,1) = x1;
 R(0,2) = x2;
 R(1,0) = x1;
-R(1,1) = 2*std::pow(N(1), 2);
+R(1,1) = 2*uipc::backend::cuda::sym_math::sq(N(1));
 R(1,2) = x3;
 R(2,0) = x2;
 R(2,1) = x3;
-R(2,2) = 2*std::pow(N(2), 2);
+R(2,2) = 2*uipc::backend::cuda::sym_math::sq(N(2));
 }
 template <typename T>
 __host__ __device__ void TR(Eigen::Vector<T,2>& R, const Eigen::Vector<T,3>& x, const Eigen::Vector<T,3>& x_prev, const Eigen::Vector<T,3>& e1, const Eigen::Vector<T,3>& e2)

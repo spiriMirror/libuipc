@@ -5,6 +5,7 @@
 #include <utils/codim_thickness.h>
 #include <utils/primitive_d_hat.h>
 #include <utils/distance/distance_flagged.h>
+#include <utils/sym_pow.h>
 #include <contact_system/contact_models/sym/vertex_half_plane_distance.inl>
 #include <pipeline/al_ipc_pipeline_flag.h>
 #include <uipc/common/log.h>

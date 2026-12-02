@@ -224,7 +224,6 @@ class DeviceDenseVector
     void copy_to(T* host, cudaStream_t s = default_stream()) const
     {
         m_values.copy_to(host, s);
-        CUDA_TOOL_CHECK(cudaStreamSynchronize(s));
     }
     template <typename Alloc>
     void copy_to(std::vector<T, Alloc>& host, cudaStream_t s = default_stream()) const
