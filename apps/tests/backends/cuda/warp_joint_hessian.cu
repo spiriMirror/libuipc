@@ -23,6 +23,7 @@
 #include "long_double_reference.h"
 #include "eigen_reference.h"
 #include <utils/warp_joint_hessian.h>
+#include <cuda_tool/cuda_tool.h>
 #include <cuda_tool/stream.h>
 #include <affine_body/constitutions/affine_body_revolute_joint_function.h>
 #include <affine_body/constraints/external_articulation_constraint_function.h>
@@ -972,4 +973,108 @@ TEST_CASE("lane-parallel prismatic J01^T H J01 matches the generated maps", "[wa
         INFO("map " << map << ": max diff " << diff << " of max " << scale);
         CHECK(diff <= 1e-13 * scale);
     }
+}
+
+namespace
+{
+__global__ void warp_write_full_block2_upper_test_kernel(
+    uipc::backend::cuda_tool::TripletMatrixView<Float, 12> hessians,
+    const Float*                                           H01,
+    const Float*                                           H10,
+    Vector2i                                               bodies0,
+    Vector2i                                               bodies1)
+{
+    __shared__ Float H_s[24 * 24];
+    const int        lane = threadIdx.x;
+    const Float*     src  = blockIdx.x == 0 ? H01 : H10;
+    for(int e = lane; e < 576; e += 32)
+        H_s[e] = src[e];
+    __syncwarp();
+
+    if(blockIdx.x == 0)
+        warp_write_full_block2_upper(hessians, 0, bodies0, bodies1, H_s, lane);
+    else
+        warp_write_full_block2_upper(hessians, 4, bodies1, bodies0, H_s, lane);
+}
+}  // namespace
+
+TEST_CASE("warp_write_full_block2_upper preserves shared-link diagonal for cross-joint pairs", "[warp_spd]")
+{
+    using Vector24 = Eigen::Matrix<Float, 24, 1>;
+    using Matrix24 = Eigen::Matrix<Float, 24, 24>;
+    using Matrix36 = Eigen::Matrix<Float, 36, 36>;
+    using Matrix12 = Eigen::Matrix<Float, 12, 12>;
+
+    std::mt19937_64                       gen(0x7a5d3333ULL);
+    std::uniform_real_distribution<Float> u(-1.0, 1.0);
+    Vector24                              g0, g1;
+    for(int i = 0; i < 24; ++i)
+    {
+        g0(i) = u(gen);
+        g1(i) = u(gen);
+    }
+    const Float    m01 = 2.5;
+    const Matrix24 H01 = m01 * g0 * g1.transpose();
+    const Matrix24 H10 = m01 * g1 * g0.transpose();
+
+    // Two joints in a 3-body chain: joint 0 joins (0, 1), joint 1 joins (1, 2).
+    const Vector2i bodies0{0, 1};
+    const Vector2i bodies1{1, 2};
+
+    Matrix36 ref = Matrix36::Zero();
+    auto scatter_full = [&](const Vector2i& r_b, const Vector2i& c_b, const Matrix24& H)
+    {
+        for(int ii = 0; ii < 2; ++ii)
+            for(int jj = 0; jj < 2; ++jj)
+                ref.block<12, 12>(12 * r_b(ii), 12 * c_b(jj)) +=
+                    H.block<12, 12>(12 * ii, 12 * jj);
+    };
+    scatter_full(bodies0, bodies1, H01);
+    scatter_full(bodies1, bodies0, H10);
+
+    uipc::backend::cuda_tool::DeviceTripletMatrix<Float, 12> d_hess;
+    d_hess.resize_discard(3, 3, 8);
+    Float *d_h01 = nullptr, *d_h10 = nullptr;
+    CUDA_TOOL_CHECK(cudaMalloc(&d_h01, 576 * sizeof(Float)));
+    CUDA_TOOL_CHECK(cudaMalloc(&d_h10, 576 * sizeof(Float)));
+    CUDA_TOOL_CHECK(cudaMemcpy(d_h01, H01.data(), 576 * sizeof(Float), cudaMemcpyHostToDevice));
+    CUDA_TOOL_CHECK(cudaMemcpy(d_h10, H10.data(), 576 * sizeof(Float), cudaMemcpyHostToDevice));
+
+    warp_write_full_block2_upper_test_kernel<<<2, JointWarpSize>>>(
+        d_hess.view(), d_h01, d_h10, bodies0, bodies1);
+    CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+    std::vector<int>      rows(8), cols(8);
+    std::vector<Matrix12> vals(8);
+    d_hess.row_indices().copy_to(rows.data());
+    d_hess.col_indices().copy_to(cols.data());
+    d_hess.values().copy_to(vals.data());
+    cudaFree(d_h01);
+    cudaFree(d_h10);
+
+    Matrix36 assembled_upper = Matrix36::Zero();
+    for(int t = 0; t < 8; ++t)
+    {
+        REQUIRE(rows[t] >= 0);
+        REQUIRE(cols[t] < 3);
+        REQUIRE(rows[t] <= cols[t]);
+        assembled_upper.block<12, 12>(12 * rows[t], 12 * cols[t]) += vals[t];
+    }
+
+    for(int bi = 0; bi < 3; ++bi)
+    {
+        for(int bj = bi; bj < 3; ++bj)
+        {
+            const Matrix12 got = assembled_upper.block<12, 12>(12 * bi, 12 * bj);
+            const Matrix12 exp = ref.block<12, 12>(12 * bi, 12 * bj);
+            REQUIRE((got - exp).cwiseAbs().maxCoeff() <= 1e-13);
+        }
+    }
+    // Shared link (1, 1) must be strictly nonzero and symmetric.
+    REQUIRE(assembled_upper.block<12, 12>(12, 12).norm() > 1e-3);
+    REQUIRE((assembled_upper.block<12, 12>(12, 12)
+             - assembled_upper.block<12, 12>(12, 12).transpose())
+                .cwiseAbs()
+                .maxCoeff()
+            <= 1e-13);
 }

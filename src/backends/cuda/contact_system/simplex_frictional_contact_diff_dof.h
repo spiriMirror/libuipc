@@ -40,6 +40,7 @@ class SimplexFrictionalContactDiffDof : public ContactDiffDofReporter
         cuda_tool::CBufferView<Vector3>        rest_positions() const;
         cuda_tool::CBufferView<Float>          thicknesses() const;
         cuda_tool::CBufferView<IndexT>         contact_element_ids() const;
+        cuda_tool::CBufferView<Float>          d_hats() const;
         Float                                  d_hat() const;
         Float                                  dt() const;
         Float                                  eps_velocity() const;

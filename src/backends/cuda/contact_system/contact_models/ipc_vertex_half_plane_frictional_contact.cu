@@ -56,7 +56,7 @@ namespace
         Capture7  half_plane_Ps,
         Capture8  half_plane_Ns,
         Capture9  DiffDof,
-        Capture10 d_hat,
+        Capture10 d_hats,
         Capture11 dt,
         Capture12 eps_vh)
     {
@@ -66,8 +66,9 @@ namespace
 
         Vector2i PH = PHs(I);
 
-        IndexT vI = PH(0);
-        IndexT HI = PH(1);
+        IndexT      vI    = PH(0);
+        const Float d_hat = d_hats(vI);
+        IndexT      HI    = PH(1);
 
         Vector3 plane_pos    = half_plane_Ps(HI);
         Vector3 plane_normal = half_plane_Ns(HI);
@@ -436,7 +437,7 @@ class IPCVertexHalfPlaneFrictionalContactDiffDof final : public VertexHalfPlaneF
                     std::decay_t<decltype(half_plane_positions.viewer())>,
                     std::decay_t<decltype(half_plane_normals.viewer())>,
                     std::decay_t<decltype(info.H().viewer())>,
-                    std::decay_t<decltype(info.d_hat())>,
+                    std::decay_t<decltype(info.d_hats())>,
                     std::decay_t<decltype(info.dt())>,
                     std::decay_t<decltype(eps_vh)>>;
                 kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
@@ -451,7 +452,7 @@ class IPCVertexHalfPlaneFrictionalContactDiffDof final : public VertexHalfPlaneF
                     half_plane_positions.viewer(),
                     half_plane_normals.viewer(),
                     info.H().viewer(),
-                    info.d_hat(),
+                    info.d_hats(),
                     info.dt(),
                     eps_vh);
             }

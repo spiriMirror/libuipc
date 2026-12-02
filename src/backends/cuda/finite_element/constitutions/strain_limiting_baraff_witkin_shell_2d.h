@@ -324,7 +324,7 @@ namespace sym::strainlimiting_baraff_witkin_shell_2d
             T            = Float{0.5} * (T + signI6 * H);
             auto  Tq     = T * q0;
             Float normTq = Tq.squaredNorm();
-            H_shear      = fabs(I6) * (T - (Tq * Tq.transpose()) / normTq)
+            H_shear = fabs(I6) * (normTq > Float(0) ? (T - (Tq * Tq.transpose()) / normTq) : T)
                       + lambda0 * (q0 * q0.transpose());
             H_shear *= 2;
         }

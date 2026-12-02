@@ -15,6 +15,7 @@ namespace
     __global__ void external_force_parameter_products(
         cuda_tool::CBufferView<IndexT>            active,
         cuda_tool::CBufferView<Vector<IndexT, N>> bindings,
+        cuda_tool::CBufferView<IndexT>            skip_kinetic,
         cuda_tool::CDenseVectorView<Float>        adjoint,
         cuda_tool::BufferView<Float>              gradient,
         IndexT                                    offset,
@@ -24,7 +25,9 @@ namespace
         if(i >= active.size())
             return;
         const auto entity = active(i);
-        const auto ids    = bindings(entity);
+        if(skip_kinetic.size() > 0 && skip_kinetic(entity))
+            return;
+        const auto ids = bindings(entity);
         // The inertia metric cancels the inverse mass in the predictor:
         // partial g / partial applied force = -dt^2 I on the free DoFs.
         for(int axis = 0; axis < N; ++axis)
@@ -122,10 +125,14 @@ class ExternalForceAdjoint final : public AdjointMethodReplayer
         const auto active = m_active.at(info.frame);
         if(!active.size())
             return;
+        cuda_tool::CBufferView<IndexT> skip_kinetic;
+        if constexpr(Affine)
+            skip_kinetic = m_model->body_external_kinetic();
         auto k = external_force_parameter_products<N>;
         k<<<cuda_tool::best_grid_dim(active.size(), k), cuda_tool::best_block_dim(k)>>>(
             active,
             m_indices.cview(),
+            skip_kinetic,
             info.adjoint,
             info.parameter_gradient,
             m_model->dof_offset(info.frame),

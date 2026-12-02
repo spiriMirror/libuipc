@@ -1,6 +1,7 @@
 #include <contact_system/al_contact_function.h>
 #include <contact_system/al_simplex_frictional_contact.h>
 #include <contact_system/contact_models/codim_ipc_simplex_frictional_contact_function.h>
+#include <pipeline/al_ipc_pipeline_flag.h>
 #include <utils/matrix_assembler.h>
 #include <uipc/common/log.h>
 
@@ -98,7 +99,8 @@ namespace
                                           cuda_tool::CBufferView<Vector3> prev_x,
                                           cuda_tool::DoubletVectorView<Float, 3> Gs,
                                           cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                          int n)
+                                          bool gradient_only,
+                                          int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -134,6 +136,9 @@ namespace
         DoubletVectorAssembler DVA{Gs};
         DVA.segment<4>(idx * 4).write(PT, G);
 
+        if(gradient_only)
+            return;
+
         TripletMatrixAssembler TMA{Hs};
         TMA.half_block<4>(idx * 10).write(PT, H);
     }
@@ -149,7 +154,8 @@ namespace
                                           cuda_tool::CBufferView<Vector3> prev_x,
                                           cuda_tool::DoubletVectorView<Float, 3> Gs,
                                           cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                          int n)
+                                          bool gradient_only,
+                                          int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -197,6 +203,9 @@ namespace
             DoubletVectorAssembler DVA{Gs};
             DVA.segment<4>(idx * 4).write(EE, G);
 
+            if(gradient_only)
+                return;
+
             TripletMatrixAssembler TMA{Hs};
             TMA.half_block<4>(idx * 10).write(EE, H);
         }
@@ -205,12 +214,21 @@ namespace
 
 void ALSimplexFrictionalContact::do_build(ContactReporter::BuildInfo& info)
 {
+    require<ALIPCPipelineFlag>();
+
+    auto& config      = world().scene().config();
+    auto  enable_attr = config.find<IndexT>("contact/friction/enable");
+    if(enable_attr && !enable_attr->view()[0])
+    {
+        throw SimSystemException("Frictional contact is disabled");
+    }
+
     m_impl.global_contact_manager = require<GlobalContactManager>();
     m_impl.global_vertex_manager  = require<GlobalVertexManager>();
     m_impl.global_surf_manager    = require<GlobalSimplicialSurfaceManager>();
     m_impl.global_active_set_manager = require<GlobalActiveSetManager>();
 
-    m_impl.dt_attr = world().scene().config().find<Float>("dt");
+    m_impl.dt_attr = config.find<Float>("dt");
     UIPC_ASSERT(m_impl.dt_attr, "Scene config must have a 'dt' attribute.");
 }
 
@@ -243,7 +261,9 @@ void ALSimplexFrictionalContact::do_report_gradient_hessian_extent(
     info.gradient_count(
         4 * (active_set->PTs_friction().size() + active_set->EEs_friction().size()));
     info.hessian_count(
-        10 * (active_set->PTs_friction().size() + active_set->EEs_friction().size()));
+        info.gradient_only() ?
+            0 :
+            10 * (active_set->PTs_friction().size() + active_set->EEs_friction().size()));
 }
 
 void ALSimplexFrictionalContact::Impl::do_compute_energy(GlobalContactManager::EnergyInfo& info)
@@ -307,8 +327,13 @@ void ALSimplexFrictionalContact::Impl::do_assemble(GlobalContactManager::Gradien
     auto EE_size = active_set->EEs_friction().size();
     auto PT_grad = info.gradients().subview(0, PT_size * 4);
     auto EE_grad = info.gradients().subview(PT_size * 4, EE_size * 4);
-    auto PT_hess = info.hessians().subview(0, PT_size * 10);
-    auto EE_hess = info.hessians().subview(PT_size * 10, EE_size * 10);
+    TripletMatrixView<Float, 3> PT_hess{};
+    TripletMatrixView<Float, 3> EE_hess{};
+    if(!info.gradient_only())
+    {
+        PT_hess = info.hessians().subview(0, PT_size * 10);
+        EE_hess = info.hessians().subview(PT_size * 10, EE_size * 10);
+    }
 
     auto x         = global_vertex_manager->positions();
     auto prev_x    = global_vertex_manager->prev_positions();
@@ -330,6 +355,7 @@ void ALSimplexFrictionalContact::Impl::do_assemble(GlobalContactManager::Gradien
             prev_x.cviewer(),
             PT_grad.viewer(),
             PT_hess.viewer(),
+            info.gradient_only(),
             (int)PT_size);
 
     if(EE_size > 0)
@@ -345,6 +371,7 @@ void ALSimplexFrictionalContact::Impl::do_assemble(GlobalContactManager::Gradien
             prev_x.cviewer(),
             EE_grad.viewer(),
             EE_hess.viewer(),
+            info.gradient_only(),
             (int)EE_size);
 }
 

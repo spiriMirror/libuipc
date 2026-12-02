@@ -68,10 +68,16 @@ namespace sym::abd_arap
         return vector;
     }
 
-    // Function to compute the ARAP Hessian
+    // Function to compute the ARAP Hessian.
+    // The 3 twist modes {t0, t1, t2} are orthonormal eigenvectors with
+    // eigenvalues 2 - 4 / (s_i + s_j). Clamping s_i + s_j >= 2 performs the
+    // exact analytical PSD projection while preventing division by zero when
+    // s_i + s_j <= 0; when unprojected (e.g. adjoint solve), guard near-zero
+    // denominators.
     template <typename T>
     __host__ __device__ void ARAP_Hessian(Eigen::Matrix<T, 9, 9>&       H,
-                                          const Eigen::Matrix<T, 3, 3>& F)
+                                          const Eigen::Matrix<T, 3, 3>& F,
+                                          bool project_hessian = true)
     {
         Eigen::Matrix<T, 3, 3> U, V;
         Eigen::Vector3<T>      Sigma;
@@ -102,22 +108,33 @@ namespace sym::abd_arap
         T s1 = Sigma(1);
         T s2 = Sigma(2);
 
+        auto denom = [project_hessian](T a, T b) -> T
+        {
+            const T sum = a + b;
+            if(project_hessian)
+                return sum > T(2) ? sum : T(2);
+            constexpr T eps     = T(1e-12);
+            const T     abs_sum = sum < T(0) ? -sum : sum;
+            return abs_sum < eps ? (sum < T(0) ? -eps : eps) : sum;
+        };
+
         // Compute the Hessian
         H.setIdentity();
         H *= 2;
-        H -= (4 / (s0 + s1)) * (t0 * t0.transpose());
-        H -= (4 / (s1 + s2)) * (t1 * t1.transpose());
-        H -= (4 / (s0 + s2)) * (t2 * t2.transpose());
+        H -= (4 / denom(s0, s1)) * (t0 * t0.transpose());
+        H -= (4 / denom(s1, s2)) * (t1 * t1.transpose());
+        H -= (4 / denom(s0, s2)) * (t2 * t2.transpose());
     }
     // Function to compute the Hessian of the ARAP energy
     template <typename T>
     __host__ __device__ void ddEddq(Eigen::Matrix<T, 9, 9>&     hessians,
                                     const T&                    kappa,
-                                    const Eigen::Vector<T, 12>& q)
+                                    const Eigen::Vector<T, 12>& q,
+                                    bool project_hessian = true)
     {
         Eigen::Matrix<T, 3, 3> F;
         extractF(F, q);
-        ARAP_Hessian(hessians, F);
+        ARAP_Hessian(hessians, F, project_hessian);
         hessians *= kappa;
     }
 

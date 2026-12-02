@@ -148,8 +148,13 @@ void InterPrimitiveConstitutionManager::Impl::compute_gradient_hessian(
     auto  constitution_view = constitutions.view();
     for(auto&& [i, c] : enumerate(constitution_view))
     {
-        GradientHessianInfo this_info{
-            this, c->m_index, info.gradient_only(), dt, info.gradients(), info.hessians()};
+        GradientHessianInfo this_info{this,
+                                      c->m_index,
+                                      info.gradient_only(),
+                                      dt,
+                                      info.gradients(),
+                                      info.hessians(),
+                                      info.project_hessian()};
         c->compute_gradient_hessian(this_info);
     }
 }

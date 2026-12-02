@@ -63,7 +63,8 @@ namespace
                                           cuda_tool::CBufferView<Vector3> x,
                                           cuda_tool::DoubletVectorView<Float, 3> Gs,
                                           cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                          int n)
+                                          bool gradient_only,
+                                          int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -82,6 +83,9 @@ namespace
         DoubletVectorAssembler DVA{Gs};
         DVA.segment<4>(idx * 4).write(PT, G);
 
+        if(gradient_only)
+            return;
+
         TripletMatrixAssembler TMA{Hs};
         TMA.half_block<4>(idx * 10).write(PT, H);
     }
@@ -95,7 +99,8 @@ namespace
                                           cuda_tool::CBufferView<Vector3> x,
                                           cuda_tool::DoubletVectorView<Float, 3> Gs,
                                           cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                          int n)
+                                          bool gradient_only,
+                                          int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -113,6 +118,9 @@ namespace
 
         DoubletVectorAssembler DVA{Gs};
         DVA.segment<4>(idx * 4).write(EE, G);
+
+        if(gradient_only)
+            return;
 
         TripletMatrixAssembler TMA{Hs};
         TMA.half_block<4>(idx * 10).write(EE, H);
@@ -153,7 +161,9 @@ void ALSimplexNormalContact::do_report_gradient_hessian_extent(GlobalContactMana
     }
 
     info.gradient_count(4 * (active_set->PTs().size() + active_set->EEs().size()));
-    info.hessian_count(10 * (active_set->PTs().size() + active_set->EEs().size()));
+    info.hessian_count(info.gradient_only() ?
+                           0 :
+                           10 * (active_set->PTs().size() + active_set->EEs().size()));
 }
 
 void ALSimplexNormalContact::Impl::do_compute_energy(GlobalContactManager::EnergyInfo& info)
@@ -213,8 +223,13 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
     auto PT_size = active_set->PTs().size(), EE_size = active_set->EEs().size();
     auto PT_grad = info.gradients().subview(0, PT_size * 4);
     auto EE_grad = info.gradients().subview(PT_size * 4, EE_size * 4);
-    auto PT_hess = info.hessians().subview(0, PT_size * 10);
-    auto EE_hess = info.hessians().subview(PT_size * 10, EE_size * 10);
+    TripletMatrixView<Float, 3> PT_hess{};
+    TripletMatrixView<Float, 3> EE_hess{};
+    if(!info.gradient_only())
+    {
+        PT_hess = info.hessians().subview(0, PT_size * 10);
+        EE_hess = info.hessians().subview(PT_size * 10, EE_size * 10);
+    }
 
     auto x   = global_vertex_manager->positions();
     auto PTs = active_set->PTs(), EEs = active_set->EEs();
@@ -234,6 +249,7 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
             x.cviewer(),
             PT_grad.viewer(),
             PT_hess.viewer(),
+            info.gradient_only(),
             (int)PT_size);
 
     if(EE_size > 0)
@@ -247,6 +263,7 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
             x.cviewer(),
             EE_grad.viewer(),
             EE_hess.viewer(),
+            info.gradient_only(),
             (int)EE_size);
 }
 

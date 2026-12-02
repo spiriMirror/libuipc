@@ -39,7 +39,8 @@ namespace
                                        cuda_tool::CBufferView<Vector3> x,
                                        cuda_tool::DoubletVectorView<Float, 3> Gs,
                                        cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                       int n)
+                                       bool gradient_only,
+                                       int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -56,6 +57,8 @@ namespace
             pow(decay, c) * mu, d0(idx), d_grad(idx), x(vI), G, H);
 
         Gs(idx).write(vI, G);
+        if(gradient_only)
+            return;
         Hs(idx).write(vI, vI, H);
     }
 }  // namespace
@@ -95,7 +98,7 @@ void ALVertexHalfPlaneNormalContact::do_report_gradient_hessian_extent(
     }
 
     info.gradient_count(active_set->PHs().size());
-    info.hessian_count(active_set->PHs().size());
+    info.hessian_count(info.gradient_only() ? 0 : active_set->PHs().size());
 }
 
 void ALVertexHalfPlaneNormalContact::Impl::do_compute_energy(GlobalContactManager::EnergyInfo& info)
@@ -138,9 +141,11 @@ void ALVertexHalfPlaneNormalContact::Impl::do_assemble(GlobalContactManager::Gra
     if(!active_set->is_enabled())
         return;
 
-    auto PH_size = active_set->PHs().size();
-    auto PH_grad = info.gradients().subview(0, PH_size);
-    auto PH_hess = info.hessians().subview(0, PH_size);
+    auto                        PH_size = active_set->PHs().size();
+    auto                        PH_grad = info.gradients().subview(0, PH_size);
+    TripletMatrixView<Float, 3> PH_hess{};
+    if(!info.gradient_only())
+        PH_hess = info.hessians().subview(0, PH_size);
 
     auto x         = global_vertex_manager->positions();
     auto PHs       = active_set->PHs();
@@ -159,6 +164,7 @@ void ALVertexHalfPlaneNormalContact::Impl::do_assemble(GlobalContactManager::Gra
             x.cviewer(),
             PH_grad.viewer(),
             PH_hess.viewer(),
+            info.gradient_only(),
             (int)PH_size);
 }
 

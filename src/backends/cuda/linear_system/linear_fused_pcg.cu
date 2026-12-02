@@ -183,7 +183,7 @@ namespace
     // count is double-buffered by the body slot like rz: an iteration reads
     // k - 1 from iter_cur, and its publisher writes k to iter_next and to
     // iter_out and the state it returns to state_out, the count and state
-    // the host reads after the solve. The loop runs at most max_iter-1
+    // the host reads after the solve. The loop runs at most max_iter
     // iterations, and the conditional node re-executes the body only while
     // the solve is Running.
     struct FusedPcgWhileDecision
@@ -193,7 +193,7 @@ namespace
         cuda_tool::Dense<IndexT>   iter_next;
         cuda_tool::Dense<IndexT>   iter_out;
         cuda_tool::Dense<IndexT>   state_out;
-        int                        max_iter_minus_1;
+        int                        max_iter;
         cudaGraphConditionalHandle handle;
 
         // whether the solve goes on after this iteration, without the side
@@ -201,7 +201,7 @@ namespace
         __device__ bool running(Float rz_new) const
         {
             const int k = (int)(*iter_cur) + 1;
-            return !(::abs(rz_new) <= *rz_tol) && k < max_iter_minus_1;
+            return !(::abs(rz_new) <= *rz_tol) && k < max_iter;
         }
 
         // the publisher's decision
@@ -212,7 +212,7 @@ namespace
             const int  k         = (int)(*iter_cur) + 1;
             *iter_next           = k;
             *iter_out            = k;
-            const bool keep      = !converged && (k < max_iter_minus_1);
+            const bool keep      = !converged && (k < max_iter);
             cudaGraphSetConditional(handle, keep ? 1u : 0u);
             const IndexT state = converged ? FusedPcgConverged :
                                              (keep ? FusedPcgRunning : FusedPcgStopped);
@@ -418,6 +418,7 @@ namespace
                                            cuda_tool::Dense<Float>  d_rz0_out,
                                            cuda_tool::Dense<Float>  d_rz_tol,
                                            Float                    tol_rate,
+                                           int                      max_iter,
                                            bool stop_on_nonpositive_rz0,
                                            cudaGraphConditionalHandle handle)
     {
@@ -434,13 +435,19 @@ namespace
         }
         else
         {
-            UIPC_KERNEL_ASSERT(::isfinite(rz0), "FusedPCG Init: r^T*z = {} is not finite", rz0);
+            UIPC_KERNEL_ASSERT(::isfinite(rz0), "FusedPCG Init: r^T*z = %e is not finite", rz0);
             if(::abs(rz0) == Float{0.0})
             {
                 *d_rz_tol = Float{0.0};
                 cudaGraphSetConditional(handle, 0u);
                 return;
             }
+        }
+        if(max_iter <= 0)
+        {
+            *d_rz_tol = Float{0.0};
+            cudaGraphSetConditional(handle, 0u);
+            return;
         }
         *d_rz_tol = ::abs(rz0) * tol_rate;
     }
@@ -620,15 +627,15 @@ void LinearFusedPCG::check_init_rz_nan_inf(Float rz)
         bool r_bad  = !std::isfinite(norm_r);
         auto hint = r_bad ? "gradient assembling produced NaN values, likely due to error in formula implementation" :
                             "preconditioner failed, likely due to inverse matrix calculation failure";
-        UIPC_ASSERT(false,
-                    "Frame {}, Newton {}, FusedPCG Init: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
-                    "Hint: {}.",
-                    engine().frame(),
-                    engine().newton_iter(),
-                    rz,
-                    norm_r,
-                    norm_z,
-                    hint);
+        UIPC_ASSERT_THROW(false,
+                          "Frame {}, Newton {}, FusedPCG Init: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
+                          "Hint: {}.",
+                          engine().frame(),
+                          engine().newton_iter(),
+                          rz,
+                          norm_r,
+                          norm_z,
+                          hint);
     }
 }
 
@@ -643,16 +650,16 @@ void LinearFusedPCG::check_iter_rz_nan_inf(Float rz, SizeT k)
         auto hint   = (r_ok && z_bad) ?
                           "preconditioner failed, likely due to inverse matrix calculation failure" :
                           "PCG iteration diverged";
-        UIPC_ASSERT(false,
-                    "Frame {}, Newton {}, FusedPCG Iter {}: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
-                    "Hint: {}.",
-                    engine().frame(),
-                    engine().newton_iter(),
-                    k,
-                    rz,
-                    norm_r,
-                    norm_z,
-                    hint);
+        UIPC_ASSERT_THROW(false,
+                          "Frame {}, Newton {}, FusedPCG Iter {}: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
+                          "Hint: {}.",
+                          engine().frame(),
+                          engine().newton_iter(),
+                          k,
+                          rz,
+                          norm_r,
+                          norm_z,
+                          hint);
     }
 }
 
@@ -754,7 +761,7 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                                              cuda_tool::VarView<IndexT> iter_next,
                                              cuda_tool::VarView<IndexT> iter_out,
                                              cuda_tool::VarView<IndexT> state_out,
-                                             int max_iter_minus_1,
+                                             int max_iter,
                                              cudaGraphConditionalHandle handle,
                                              cudaStream_t               stream)
 {
@@ -776,7 +783,7 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                               iter_next.viewer(),
                               iter_out.viewer(),
                               state_out.viewer(),
-                              max_iter_minus_1,
+                              max_iter,
                               handle},
         n);
 }
@@ -1035,6 +1042,7 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                                                         m_while_rz0.viewer(),
                                                         d_rz_tol.viewer(),
                                                         global_tol_rate,
+                                                        (int)max_iter,
                                                         stop_on_nonpositive_rz0,
                                                         handle);
         },
@@ -1063,7 +1071,7 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                     m_while_iter[slot ^ SizeT{1}].view(),
                     cuda_tool::VarView<IndexT>{m_while_out.data()},
                     cuda_tool::VarView<IndexT>{m_while_out.data() + 1},
-                    (int)max_iter - 1,
+                    (int)max_iter,
                     handle,
                     stream);
             }
@@ -1222,9 +1230,11 @@ SizeT LinearFusedPCG::fused_pcg(cuda_tool::DenseVectorView<Float>  x,
     CUDA_TOOL_CHECK(cudaMemcpy(d_rz_tol.data(), &rz_tol, sizeof(Float), cudaMemcpyHostToDevice));
     SizeT effective_check_interval = check_interval > 0 ? check_interval : SizeT{1};
 
-    SizeT total_iters = max_iter > 0 ? max_iter - 1 : 0;
-    SizeT iter_done   = 0;
-    bool  converged   = false;
+    SizeT total_iters = max_iter;
+    if(total_iters == 0)
+        return 0;
+    SizeT iter_done = 0;
+    bool  converged = false;
 
     while(true)
     {

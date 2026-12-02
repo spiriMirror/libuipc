@@ -286,7 +286,8 @@ namespace
         constexpr int block_dim = 256;
         constexpr int N         = 3;
 
-        for(int idx = blockIdx.x * blockDim.x + threadIdx.x; idx < n;
+        const int padded_n = (n + warp_size - 1) & ~(warp_size - 1);
+        for(int idx = blockIdx.x * blockDim.x + threadIdx.x; idx < padded_n;
             idx += gridDim.x * blockDim.x)
         {
             using WarpReduceInt   = cub::WarpReduce<int, warp_size>;
@@ -307,19 +308,21 @@ namespace
             int     prev_i = -1;
             int     i      = -1;
             Flags   flags;
-            Vector3 vec;
+            Vector3 vec = Vector3::Zero();
 
             // In symmtric version, we don't need to check the cross warp
             flags.is_cross_warp = 0;
+            flags.is_valid      = 0;
 
-            // set the previous row index
-            if(global_thread_id > 0)
+            if(global_thread_id < n)
             {
-                auto prev_triplet = A(global_thread_id - 1);
-                prev_i            = prev_triplet.row_index;
-            }
+                // set the previous row index
+                if(global_thread_id > 0)
+                {
+                    auto prev_triplet = A(global_thread_id - 1);
+                    prev_i            = prev_triplet.row_index;
+                }
 
-            {
                 auto Triplet = A(global_thread_id);
                 i            = Triplet.row_index;
                 auto j       = Triplet.col_index;
@@ -337,15 +340,18 @@ namespace
                 }
             }
 
-            if(lane_id == 0)
+            if(lane_id == 0 || global_thread_id == n)
             {
                 flags.is_head = 1;
             }
-            else
+            else if(flags.is_valid)
             {
                 flags.is_head = b2i(prev_i != i);  // must be 1 or 0, or the result is undefined
             }
-
+            else
+            {
+                flags.is_head = 0;
+            }
 
             // ----------------------------------- warp reduce ----------------------------------------------
             vec.x() =
@@ -367,8 +373,7 @@ namespace
                                          [](Float a, Float b) { return a + b; });
             // ----------------------------------- warp reduce -----------------------------------------------
 
-
-            if(flags.is_head)
+            if(flags.is_valid && flags.is_head)
             {
                 auto seg_y  = y.segment<N>(i * N);
                 auto result = a * vec;

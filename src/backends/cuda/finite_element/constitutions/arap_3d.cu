@@ -112,9 +112,7 @@ namespace
             return;
 
         Matrix9x9 ddEddF;
-        ARAP::ddEddF(ddEddF, kt2, v, F);
-        if constexpr(ProjectHessian)
-            make_spd(ddEddF);
+        ARAP::ddEddF(ddEddF, kt2, v, F, ProjectHessian);
         Matrix12x12            H12x12 = dFdx.transpose() * ddEddF * dFdx;
         TripletMatrixAssembler TMA{H3x3s};
         TMA.half_block<StencilSize>(I * HalfHessianSize).write(tet, H12x12);
@@ -174,8 +172,11 @@ namespace
             for(int i = 0; i < 3; ++i)
                 for(int j = i + 1; j < 3; ++j)
                 {
-                    omega(i, j) = (M(i, j) - M(j, i)) / (s(i) + s(j));
-                    omega(j, i) = -omega(i, j);
+                    const Float sum = s(i) + s(j);
+                    omega(i, j)     = std::abs(sum) > Float(1e-12) ?
+                                          (M(i, j) - M(j, i)) / sum :
+                                          Float(0);
+                    omega(j, i)     = -omega(i, j);
                 }
             const Matrix3x3 P  = 2 * kappa * (F - U * V.transpose());
             const Matrix3x3 dP = 2 * kappa * (dF - U * omega * V.transpose());
