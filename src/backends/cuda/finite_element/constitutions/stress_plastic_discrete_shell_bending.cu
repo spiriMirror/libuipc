@@ -33,6 +33,7 @@
 #include <finite_element/constitutions/plastic_bending_adjoint.h>
 #include <sim_engine.h>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/four_vertex_translation_free_spd.h>
 #include <utils/matrix_assembler.h>
 #include <utils/dump_utils.h>
 #include <algorithm>
@@ -168,9 +169,10 @@ namespace
             if constexpr(ProjectHessian)
             {
                 Vector12 eigen_values;
-                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
+                selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
+                    H12x12, eigen_values);
                 TMA.half_block<StencilSize>(I * HalfHessianSize)
-                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+                    .write_psd_from_eigendecomposition<9>(stencil, H12x12, eigen_values);
             }
             else
                 TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);

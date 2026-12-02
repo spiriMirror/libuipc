@@ -34,6 +34,7 @@
 #include <sim_engine.h>
 #include <numbers>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/four_vertex_translation_free_spd.h>
 #include <utils/matrix_assembler.h>
 #include <kernel_cout.h>
 
@@ -267,7 +268,7 @@ namespace
         }
         else
         {
-            constexpr int    SharedLanePitch = 16;
+            constexpr int    SharedLanePitch = 32;
             __shared__ Float shared_h[12 * 12 * SharedLanePitch];
 
             Vector12                             G12;
@@ -283,9 +284,10 @@ namespace
             TripletMatrixAssembler TMA{H3x3s};
             if constexpr(ProjectHessian)
             {
-                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
+                selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
+                    H12x12, eigen_values);
                 TMA.half_block<StencilSize>(I * HalfHessianSize)
-                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+                    .write_psd_from_eigendecomposition<9>(stencil, H12x12, eigen_values);
             }
             else
                 TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);
@@ -321,7 +323,7 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
             info.project_hessian ?
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, true> :
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, false>;
-        constexpr int BlockSize = 16;
+        constexpr int BlockSize = 32;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.stencils,
             info.stiffnesses,

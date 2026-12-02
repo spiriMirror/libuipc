@@ -301,6 +301,34 @@ namespace
         StableNeoHookean3D_gradient_hessian<true>(
             I, mus, lambdas, indices, xs, Dm_invs, {}, direct_gradients, is_fixed, H3x3s, volumes, dt, false);
     }
+    int cached_sm_count()
+    {
+        static thread_local int cached_device = -1;
+        static thread_local int cached_sms    = 0;
+        int                     device        = 0;
+        CUDA_TOOL_CHECK(cudaGetDevice(&device));
+        if(device != cached_device || cached_sms <= 0)
+        {
+            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(
+                &cached_sms, cudaDevAttrMultiProcessorCount, device));
+            cached_device = device;
+        }
+        return cached_sms;
+    }
+
+    // Spread a register-heavy FP64 kernel across up to target_blocks SMs by
+    // narrowing the block width (in warps) when default_block leaves SMs idle.
+    int spread_fp64_block_dim(int n, int default_block, int target_blocks)
+    {
+        if(n <= 0 || target_blocks <= 0 || default_block <= 32)
+            return default_block;
+        const int default_grid = (n + default_block - 1) / default_block;
+        if(default_grid >= target_blocks)
+            return default_block;
+        const int per_block = (n + target_blocks - 1) / target_blocks;
+        const int rounded   = ((per_block + 31) / 32) * 32;
+        return std::clamp(rounded, 32, default_block);
+    }
 }  // namespace
 
 class StableNeoHookean3D final : public FEM3DConstitution
@@ -397,9 +425,10 @@ class StableNeoHookean3D final : public FEM3DConstitution
            && !info.gradient_only())
         {
             // same launch shape as the doublet kernel, within the grid cap
-            auto k = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
-            auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
-            int grid = cuda_tool::best_grid_dim(n, d);
+            auto      k          = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
+            auto      d          = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
+            const int default_bd = cuda_tool::best_block_dim(d);
+            int       grid       = (n + default_bd - 1) / default_bd;
             if(info.block_cap() > 0 && grid > info.block_cap())
             {
                 // the narrowest width (a warp at a time) that covers the
@@ -441,19 +470,35 @@ class StableNeoHookean3D final : public FEM3DConstitution
                     return;
                 }
                 grid = info.block_cap();
+                k<<<grid, default_bd, 0, info.stream()>>>(mus.cview(),
+                                                          lambdas.cview(),
+                                                          info.indices(),
+                                                          info.xs(),
+                                                          info.Dm_invs(),
+                                                          info.direct_gradients(),
+                                                          info.is_fixed(),
+                                                          info.hessians(),
+                                                          info.rest_volumes(),
+                                                          info.dt(),
+                                                          n);
+                info.gradients_added_directly();
+                return;
             }
-            k<<<grid, cuda_tool::best_block_dim(d), 0, info.stream()>>>(
-                mus.cview(),
-                lambdas.cview(),
-                info.indices(),
-                info.xs(),
-                info.Dm_invs(),
-                info.direct_gradients(),
-                info.is_fixed(),
-                info.hessians(),
-                info.rest_volumes(),
-                info.dt(),
-                n);
+            const int target_blocks =
+                info.block_cap() > 0 ? info.block_cap() : 4 * cached_sm_count();
+            const int bd = spread_fp64_block_dim(n, default_bd, target_blocks);
+            grid         = (n + bd - 1) / bd;
+            k<<<grid, bd, 0, info.stream()>>>(mus.cview(),
+                                              lambdas.cview(),
+                                              info.indices(),
+                                              info.xs(),
+                                              info.Dm_invs(),
+                                              info.direct_gradients(),
+                                              info.is_fixed(),
+                                              info.hessians(),
+                                              info.rest_volumes(),
+                                              info.dt(),
+                                              n);
             info.gradients_added_directly();
             return;
         }
@@ -462,18 +507,22 @@ class StableNeoHookean3D final : public FEM3DConstitution
                      StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
-                mus.cview(),
-                lambdas.cview(),
-                info.indices(),
-                info.xs(),
-                info.Dm_invs(),
-                info.gradients(),
-                info.hessians(),
-                info.rest_volumes(),
-                info.dt(),
-                info.gradient_only(),
-                n);
+            const int default_bd = cuda_tool::best_block_dim(k);
+            const int bd         = info.gradient_only() ?
+                                       default_bd :
+                                       spread_fp64_block_dim(n, default_bd, 4 * cached_sm_count());
+            const int grid       = (n + bd - 1) / bd;
+            k<<<grid, bd, 0, info.stream()>>>(mus.cview(),
+                                              lambdas.cview(),
+                                              info.indices(),
+                                              info.xs(),
+                                              info.Dm_invs(),
+                                              info.gradients(),
+                                              info.hessians(),
+                                              info.rest_volumes(),
+                                              info.dt(),
+                                              info.gradient_only(),
+                                              n);
         }
     }
 };

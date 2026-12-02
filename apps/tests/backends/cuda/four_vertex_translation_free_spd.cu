@@ -19,6 +19,7 @@
 
 #include <contact_system/contact_models/codim_ipc_simplex_normal_contact_function.h>
 #include <utils/four_vertex_translation_free_spd.h>
+#include <utils/translation_free_warp_spd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -245,6 +246,172 @@ Float max_translation_residual(const Float* matrix)
         }
     return result;
 }
+
+template <int Verts>
+Float max_translation_residual_n(const Float* matrix)
+{
+    constexpr int N = 3 * Verts;
+    Float         result = 0.0;
+    for(int row = 0; row < N; ++row)
+        for(int axis = 0; axis < 3; ++axis)
+        {
+            Float value = 0.0;
+            for(int vertex = 0; vertex < Verts; ++vertex)
+                value += matrix[(3 * vertex + axis) * N + row];
+            result = std::max(result, std::abs(value));
+        }
+    return result;
+}
+
+constexpr int PECaseCount = 4;  // 1 synthetic + 3 PE flags
+constexpr int PPCaseCount = 2;  // 1 synthetic + 1 PP flag
+
+UIPC_DEVICE void make_pe_case(Matrix9x9& H, int idx)
+{
+    if(idx == 0)
+    {
+        // Indefinite translation-invariant 9x9 matrix via Helmert basis
+        const Float Q[3][2] = {{0.70710678118654752440, 0.40824829046386301637},
+                               {-0.70710678118654752440, 0.40824829046386301637},
+                               {0.0, -0.81649658092772603273}};
+        Matrix6x6   rel;
+        for(int r = 0; r < 6; ++r)
+            for(int c = 0; c < 6; ++c)
+                rel(r, c) = (r == c) ? Float(r - 2.5) : 0.0625 * Float(r + c + 1);
+        for(int va = 0; va < 3; ++va)
+            for(int aa = 0; aa < 3; ++aa)
+                for(int vb = 0; vb < 3; ++vb)
+                    for(int ab = 0; ab < 3; ++ab)
+                    {
+                        Float v = 0.0;
+                        for(int ma = 0; ma < 2; ++ma)
+                            for(int mb = 0; mb < 2; ++mb)
+                                v += Q[va][ma] * rel(3 * ma + aa, 3 * mb + ab) * Q[vb][mb];
+                        H(3 * va + aa, 3 * vb + ab) = v;
+                    }
+        return;
+    }
+    using namespace sym::codim_ipc_simplex_contact;
+    const Vector3i flags[3] = {{1, 1, 0}, {1, 0, 1}, {1, 1, 1}};
+    const Vector3  P{0.1, 0.05, 0.08};
+    const Vector3  E0{-1.0, 0.0, 0.0};
+    const Vector3  E1{1.0, 0.0, 0.0};
+    Vector9        G;
+    PE_barrier_gradient_hessian(G, H, flags[idx - 1], 4.0, 5.0, 0.02, P, E0, E1);
+}
+
+UIPC_DEVICE void make_pp_case(Matrix6x6& H, int idx)
+{
+    if(idx == 0)
+    {
+        Matrix3x3 rel;
+        rel << 3.0, 0.25, -0.5, 0.25, -2.0, 0.125, -0.5, 0.125, 0.5;
+        H.block<3, 3>(0, 0) = 0.5 * rel;
+        H.block<3, 3>(0, 3) = -0.5 * rel;
+        H.block<3, 3>(3, 0) = -0.5 * rel;
+        H.block<3, 3>(3, 3) = 0.5 * rel;
+        return;
+    }
+    using namespace sym::codim_ipc_simplex_contact;
+    const Vector2i flag{1, 1};
+    const Vector3  P0{0.0, 0.0, 0.0};
+    const Vector3  P1{0.03, 0.04, 0.05};
+    Vector6        G;
+    PP_barrier_gradient_hessian(G, H, flag, 4.0, 5.0, 0.02, P0, P1);
+}
+
+__global__ void generate_pe_cases_kernel(Float* raw)
+{
+    const int idx = int(blockIdx.x * blockDim.x + threadIdx.x);
+    if(idx >= PECaseCount)
+        return;
+    Matrix9x9 H;
+    make_pe_case(H, idx);
+    for(int c = 0; c < 9; ++c)
+        for(int r = 0; r < 9; ++r)
+            raw[std::size_t(idx) * 81 + c * 9 + r] = H(r, c);
+}
+
+__global__ void generate_pp_cases_kernel(Float* raw)
+{
+    const int idx = int(blockIdx.x * blockDim.x + threadIdx.x);
+    if(idx >= PPCaseCount)
+        return;
+    Matrix6x6 H;
+    make_pp_case(H, idx);
+    for(int c = 0; c < 6; ++c)
+        for(int r = 0; r < 6; ++r)
+            raw[std::size_t(idx) * 36 + c * 6 + r] = H(r, c);
+}
+
+template <int Verts, bool Reduced>
+__global__ void project_n_cases_kernel(const Float* raw, Float* projected, int count)
+{
+    constexpr int    N = 3 * Verts;
+    __shared__ Float workspace_storage[N * N * LanePitch];
+    const int        index = int(blockIdx.x * blockDim.x + threadIdx.x);
+    if(index >= count)
+        return;
+    FixedBankSoAMap<N, LanePitch> H(workspace_storage + threadIdx.x);
+    const std::size_t             offset = std::size_t(index) * N * N;
+    for(int col = 0; col < N; ++col)
+        for(int row = 0; row < N; ++row)
+            H(row, col) = raw[offset + col * N + row];
+
+    Vector<Float, N> eigenvalues;
+    if constexpr(Reduced && Verts == 3)
+        selfadjoint_evd_three_vertex_translation_free_fixed_bank<LanePitch>(H, eigenvalues);
+    else if constexpr(Reduced && Verts == 2)
+        selfadjoint_evd_two_vertex_translation_free_fixed_bank<LanePitch>(H, eigenvalues);
+    else
+        selfadjoint_evd_fixed_bank_shared<N>(H, eigenvalues);
+
+    constexpr int ActiveCols = Reduced ? (N - 3) : N;
+    for(int col = 0; col < N; ++col)
+        for(int row = 0; row < N; ++row)
+        {
+            Float value = 0.0;
+            for(int k = 0; k < ActiveCols; ++k)
+                value = fma(H(row, k), eigenvalues(k) * H(col, k), value);
+            projected[offset + col * N + row] = value;
+        }
+}
+
+template <int Verts>
+__global__ __launch_bounds__(32) void warp_project_n_cases_kernel(const Float* raw, Float* projected)
+{
+    constexpr int    N      = 3 * Verts;
+    const int        index  = int(blockIdx.x);
+    const int        lane   = int(threadIdx.x);
+    const std::size_t offset = std::size_t(index) * N * N;
+
+    __shared__ Float s_H[N * N];
+    __shared__ Float s_tmp[N * (N - 3)];
+    __shared__ Float s_A[(N - 3) * (N - 3)];
+    __shared__ Float s_A2[(N - 3) * (N - 3)];
+    __shared__ Float s_V[(N - 3) * (N - 3)];
+    __shared__ Float s_V2[(N - 3) * (N - 3)];
+    __shared__ Float s_P[(N - 3) * (N - 3)];
+    __shared__ Float s_rot[warp_spd_rot_size<N - 3>];
+    __shared__ int   s_part[N - 3];
+
+    for(int e = lane; e < N * N; e += 32)
+        s_H[e] = raw[offset + e];
+    __syncwarp();
+
+    if constexpr(Verts == 4)
+        warp_project_four_vertex_translation_free_psd(
+            s_H, s_tmp, s_A, s_A2, s_V, s_V2, s_P, s_rot, s_part, lane);
+    else if constexpr(Verts == 3)
+        warp_project_three_vertex_translation_free_psd(
+            s_H, s_tmp, s_A, s_A2, s_V, s_V2, s_P, s_rot, s_part, lane);
+    else
+        warp_project_two_vertex_translation_free_psd(
+            s_H, s_A, s_A2, s_V, s_V2, s_P, s_rot, s_part, lane);
+
+    for(int e = lane; e < N * N; e += 32)
+        projected[offset + e] = s_H[e];
+}
 }  // namespace
 
 TEST_CASE("four-vertex normal-contact PSD reduction matches full EVD",
@@ -386,5 +553,124 @@ TEST_CASE("four-vertex PSD reduction avoids overflow in finite Hadamard sums",
         Eigen::SelfAdjointEigenSolver<Matrix12x12> solver(reduced_normalized);
         REQUIRE(solver.info() == Eigen::Success);
         REQUIRE(solver.eigenvalues().minCoeff() >= -2e-12);
+    }
+}
+
+TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match full EVD",
+          "[cuda][contact][normal][translation_free_evd]")
+{
+    // 1) Four-vertex warp-cooperative projection vs full 12x12 EVD
+    {
+        const std::size_t       vals = std::size_t(CaseCount) * 144;
+        DeviceAllocation<Float> raw_d(vals);
+        DeviceAllocation<Float> full_d(vals);
+        DeviceAllocation<Float> warp_d(vals);
+        DeviceAllocation<int>   status_d(CaseCount);
+
+        generate_cases_kernel<<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(raw_d.data());
+        project_cases_kernel<false><<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(
+            raw_d.data(), full_d.data(), status_d.data());
+        warp_project_n_cases_kernel<4><<<CaseCount, 32>>>(raw_d.data(), warp_d.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+        std::vector<Float> full(vals), warp(vals);
+        CUDA_TOOL_CHECK(cudaMemcpy(full.data(), full_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        for(int c = 0; c < CaseCount; ++c)
+        {
+            const Float* f = full.data() + std::size_t(c) * 144;
+            const Float* w = warp.data() + std::size_t(c) * 144;
+            Float        max_abs = 0.0, scale = 0.0;
+            for(int i = 0; i < 144; ++i)
+            {
+                max_abs = std::max(max_abs, std::abs(f[i] - w[i]));
+                scale   = std::max(scale, std::max(std::abs(f[i]), std::abs(w[i])));
+            }
+            const Float tol = 2e-9 * (1.0 + scale);
+            INFO("4v warp case=" << c << " max_abs=" << max_abs << " scale=" << scale);
+            REQUIRE(max_translation_residual_n<4>(w) <= tol);
+            REQUIRE(max_abs <= tol);
+        }
+    }
+
+    // 2) Three-vertex (PE) thread-serial & warp-cooperative 9->6 vs full 9x9 EVD
+    {
+        const std::size_t       vals = std::size_t(PECaseCount) * 81;
+        DeviceAllocation<Float> raw_d(vals);
+        DeviceAllocation<Float> full_d(vals);
+        DeviceAllocation<Float> red_d(vals);
+        DeviceAllocation<Float> warp_d(vals);
+
+        generate_pe_cases_kernel<<<1, BlockSize>>>(raw_d.data());
+        project_n_cases_kernel<3, false><<<1, BlockSize>>>(raw_d.data(), full_d.data(), PECaseCount);
+        project_n_cases_kernel<3, true><<<1, BlockSize>>>(raw_d.data(), red_d.data(), PECaseCount);
+        warp_project_n_cases_kernel<3><<<PECaseCount, 32>>>(raw_d.data(), warp_d.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+        std::vector<Float> full(vals), red(vals), warp(vals);
+        CUDA_TOOL_CHECK(cudaMemcpy(full.data(), full_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(red.data(), red_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        for(int c = 0; c < PECaseCount; ++c)
+        {
+            const Float* f = full.data() + std::size_t(c) * 81;
+            const Float* r = red.data() + std::size_t(c) * 81;
+            const Float* w = warp.data() + std::size_t(c) * 81;
+            Float        err_r = 0.0, err_w = 0.0, scale = 0.0;
+            for(int i = 0; i < 81; ++i)
+            {
+                err_r = std::max(err_r, std::abs(f[i] - r[i]));
+                err_w = std::max(err_w, std::abs(f[i] - w[i]));
+                scale = std::max(scale, std::abs(f[i]));
+            }
+            const Float tol = 2e-9 * (1.0 + scale);
+            INFO("3v case=" << c << " err_r=" << err_r << " err_w=" << err_w << " scale=" << scale);
+            REQUIRE(max_translation_residual_n<3>(r) <= tol);
+            REQUIRE(max_translation_residual_n<3>(w) <= tol);
+            REQUIRE(err_r <= tol);
+            REQUIRE(err_w <= tol);
+        }
+    }
+
+    // 3) Two-vertex (PP) thread-serial & warp-cooperative 6->3 vs full 6x6 EVD
+    {
+        const std::size_t       vals = std::size_t(PPCaseCount) * 36;
+        DeviceAllocation<Float> raw_d(vals);
+        DeviceAllocation<Float> full_d(vals);
+        DeviceAllocation<Float> red_d(vals);
+        DeviceAllocation<Float> warp_d(vals);
+
+        generate_pp_cases_kernel<<<1, BlockSize>>>(raw_d.data());
+        project_n_cases_kernel<2, false><<<1, BlockSize>>>(raw_d.data(), full_d.data(), PPCaseCount);
+        project_n_cases_kernel<2, true><<<1, BlockSize>>>(raw_d.data(), red_d.data(), PPCaseCount);
+        warp_project_n_cases_kernel<2><<<PPCaseCount, 32>>>(raw_d.data(), warp_d.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+        std::vector<Float> full(vals), red(vals), warp(vals);
+        CUDA_TOOL_CHECK(cudaMemcpy(full.data(), full_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(red.data(), red_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
+        for(int c = 0; c < PPCaseCount; ++c)
+        {
+            const Float* f = full.data() + std::size_t(c) * 36;
+            const Float* r = red.data() + std::size_t(c) * 36;
+            const Float* w = warp.data() + std::size_t(c) * 36;
+            Float        err_r = 0.0, err_w = 0.0, scale = 0.0;
+            for(int i = 0; i < 36; ++i)
+            {
+                err_r = std::max(err_r, std::abs(f[i] - r[i]));
+                err_w = std::max(err_w, std::abs(f[i] - w[i]));
+                scale = std::max(scale, std::abs(f[i]));
+            }
+            const Float tol = 2e-9 * (1.0 + scale);
+            INFO("2v case=" << c << " err_r=" << err_r << " err_w=" << err_w << " scale=" << scale);
+            REQUIRE(max_translation_residual_n<2>(r) <= tol);
+            REQUIRE(max_translation_residual_n<2>(w) <= tol);
+            REQUIRE(err_r <= tol);
+            REQUIRE(err_w <= tol);
+        }
     }
 }

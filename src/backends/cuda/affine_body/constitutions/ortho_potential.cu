@@ -36,6 +36,7 @@
 #include <utils/make_spd.h>
 #include <sim_engine.h>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/warp_spd.h>
 
 
 namespace uipc::backend::cuda
@@ -123,6 +124,80 @@ namespace
             body_hessian(i) = H;
         }
     }
+
+    // One warp per affine body using warp-cooperative cyclic Jacobi PSD
+    // projection (warp_make_spd<9>), avoiding single-thread serial EVD when
+    // body counts are moderate and SMs would otherwise sit idle.
+    __global__ void __launch_bounds__(32)
+        ortho_potential_compute_gradient_hessian_warp_kernel(
+            cuda_tool::CBufferView<Vector12>   qs,
+            cuda_tool::CBufferView<Float>      volumes,
+            cuda_tool::BufferView<Vector12>    gradients,
+            cuda_tool::BufferView<Matrix12x12> body_hessian,
+            cuda_tool::CBufferView<Float>      kappas,
+            Float                              dt,
+            int                                n)
+    {
+        const int i = blockIdx.x;
+        if(i >= n)
+            return;
+        const int lane = threadIdx.x;
+
+        __shared__ Float A[9 * 9];
+        __shared__ Float A2[9 * 9];
+        __shared__ Float V[9 * 9];
+        __shared__ Float V2[9 * 9];
+        __shared__ Float P[9 * 9];
+        __shared__ Float rot[warp_spd_rot_size<9>];
+        __shared__ int   part[9];
+
+        const Float Vdt2 = volumes(i) * dt * dt;
+        if(lane == 0)
+        {
+            const auto& q     = qs(i);
+            const Float kappa = kappas(i);
+
+            Vector12 G = Vector12::Zero();
+            Vector9  G9;
+            AOP::dEdq(G9, kappa, q);
+            G.segment<9>(3) = G9 * Vdt2;
+            gradients(i)    = G;
+
+            Eigen::Map<Matrix9x9> H9x9(A);
+            AOP::ddEddq(H9x9, kappa, q);
+        }
+        __syncwarp();
+
+        warp_make_spd<9>(A, A2, V, V2, rot, part, P, lane);
+
+        Float* dst = body_hessian(i).data();
+#pragma unroll
+        for(int k = 0; k < 5; ++k)
+        {
+            const int e = lane + 32 * k;
+            if(e < 144)
+            {
+                const int r = e % 12;
+                const int c = e / 12;
+                dst[e] = (r >= 3 && c >= 3) ? P[(r - 3) + (c - 3) * 9] * Vdt2 : Float(0);
+            }
+        }
+    }
+
+    int cached_ortho_sm_count()
+    {
+        static thread_local int cached_device = -1;
+        static thread_local int cached_sms    = 0;
+        int                     device        = 0;
+        CUDA_TOOL_CHECK(cudaGetDevice(&device));
+        if(device != cached_device || cached_sms <= 0)
+        {
+            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(
+                &cached_sms, cudaDevAttrMultiProcessorCount, device));
+            cached_device = device;
+        }
+        return cached_sms;
+    }
 }  // namespace
 
 void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessianLaunchInfo& info)
@@ -141,6 +216,11 @@ void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessian
     {
         auto k = ortho_potential_compute_gradient_hessian_kernel<true>;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream>>>(
+            info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
+    }
+    else if(info.project_hessian && n <= 4 * cached_ortho_sm_count())
+    {
+        ortho_potential_compute_gradient_hessian_warp_kernel<<<n, 32, 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
     }
     else

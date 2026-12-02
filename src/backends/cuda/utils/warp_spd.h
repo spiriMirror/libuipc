@@ -296,6 +296,8 @@ UIPC_DEVICE int warp_make_spd(
         negative += lambda < 0 ? -lambda : Float(0);
     }
     const bool subtract = negative < positive;
+    if(negative == 0)
+        return sweeps;
 
     // P = V max(L, 0) V^T, or A - V min(L, 0) V^T; each pair (i <= j) by one
     // lane, mirrored

@@ -34,6 +34,7 @@
 #include <Eigen/Dense>
 #include <utils/codim_thickness.h>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/four_vertex_translation_free_spd.h>
 #include <utils/matrix_assembler.h>
 #include <sim_engine.h>
 
@@ -151,9 +152,10 @@ namespace
             TripletMatrixAssembler TMA{H3x3s};
             if constexpr(ProjectHessian)
             {
-                selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
+                selfadjoint_evd_three_vertex_translation_free_fixed_bank<SharedLanePitch>(
+                    H, eigen_values);
                 TMA.half_block<StencilSize>(I * half_hessian_size)
-                    .write_psd_from_eigendecomposition(idx, H, eigen_values, Vdt2);
+                    .write_psd_from_eigendecomposition<6>(idx, H, eigen_values, Vdt2);
             }
             else
             {

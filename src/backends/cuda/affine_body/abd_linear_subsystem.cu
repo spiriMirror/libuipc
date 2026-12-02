@@ -1421,8 +1421,8 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_effect(IndexT& offset,
         const int pair_count = static_cast<int>(dytopo_unique_body_pair_count);
         if(pair_count > 0)
         {
-            if(pair_count <= 32
-               && dytopo_effect_hessian_count >= static_cast<SizeT>(pair_count) * 64)
+            if(pair_count <= 64
+               && dytopo_effect_hessian_count >= static_cast<SizeT>(pair_count) * 32)
             {
                 abd_linear_subsystem_aggregate_dytopo_body_pair_blocks_kernel<<<pair_count * 16, ABDDyTopoBlockThreads, 0, stream>>>(
                     dytopo_effect_receiver->hessians(),

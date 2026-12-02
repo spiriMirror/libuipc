@@ -27,6 +27,7 @@
 #include <type_define.h>
 #include <finite_element/constitutions/discrete_shell_bending_reference.h>
 #include <utils/dihedral_angle.h>
+#include <utils/sym_pow.h>
 //ref: https://www.cs.columbia.edu/cg/pdfs/10_ds.pdf
 namespace uipc::backend::cuda
 {

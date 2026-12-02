@@ -2,6 +2,7 @@
 #include <type_define.h>
 #include <finite_element/constitutions/discrete_shell_bending_reference.h>
 #include <utils/dihedral_angle.h>
+#include <utils/sym_pow.h>
 #include <cmath>
 
 namespace uipc::backend::cuda

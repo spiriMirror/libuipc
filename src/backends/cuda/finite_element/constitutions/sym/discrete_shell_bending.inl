@@ -27,7 +27,7 @@ h_bar:
 *****************************************************************************************************************************/
 /* Sub Exprs */
 /* Simplified Expr */
-R = L0*kappa*std::pow(theta - theta_bar, 2)/h_bar;
+R = L0*kappa*uipc::backend::cuda::sym_math::sq(theta - theta_bar)/h_bar;
 }
 template <typename T>
 __host__ __device__ void dEdtheta(T& R, const T& kappa, const T& theta, const T& theta_bar, const T& L0, const T& h_bar)
