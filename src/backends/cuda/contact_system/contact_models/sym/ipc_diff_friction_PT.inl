@@ -13,10 +13,12 @@ Xn:
     -> Matrix([[Xn(0)], [Xn(1)], [Xn(2)], [Xn(3)], [Xn(4)], [Xn(5)], [Xn(6)], [Xn(7)], [Xn(8)], [Xn(9)], [Xn(10)], [Xn(11)]])
 *****************************************************************************************************************************/
     /* Sub Exprs */
-    auto x0  = -Xn(3) + Xn(6);
-    auto x1  = -Xn(4) + Xn(7);
-    auto x2  = -Xn(5) + Xn(8);
-    auto x3  = uipc::backend::cuda::sym_math::sq(x0) + uipc::backend::cuda::sym_math::sq(x1) + uipc::backend::cuda::sym_math::sq(x2);
+    auto x0 = -Xn(3) + Xn(6);
+    auto x1 = -Xn(4) + Xn(7);
+    auto x2 = -Xn(5) + Xn(8);
+    auto x3 = uipc::backend::cuda::sym_math::sq(x0)
+              + uipc::backend::cuda::sym_math::sq(x1)
+              + uipc::backend::cuda::sym_math::sq(x2);
     auto x4  = uipc::backend::cuda::sym_math::inv_sqrt(x3);
     auto x5  = x0 * x4;
     auto x6  = x1 * x4;
@@ -27,8 +29,11 @@ Xn:
     auto x11 = Xn(11) + x10;
     auto x12 = -Xn(3) + Xn(9);
     auto x13 = x0 * x12 + x1 * x9 + x11 * x2;
-    auto x14 = uipc::backend::cuda::sym_math::sq(x11) + uipc::backend::cuda::sym_math::sq(x12) + uipc::backend::cuda::sym_math::sq(x9);
-    auto x15 = uipc::backend::cuda::sym_math::inv(-uipc::backend::cuda::sym_math::sq(x13) + x14 * x3);
+    auto x14 = uipc::backend::cuda::sym_math::sq(x11)
+               + uipc::backend::cuda::sym_math::sq(x12)
+               + uipc::backend::cuda::sym_math::sq(x9);
+    auto x15 = uipc::backend::cuda::sym_math::inv(
+        -uipc::backend::cuda::sym_math::sq(x13) + x14 * x3);
     auto x16 = Xn(0) - Xn(3);
     auto x17 = Xn(1) + x8;
     auto x18 = Xn(2) + x10;
@@ -43,7 +48,9 @@ Xn:
     auto x27 = x1 * x11 - x2 * x9;
     auto x28 = -x0 * x24 + x2 * x27;
     auto x29 = x0 * x25 - x1 * x27;
-    auto x30 = uipc::backend::cuda::sym_math::inv_sqrt(uipc::backend::cuda::sym_math::sq(x26) + uipc::backend::cuda::sym_math::sq(x28) + uipc::backend::cuda::sym_math::sq(x29));
+    auto x30 = uipc::backend::cuda::sym_math::inv_sqrt(
+        uipc::backend::cuda::sym_math::sq(x26) + uipc::backend::cuda::sym_math::sq(x28)
+        + uipc::backend::cuda::sym_math::sq(x29));
     auto x31 = x26 * x30;
     auto x32 = x28 * x30;
     auto x33 = x29 * x30;
@@ -93,31 +100,33 @@ X:
     -> Matrix([[X(0)], [X(1)], [X(2)], [X(3)], [X(4)], [X(5)], [X(6)], [X(7)], [X(8)], [X(9)], [X(10)], [X(11)]])
 *****************************************************************************************************************************/
     /* Sub Exprs */
-    auto x0   = -Xn(6);
-    auto x1   = Xn(3) + x0;
-    auto x2   = -x1;
-    auto x3   = uipc::backend::cuda::sym_math::sq(x2);
-    auto x4   = -Xn(7);
-    auto x5   = Xn(4) + x4;
-    auto x6   = -x5;
-    auto x7   = uipc::backend::cuda::sym_math::sq(x6);
-    auto x8   = -Xn(8);
-    auto x9   = Xn(5) + x8;
-    auto x10  = -x9;
-    auto x11  = uipc::backend::cuda::sym_math::sq(x10);
-    auto x12  = x11 + x3 + x7;
-    auto x13  = uipc::backend::cuda::sym_math::inv_sqrt(x12);
-    auto x14  = -Xn(9);
-    auto x15  = Xn(3) + x14;
-    auto x16  = -x15;
-    auto x17  = -Xn(4);
-    auto x18  = Xn(10) + x17;
-    auto x19  = x18 * x6;
-    auto x20  = -Xn(5);
-    auto x21  = Xn(11) + x20;
-    auto x22  = x10 * x21;
-    auto x23  = x16 * x2 + x19 + x22;
-    auto x24  = uipc::backend::cuda::sym_math::sq(x16) + uipc::backend::cuda::sym_math::sq(x18) + uipc::backend::cuda::sym_math::sq(x21);
+    auto x0  = -Xn(6);
+    auto x1  = Xn(3) + x0;
+    auto x2  = -x1;
+    auto x3  = uipc::backend::cuda::sym_math::sq(x2);
+    auto x4  = -Xn(7);
+    auto x5  = Xn(4) + x4;
+    auto x6  = -x5;
+    auto x7  = uipc::backend::cuda::sym_math::sq(x6);
+    auto x8  = -Xn(8);
+    auto x9  = Xn(5) + x8;
+    auto x10 = -x9;
+    auto x11 = uipc::backend::cuda::sym_math::sq(x10);
+    auto x12 = x11 + x3 + x7;
+    auto x13 = uipc::backend::cuda::sym_math::inv_sqrt(x12);
+    auto x14 = -Xn(9);
+    auto x15 = Xn(3) + x14;
+    auto x16 = -x15;
+    auto x17 = -Xn(4);
+    auto x18 = Xn(10) + x17;
+    auto x19 = x18 * x6;
+    auto x20 = -Xn(5);
+    auto x21 = Xn(11) + x20;
+    auto x22 = x10 * x21;
+    auto x23 = x16 * x2 + x19 + x22;
+    auto x24 = uipc::backend::cuda::sym_math::sq(x16)
+               + uipc::backend::cuda::sym_math::sq(x18)
+               + uipc::backend::cuda::sym_math::sq(x21);
     auto x25  = x12 * x24 - uipc::backend::cuda::sym_math::sq(x23);
     auto x26  = uipc::backend::cuda::sym_math::inv(x25);
     auto x27  = x26 * (x12 * x16 - x2 * x23);
@@ -364,7 +373,9 @@ X:
     auto x268 = -x267;
     auto x269 = x2 * x268 - x263 * x6;
     auto x270 = -x10 * x268 + x259 * x6;
-    auto x271 = uipc::backend::cuda::sym_math::sq(x264) + uipc::backend::cuda::sym_math::sq(x269) + uipc::backend::cuda::sym_math::sq(x270);
+    auto x271 = uipc::backend::cuda::sym_math::sq(x264)
+                + uipc::backend::cuda::sym_math::sq(x269)
+                + uipc::backend::cuda::sym_math::sq(x270);
     auto x272 = uipc::backend::cuda::sym_math::inv_sqrt(x271);
     auto x273 = x27 * x272;
     auto x274 = x264 * x29;
@@ -780,7 +791,9 @@ dfdtau:
     auto x40 = -x39;
     auto x41 = x1 * x40 - x35 * x5;
     auto x42 = x29 * x5 - x40 * x9;
-    auto x43 = uipc::backend::cuda::sym_math::sq(x36) + uipc::backend::cuda::sym_math::sq(x41) + uipc::backend::cuda::sym_math::sq(x42);
+    auto x43 = uipc::backend::cuda::sym_math::sq(x36)
+               + uipc::backend::cuda::sym_math::sq(x41)
+               + uipc::backend::cuda::sym_math::sq(x42);
     auto x44 = uipc::backend::cuda::sym_math::inv_sqrt(x43);
     auto x45 = x44 * (x18 - x20);
     auto x46 = (1.0 / 2.0) * x42;
@@ -909,7 +922,9 @@ dfdtau:
     auto x165 = x44 * (-x6 + x88);
     auto x166 = x122 * x147;
     auto x167 = x1 * x26 + x101 + x90;
-    auto x168 = uipc::backend::cuda::sym_math::sq(x22) + uipc::backend::cuda::sym_math::sq(x26) + uipc::backend::cuda::sym_math::sq(x32);
+    auto x168 = uipc::backend::cuda::sym_math::sq(x22)
+                + uipc::backend::cuda::sym_math::sq(x26)
+                + uipc::backend::cuda::sym_math::sq(x32);
     auto x169 = x11 * x168 - uipc::backend::cuda::sym_math::sq(x167);
     auto x170 = uipc::backend::cuda::sym_math::inv(x169);
     auto x171 = x170 * (-x1 * x167 + x11 * x26);

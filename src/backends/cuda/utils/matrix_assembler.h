@@ -451,8 +451,8 @@ class TripletMatrixAssembler
         // Write a single upper-triangle block slot (0 <= slot < N*(N+1)/2) from a
         // column-major (N*BlockDim)x(N*BlockDim) matrix, allowing one lane per block.
         UIPC_GENERIC void write_slot_from_col_major(const Eigen::Vector<IndexT, N>& indices,
-                                                    const T*                        col_major,
-                                                    int                             slot)
+                                                    const T* col_major,
+                                                    int      slot)
         {
             constexpr int Dim = N * BlockDim;
             IndexT        ii  = 0;

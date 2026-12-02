@@ -128,15 +128,14 @@ namespace
     // One warp per affine body using warp-cooperative cyclic Jacobi PSD
     // projection (warp_make_spd<9>), avoiding single-thread serial EVD when
     // body counts are moderate and SMs would otherwise sit idle.
-    __global__ void __launch_bounds__(32)
-        ortho_potential_compute_gradient_hessian_warp_kernel(
-            cuda_tool::CBufferView<Vector12>   qs,
-            cuda_tool::CBufferView<Float>      volumes,
-            cuda_tool::BufferView<Vector12>    gradients,
-            cuda_tool::BufferView<Matrix12x12> body_hessian,
-            cuda_tool::CBufferView<Float>      kappas,
-            Float                              dt,
-            int                                n)
+    __global__ void __launch_bounds__(32) ortho_potential_compute_gradient_hessian_warp_kernel(
+        cuda_tool::CBufferView<Vector12>   qs,
+        cuda_tool::CBufferView<Float>      volumes,
+        cuda_tool::BufferView<Vector12>    gradients,
+        cuda_tool::BufferView<Matrix12x12> body_hessian,
+        cuda_tool::CBufferView<Float>      kappas,
+        Float                              dt,
+        int                                n)
     {
         const int i = blockIdx.x;
         if(i >= n)

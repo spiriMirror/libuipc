@@ -166,6 +166,22 @@ UIPC_DEVICE int warp_make_spd(
     }
     __syncwarp();
 
+    // Pre-scale by an exact power of two from max(|P[e]|) before squaring so
+    // the Frobenius norm cannot overflow above sqrt(DBL_MAX) (~1.34e154) or
+    // underflow below ~1e-154.
+    Float max_abs = 0;
+#pragma unroll
+    for(int k = 0; k < PerLane; ++k)
+    {
+        const int e = lane + 32 * k;
+        if(e < NN)
+            max_abs = fmax(max_abs, fabs(P[e]));
+    }
+#pragma unroll
+    for(int off = 16; off > 0; off >>= 1)
+        max_abs = fmax(max_abs, __shfl_xor_sync(0xffffffffu, max_abs, off));
+    const int pre_exp = (max_abs > 0 && isfinite(max_abs)) ? ilogb(max_abs) : 0;
+
     // scale by a power of two (exact) to a Frobenius norm in [1, 2)
     Float local = 0;
 #pragma unroll
@@ -173,13 +189,18 @@ UIPC_DEVICE int warp_make_spd(
     {
         const int e = lane + 32 * k;
         if(e < NN)
-            local += P[e] * P[e];
+        {
+            const Float s = scalbn(P[e], -pre_exp);
+            local += s * s;
+        }
     }
 #pragma unroll
     for(int off = 16; off > 0; off >>= 1)
         local += __shfl_xor_sync(0xffffffffu, local, off);
-    const int   exponent = local > 0 ? ilogb(sqrt(local)) : 0;
-    const Float tol      = Tol * scalbn(sqrt(local), -exponent);
+    const Float scaled_norm = sqrt(local);
+    const int   delta_exp   = local > 0 ? ilogb(scaled_norm) : 0;
+    const int   exponent    = pre_exp + delta_exp;
+    const Float tol         = Tol * scalbn(scaled_norm, -delta_exp);
 #pragma unroll
     for(int k = 0; k < PerLane; ++k)
     {
@@ -299,8 +320,8 @@ UIPC_DEVICE int warp_make_spd(
     if(negative == 0)
         return sweeps;
 
-    // P = V max(L, 0) V^T, or A - V min(L, 0) V^T; each pair (i <= j) by one
-    // lane, mirrored
+        // P = V max(L, 0) V^T, or A - V min(L, 0) V^T; each pair (i <= j) by one
+        // lane, mirrored
 #pragma unroll
     for(int k = 0; k < PerLane; ++k)
     {

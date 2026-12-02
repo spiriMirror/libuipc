@@ -571,10 +571,10 @@ void GlobalDiffContactManager::Impl::distribute_diff_parm()
 
             const int task_count = static_cast<int>(N);
             auto      kernel     = GlobalDiffContactManager_diff_k3_kernel<
-                std::decay_t<decltype(sel.selected.view(0, N).viewer())>,
-                std::decay_t<decltype(VarView<IndexT>{sel.selected.data() + N}.viewer())>,
-                std::decay_t<decltype(triplet_pGpP.cviewer())>,
-                std::decay_t<decltype(info.gradient_i_range())>>;
+                         std::decay_t<decltype(sel.selected.view(0, N).viewer())>,
+                         std::decay_t<decltype(VarView<IndexT>{sel.selected.data() + N}.viewer())>,
+                         std::decay_t<decltype(triplet_pGpP.cviewer())>,
+                         std::decay_t<decltype(info.gradient_i_range())>>;
             kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                 task_count,
                 sel.selected.view(0, N).viewer(),
@@ -611,11 +611,11 @@ void GlobalDiffContactManager::Impl::distribute_diff_parm()
                 const auto& sel        = diff_parm_selections[i];
                 const int   task_count = static_cast<int>(N);
                 auto        kernel = GlobalDiffContactManager_diff_k4_kernel<
-                    std::decay_t<decltype(sel.selected.cviewer())>,
-                    std::decay_t<decltype(sel.offsets.cviewer())>,
-                    std::decay_t<decltype(triplet_pGpP.cviewer())>,
-                    std::decay_t<decltype(dst_pGpP.viewer())>,
-                    std::decay_t<decltype(info.gradient_i_range())>>;
+                           std::decay_t<decltype(sel.selected.cviewer())>,
+                           std::decay_t<decltype(sel.offsets.cviewer())>,
+                           std::decay_t<decltype(triplet_pGpP.cviewer())>,
+                           std::decay_t<decltype(dst_pGpP.viewer())>,
+                           std::decay_t<decltype(info.gradient_i_range())>>;
                 kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                     task_count,
                     sel.selected.cviewer(),

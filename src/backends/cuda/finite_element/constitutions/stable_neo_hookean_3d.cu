@@ -425,8 +425,8 @@ class StableNeoHookean3D final : public FEM3DConstitution
            && !info.gradient_only())
         {
             // same launch shape as the doublet kernel, within the grid cap
-            auto      k          = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
-            auto      d          = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
+            auto k = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
+            auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
             const int default_bd = cuda_tool::best_block_dim(d);
             int       grid       = (n + default_bd - 1) / default_bd;
             if(info.block_cap() > 0 && grid > info.block_cap())
@@ -508,10 +508,11 @@ class StableNeoHookean3D final : public FEM3DConstitution
         if(n > 0)
         {
             const int default_bd = cuda_tool::best_block_dim(k);
-            const int bd         = info.gradient_only() ?
-                                       default_bd :
-                                       spread_fp64_block_dim(n, default_bd, 4 * cached_sm_count());
-            const int grid       = (n + bd - 1) / bd;
+            const int bd =
+                info.gradient_only() ?
+                    default_bd :
+                    spread_fp64_block_dim(n, default_bd, 4 * cached_sm_count());
+            const int grid = (n + bd - 1) / bd;
             k<<<grid, bd, 0, info.stream()>>>(mus.cview(),
                                               lambdas.cview(),
                                               info.indices(),

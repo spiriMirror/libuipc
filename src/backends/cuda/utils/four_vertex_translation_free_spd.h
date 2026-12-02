@@ -48,15 +48,13 @@ namespace four_vertex_translation_free_spd_detail
     constexpr Float InvSqrt2 = 0.707106781186547524400844362104849039;
     constexpr Float InvSqrt6 = 0.408248290463863016366214012450981899;
 
-    UIPC_DEVICE inline void three_to_relative(
-        Float x0, Float x1, Float x2, Float& r0, Float& r1)
+    UIPC_DEVICE inline void three_to_relative(Float x0, Float x1, Float x2, Float& r0, Float& r1)
     {
         r0 = InvSqrt2 * (x0 - x1);
         r1 = InvSqrt6 * (x0 + x1 - Float(2) * x2);
     }
 
-    UIPC_DEVICE inline void relative_to_three(
-        Float r0, Float r1, Float& x0, Float& x1, Float& x2)
+    UIPC_DEVICE inline void relative_to_three(Float r0, Float r1, Float& x0, Float& x1, Float& x2)
     {
         const Float a = InvSqrt2 * r0;
         const Float b = InvSqrt6 * r1;
@@ -194,7 +192,7 @@ UIPC_DEVICE bool selfadjoint_evd_three_vertex_translation_free_fixed_bank(Worksp
     if(normalize_input)
         H /= input_scale;
 
-    // Form H * Q in the first six logical 9D columns.
+        // Form H * Q in the first six logical 9D columns.
 #pragma unroll
     for(int row = 0; row < 9; ++row)
     {
@@ -232,7 +230,7 @@ UIPC_DEVICE bool selfadjoint_evd_three_vertex_translation_free_fixed_bank(Worksp
         }
     }
 
-    Vector6    reduced_eigen_values;
+    Vector6 reduced_eigen_values;
     const bool success = selfadjoint_evd_fixed_bank_shared<6>(reduced, reduced_eigen_values);
 
     eigen_values.setZero();
@@ -242,7 +240,7 @@ UIPC_DEVICE bool selfadjoint_evd_three_vertex_translation_free_fixed_bank(Worksp
     if(normalize_input)
         eigen_values.template head<6>() *= input_scale;
 
-    // Lift six eigenvectors back to 9D in reverse column order to avoid aliasing.
+        // Lift six eigenvectors back to 9D in reverse column order to avoid aliasing.
 #pragma unroll
     for(int col = 5; col >= 0; --col)
     {
@@ -305,7 +303,7 @@ UIPC_DEVICE bool selfadjoint_evd_two_vertex_translation_free_fixed_bank(Workspac
         for(int row = 0; row < 3; ++row)
             reduced(row, col) = red_copy[row][col];
 
-    Vector3    reduced_eigen_values;
+    Vector3 reduced_eigen_values;
     const bool success = selfadjoint_evd_fixed_bank_shared<3>(reduced, reduced_eigen_values);
 
     eigen_values.setZero();

@@ -631,8 +631,8 @@ namespace
                                                thicknesses(PT(1)),
                                                thicknesses(PT(2)),
                                                thicknesses(PT(3)));
-                Float d_hat     = PT_d_hat(
-                    d_hats(PT(0)), d_hats(PT(1)), d_hats(PT(2)), d_hats(PT(3)));
+                Float d_hat =
+                    PT_d_hat(d_hats(PT(0)), d_hats(PT(1)), d_hats(PT(2)), d_hats(PT(3)));
                 Vector4i flag = distance::point_triangle_distance_flag(P, T0, T1, T2);
 
                 Vector12                G;
@@ -680,8 +680,8 @@ namespace
                                                thicknesses(EE(1)),
                                                thicknesses(EE(2)),
                                                thicknesses(EE(3)));
-                Float d_hat     = EE_d_hat(
-                    d_hats(EE(0)), d_hats(EE(1)), d_hats(EE(2)), d_hats(EE(3)));
+                Float d_hat =
+                    EE_d_hat(d_hats(EE(0)), d_hats(EE(1)), d_hats(EE(2)), d_hats(EE(3)));
                 Vector4i flag = distance::edge_edge_distance_flag(E0, E1, E2, E3);
 
                 Vector12                G;
@@ -710,8 +710,7 @@ namespace
             const Vector3i PE = PEs(i);
             if(lane == 0)
             {
-                Vector3i cids = {
-                    contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
+                Vector3i cids = {contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
                 Float kt2 = PE_kappa(table, cids) * dt * dt;
 
                 const auto& P  = Ps(PE[0]);
@@ -756,8 +755,8 @@ namespace
                 const auto& P1 = Ps(PP[1]);
 
                 Float thickness = PP_thickness(thicknesses(PP(0)), thicknesses(PP(1)));
-                Float d_hat     = PP_d_hat(d_hats(PP(0)), d_hats(PP(1)));
-                Vector2i flag   = distance::point_point_distance_flag(P0, P1);
+                Float    d_hat = PP_d_hat(d_hats(PP(0)), d_hats(PP(1)));
+                Vector2i flag  = distance::point_point_distance_flag(P0, P1);
 
                 Vector6               G;
                 Eigen::Map<Matrix6x6> H(s_H);
@@ -956,28 +955,29 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
         launch.operator()<true, true>();
     else if(info.project_hessian && use_warp_normal_contact_assembly(total))
     {
-        do_assemble_warp_kernel<<<total, 32, 0, info.stream>>>(info.contact_tabular.viewer(),
-                                                               info.contact_element_ids.viewer(),
-                                                               info.positions.viewer(),
-                                                               info.rest_positions.viewer(),
-                                                               info.thicknesses.viewer(),
-                                                               info.d_hats.viewer(),
-                                                               info.dt,
-                                                               info.PTs.viewer(),
-                                                               info.PT_gradients.viewer(),
-                                                               info.PT_hessians.viewer(),
-                                                               info.EEs.viewer(),
-                                                               info.EE_gradients.viewer(),
-                                                               info.EE_hessians.viewer(),
-                                                               info.PEs.viewer(),
-                                                               info.PE_gradients.viewer(),
-                                                               info.PE_hessians.viewer(),
-                                                               info.PPs.viewer(),
-                                                               info.PP_gradients.viewer(),
-                                                               info.PP_hessians.viewer(),
-                                                               pt_count,
-                                                               ee_count,
-                                                               pe_count);
+        do_assemble_warp_kernel<<<total, 32, 0, info.stream>>>(
+            info.contact_tabular.viewer(),
+            info.contact_element_ids.viewer(),
+            info.positions.viewer(),
+            info.rest_positions.viewer(),
+            info.thicknesses.viewer(),
+            info.d_hats.viewer(),
+            info.dt,
+            info.PTs.viewer(),
+            info.PT_gradients.viewer(),
+            info.PT_hessians.viewer(),
+            info.EEs.viewer(),
+            info.EE_gradients.viewer(),
+            info.EE_hessians.viewer(),
+            info.PEs.viewer(),
+            info.PE_gradients.viewer(),
+            info.PE_hessians.viewer(),
+            info.PPs.viewer(),
+            info.PP_gradients.viewer(),
+            info.PP_hessians.viewer(),
+            pt_count,
+            ee_count,
+            pe_count);
     }
     else if(info.project_hessian)
         launch.operator()<false, true>();

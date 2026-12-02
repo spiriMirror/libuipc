@@ -404,7 +404,7 @@ UIPC_GENERIC void edge_edge_cross_norm2_hessian(const Eigen::Vector<T, 3>& ea0,
                                                 const Eigen::Vector<T, 3>& ea1,
                                                 const Eigen::Vector<T, 3>& eb0,
                                                 const Eigen::Vector<T, 3>& eb1,
-                                                Hessian&                   HessianOut)
+                                                Hessian& HessianOut)
 {
     details::H_EECN2(ea0[0],
                      ea0[1],

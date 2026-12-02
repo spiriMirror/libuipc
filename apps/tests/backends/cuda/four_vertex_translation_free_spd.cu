@@ -250,7 +250,7 @@ Float max_translation_residual(const Float* matrix)
 template <int Verts>
 Float max_translation_residual_n(const Float* matrix)
 {
-    constexpr int N = 3 * Verts;
+    constexpr int N      = 3 * Verts;
     Float         result = 0.0;
     for(int row = 0; row < N; ++row)
         for(int axis = 0; axis < 3; ++axis)
@@ -286,7 +286,8 @@ UIPC_DEVICE void make_pe_case(Matrix9x9& H, int idx)
                         Float v = 0.0;
                         for(int ma = 0; ma < 2; ++ma)
                             for(int mb = 0; mb < 2; ++mb)
-                                v += Q[va][ma] * rel(3 * ma + aa, 3 * mb + ab) * Q[vb][mb];
+                                v += Q[va][ma] * rel(3 * ma + aa, 3 * mb + ab)
+                                     * Q[vb][mb];
                         H(3 * va + aa, 3 * vb + ab) = v;
                     }
         return;
@@ -380,9 +381,9 @@ __global__ void project_n_cases_kernel(const Float* raw, Float* projected, int c
 template <int Verts>
 __global__ __launch_bounds__(32) void warp_project_n_cases_kernel(const Float* raw, Float* projected)
 {
-    constexpr int    N      = 3 * Verts;
-    const int        index  = int(blockIdx.x);
-    const int        lane   = int(threadIdx.x);
+    constexpr int     N      = 3 * Verts;
+    const int         index  = int(blockIdx.x);
+    const int         lane   = int(threadIdx.x);
     const std::size_t offset = std::size_t(index) * N * N;
 
     __shared__ Float s_H[N * N];
@@ -567,9 +568,11 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         DeviceAllocation<Float> warp_d(vals);
         DeviceAllocation<int>   status_d(CaseCount);
 
-        generate_cases_kernel<<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(raw_d.data());
-        project_cases_kernel<false><<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(
-            raw_d.data(), full_d.data(), status_d.data());
+        generate_cases_kernel<<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(
+            raw_d.data());
+        project_cases_kernel<false>
+            <<<(CaseCount + BlockSize - 1) / BlockSize, BlockSize>>>(
+                raw_d.data(), full_d.data(), status_d.data());
         warp_project_n_cases_kernel<4><<<CaseCount, 32>>>(raw_d.data(), warp_d.data());
         CUDA_TOOL_CHECK(cudaGetLastError());
         CUDA_TOOL_CHECK(cudaDeviceSynchronize());
@@ -579,13 +582,13 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
         for(int c = 0; c < CaseCount; ++c)
         {
-            const Float* f = full.data() + std::size_t(c) * 144;
-            const Float* w = warp.data() + std::size_t(c) * 144;
+            const Float* f       = full.data() + std::size_t(c) * 144;
+            const Float* w       = warp.data() + std::size_t(c) * 144;
             Float        max_abs = 0.0, scale = 0.0;
             for(int i = 0; i < 144; ++i)
             {
                 max_abs = std::max(max_abs, std::abs(f[i] - w[i]));
-                scale   = std::max(scale, std::max(std::abs(f[i]), std::abs(w[i])));
+                scale = std::max(scale, std::max(std::abs(f[i]), std::abs(w[i])));
             }
             const Float tol = 2e-9 * (1.0 + scale);
             INFO("4v warp case=" << c << " max_abs=" << max_abs << " scale=" << scale);
@@ -603,8 +606,10 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         DeviceAllocation<Float> warp_d(vals);
 
         generate_pe_cases_kernel<<<1, BlockSize>>>(raw_d.data());
-        project_n_cases_kernel<3, false><<<1, BlockSize>>>(raw_d.data(), full_d.data(), PECaseCount);
-        project_n_cases_kernel<3, true><<<1, BlockSize>>>(raw_d.data(), red_d.data(), PECaseCount);
+        project_n_cases_kernel<3, false>
+            <<<1, BlockSize>>>(raw_d.data(), full_d.data(), PECaseCount);
+        project_n_cases_kernel<3, true>
+            <<<1, BlockSize>>>(raw_d.data(), red_d.data(), PECaseCount);
         warp_project_n_cases_kernel<3><<<PECaseCount, 32>>>(raw_d.data(), warp_d.data());
         CUDA_TOOL_CHECK(cudaGetLastError());
         CUDA_TOOL_CHECK(cudaDeviceSynchronize());
@@ -615,9 +620,9 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
         for(int c = 0; c < PECaseCount; ++c)
         {
-            const Float* f = full.data() + std::size_t(c) * 81;
-            const Float* r = red.data() + std::size_t(c) * 81;
-            const Float* w = warp.data() + std::size_t(c) * 81;
+            const Float* f     = full.data() + std::size_t(c) * 81;
+            const Float* r     = red.data() + std::size_t(c) * 81;
+            const Float* w     = warp.data() + std::size_t(c) * 81;
             Float        err_r = 0.0, err_w = 0.0, scale = 0.0;
             for(int i = 0; i < 81; ++i)
             {
@@ -626,7 +631,8 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
                 scale = std::max(scale, std::abs(f[i]));
             }
             const Float tol = 2e-9 * (1.0 + scale);
-            INFO("3v case=" << c << " err_r=" << err_r << " err_w=" << err_w << " scale=" << scale);
+            INFO("3v case=" << c << " err_r=" << err_r << " err_w=" << err_w
+                            << " scale=" << scale);
             REQUIRE(max_translation_residual_n<3>(r) <= tol);
             REQUIRE(max_translation_residual_n<3>(w) <= tol);
             REQUIRE(err_r <= tol);
@@ -643,8 +649,10 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         DeviceAllocation<Float> warp_d(vals);
 
         generate_pp_cases_kernel<<<1, BlockSize>>>(raw_d.data());
-        project_n_cases_kernel<2, false><<<1, BlockSize>>>(raw_d.data(), full_d.data(), PPCaseCount);
-        project_n_cases_kernel<2, true><<<1, BlockSize>>>(raw_d.data(), red_d.data(), PPCaseCount);
+        project_n_cases_kernel<2, false>
+            <<<1, BlockSize>>>(raw_d.data(), full_d.data(), PPCaseCount);
+        project_n_cases_kernel<2, true>
+            <<<1, BlockSize>>>(raw_d.data(), red_d.data(), PPCaseCount);
         warp_project_n_cases_kernel<2><<<PPCaseCount, 32>>>(raw_d.data(), warp_d.data());
         CUDA_TOOL_CHECK(cudaGetLastError());
         CUDA_TOOL_CHECK(cudaDeviceSynchronize());
@@ -655,9 +663,9 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
         CUDA_TOOL_CHECK(cudaMemcpy(warp.data(), warp_d.data(), vals * sizeof(Float), cudaMemcpyDeviceToHost));
         for(int c = 0; c < PPCaseCount; ++c)
         {
-            const Float* f = full.data() + std::size_t(c) * 36;
-            const Float* r = red.data() + std::size_t(c) * 36;
-            const Float* w = warp.data() + std::size_t(c) * 36;
+            const Float* f     = full.data() + std::size_t(c) * 36;
+            const Float* r     = red.data() + std::size_t(c) * 36;
+            const Float* w     = warp.data() + std::size_t(c) * 36;
             Float        err_r = 0.0, err_w = 0.0, scale = 0.0;
             for(int i = 0; i < 36; ++i)
             {
@@ -666,11 +674,81 @@ TEST_CASE("three- and two-vertex and warp translation-free PSD reductions match 
                 scale = std::max(scale, std::abs(f[i]));
             }
             const Float tol = 2e-9 * (1.0 + scale);
-            INFO("2v case=" << c << " err_r=" << err_r << " err_w=" << err_w << " scale=" << scale);
+            INFO("2v case=" << c << " err_r=" << err_r << " err_w=" << err_w
+                            << " scale=" << scale);
             REQUIRE(max_translation_residual_n<2>(r) <= tol);
             REQUIRE(max_translation_residual_n<2>(w) <= tol);
             REQUIRE(err_r <= tol);
             REQUIRE(err_w <= tol);
         }
+    }
+}
+
+TEST_CASE("warp_make_spd and warp translation-free PSD stay finite and PSD at extreme scales",
+          "[cuda][spd][translation_free_evd]")
+{
+    constexpr int              Entries = Dof * Dof;
+    const std::array<Float, 3> scales  = {1e-200, 1e200, 1.2e308};
+
+    // Build a unit-scale indefinite 12x12 translation-free matrix by calling
+    // generate_cases_kernel (case 0 is the synthetic indefinite matrix).
+    DeviceAllocation<Float> base_d(std::size_t(CaseCount) * Entries);
+    generate_cases_kernel<<<1, BlockSize>>>(base_d.data());
+    CUDA_TOOL_CHECK(cudaGetLastError());
+    CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+    std::vector<Float> base_all(std::size_t(CaseCount) * Entries);
+    CUDA_TOOL_CHECK(cudaMemcpy(
+        base_all.data(), base_d.data(), base_all.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+
+    // Reference PSD projection at unit scale via the host/device full path.
+    DeviceAllocation<Float> unit_in_d(Entries);
+    DeviceAllocation<Float> unit_ref_d(Entries);
+    CUDA_TOOL_CHECK(cudaMemcpy(
+        unit_in_d.data(), base_all.data(), Entries * sizeof(Float), cudaMemcpyHostToDevice));
+    warp_project_n_cases_kernel<4><<<1, 32>>>(unit_in_d.data(), unit_ref_d.data());
+    CUDA_TOOL_CHECK(cudaGetLastError());
+    CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+    std::vector<Float> unit_ref(Entries);
+    CUDA_TOOL_CHECK(cudaMemcpy(
+        unit_ref.data(), unit_ref_d.data(), Entries * sizeof(Float), cudaMemcpyDeviceToHost));
+
+    // Normalize case 0 so its max entry is exactly 1.0 before scaling to 1.2e308.
+    Float case0_max = 0.0;
+    for(int i = 0; i < Entries; ++i)
+        case0_max = std::max(case0_max, std::abs(base_all[i]));
+    REQUIRE(case0_max > 0.0);
+
+    DeviceAllocation<Float> scaled_in_d(Entries);
+    DeviceAllocation<Float> scaled_out_d(Entries);
+    std::vector<Float>      scaled_in(Entries), scaled_out(Entries);
+
+    for(Float target_scale : scales)
+    {
+        const Float factor = target_scale / case0_max;
+        for(int i = 0; i < Entries; ++i)
+            scaled_in[i] = base_all[i] * factor;
+
+        CUDA_TOOL_CHECK(cudaMemcpy(
+            scaled_in_d.data(), scaled_in.data(), Entries * sizeof(Float), cudaMemcpyHostToDevice));
+        warp_project_n_cases_kernel<4>
+            <<<1, 32>>>(scaled_in_d.data(), scaled_out_d.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+        CUDA_TOOL_CHECK(cudaMemcpy(
+            scaled_out.data(), scaled_out_d.data(), Entries * sizeof(Float), cudaMemcpyDeviceToHost));
+
+        Float max_rel_err = 0.0;
+        Float ref_max     = 0.0;
+        for(int i = 0; i < Entries; ++i)
+        {
+            REQUIRE(std::isfinite(scaled_out[i]));
+            const Float expected = unit_ref[i] * factor;
+            ref_max              = std::max(ref_max, std::abs(expected));
+            max_rel_err = std::max(max_rel_err, std::abs(scaled_out[i] - expected));
+        }
+        INFO("target_scale=" << target_scale << " max_abs_err=" << max_rel_err
+                             << " ref_max=" << ref_max);
+        REQUIRE(max_rel_err <= 1e-11 * ref_max);
     }
 }

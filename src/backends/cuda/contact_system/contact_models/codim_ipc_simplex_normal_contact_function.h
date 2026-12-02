@@ -157,18 +157,18 @@ namespace sym::codim_ipc_simplex_contact
     }
 
     template <typename Hessian, typename HessScratch>
-    inline __device__ void PT_barrier_gradient_hessian_with_scratch(Vector12&       G,
-                                                                    Hessian&        H,
-                                                                    HessScratch&    HessD,
-                                                                    Float*          h9_scratch,
+    inline __device__ void PT_barrier_gradient_hessian_with_scratch(Vector12& G,
+                                                                    Hessian&  H,
+                                                                    HessScratch& HessD,
+                                                                    Float* h9_scratch,
                                                                     const Vector4i& flag,
-                                                                    Float           kappa,
-                                                                    Float           d_hat,
-                                                                    Float           thickness,
-                                                                    const Vector3&  P,
-                                                                    const Vector3&  T0,
-                                                                    const Vector3&  T1,
-                                                                    const Vector3&  T2)
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P,
+                                                                    const Vector3& T0,
+                                                                    const Vector3& T1,
+                                                                    const Vector3& T2)
     {
         using namespace codim_ipc_contact;
         using namespace distance;
@@ -452,16 +452,16 @@ namespace sym::codim_ipc_simplex_contact
     }
 
     template <typename Hessian, typename HessScratch>
-    inline __device__ void PE_barrier_gradient_hessian_with_scratch(Vector9&        G,
-                                                                    Hessian&        H,
-                                                                    HessScratch&    HessD,
+    inline __device__ void PE_barrier_gradient_hessian_with_scratch(Vector9& G,
+                                                                    Hessian& H,
+                                                                    HessScratch& HessD,
                                                                     const Vector3i& flag,
-                                                                    Float           kappa,
-                                                                    Float           d_hat,
-                                                                    Float           thickness,
-                                                                    const Vector3&  P,
-                                                                    const Vector3&  E0,
-                                                                    const Vector3&  E1)
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P,
+                                                                    const Vector3& E0,
+                                                                    const Vector3& E1)
     {
         using namespace codim_ipc_contact;
         using namespace distance;
@@ -542,15 +542,15 @@ namespace sym::codim_ipc_simplex_contact
     }
 
     template <typename Hessian, typename HessScratch>
-    inline __device__ void PP_barrier_gradient_hessian_with_scratch(Vector6&        G,
-                                                                    Hessian&        H,
-                                                                    HessScratch&    HessD,
+    inline __device__ void PP_barrier_gradient_hessian_with_scratch(Vector6& G,
+                                                                    Hessian& H,
+                                                                    HessScratch& HessD,
                                                                     const Vector2i& flag,
-                                                                    Float           kappa,
-                                                                    Float           d_hat,
-                                                                    Float           thickness,
-                                                                    const Vector3&  P0,
-                                                                    const Vector3&  P1)
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P0,
+                                                                    const Vector3& P1)
     {
         using namespace codim_ipc_contact;
         using namespace distance;

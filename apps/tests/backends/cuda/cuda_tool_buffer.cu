@@ -26,6 +26,7 @@
 
 #include <cuda_tool/cuda_tool.h>
 #include <cuda_tool/cub.h>
+#include <type_define.h>
 
 #include <app/app.h>
 
@@ -131,6 +132,40 @@ TEST_CASE("cuda_tool DeviceVector growth policies", "[cuda][cuda_tool][buffer]")
         std::vector<int> host;
         values.copy_to(host);
         REQUIRE(host == std::vector<int>(4, 5));
+    }
+
+    SECTION("resize zero-initializes newly expanded Eigen matrix elements")
+    {
+        using uipc::Matrix3x3;
+        DeviceBuffer<Matrix3x3> mats;
+        Matrix3x3               ones = Matrix3x3::Ones();
+        mats.resize(2, ones);
+        mats.resize(1);
+        mats.resize(4);
+
+        std::vector<Matrix3x3> host;
+        mats.copy_to(host);
+        REQUIRE(host.size() == 4);
+        REQUIRE(host[0] == ones);
+        REQUIRE(host[1] == Matrix3x3::Zero());
+        REQUIRE(host[2] == Matrix3x3::Zero());
+        REQUIRE(host[3] == Matrix3x3::Zero());
+    }
+
+    SECTION("DeviceBuffer2D clear and release reset extent")
+    {
+        using uipc::backend::cuda_tool::DeviceBuffer2D;
+        using uipc::backend::cuda_tool::Extent2D;
+        DeviceBuffer2D<int> grid(Extent2D{3, 4});
+        REQUIRE(grid.extent().h == 3);
+        REQUIRE(grid.extent().w == 4);
+        grid.clear();
+        REQUIRE(grid.extent().h == 0);
+        REQUIRE(grid.extent().w == 0);
+        grid.resize(Extent2D{2, 5});
+        grid.release();
+        REQUIRE(grid.extent().h == 0);
+        REQUIRE(grid.extent().w == 0);
     }
 
     SECTION("discard reserve keeps the logical size and requested capacity")

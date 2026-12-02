@@ -875,7 +875,7 @@ UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
                                                    const Eigen::Vector<T, 3>& t1,
                                                    const Eigen::Vector<T, 3>& t2,
                                                    Hessian& H,
-                                                   T*       h9_scratch = nullptr)
+                                                   T* h9_scratch = nullptr)
 {
     H.setZero();
 
@@ -905,8 +905,7 @@ UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
 
         if(h9_scratch != nullptr)
         {
-            details::H_PE3D(
-                P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
+            details::H_PE3D(P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
             Eigen::Map<const Eigen::Matrix<T, 9, 9>> H9(h9_scratch);
 #pragma unroll
             for(int i = 0; i < 3; ++i)
@@ -944,7 +943,7 @@ UIPC_GENERIC void edge_edge_distance2_hessian(const Vector4i&            flag,
                                               const Eigen::Vector<T, 3>& eb0,
                                               const Eigen::Vector<T, 3>& eb1,
                                               Hessian&                   H,
-                                              T*                         h9_scratch = nullptr)
+                                              T* h9_scratch = nullptr)
 {
     H.setZero();
 
@@ -974,8 +973,7 @@ UIPC_GENERIC void edge_edge_distance2_hessian(const Vector4i&            flag,
 
         if(h9_scratch != nullptr)
         {
-            details::H_PE3D(
-                P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
+            details::H_PE3D(P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
             Eigen::Map<const Eigen::Matrix<T, 9, 9>> H9(h9_scratch);
 #pragma unroll
             for(int i = 0; i < 3; ++i)

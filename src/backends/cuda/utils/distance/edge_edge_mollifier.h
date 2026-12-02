@@ -38,7 +38,7 @@ UIPC_GENERIC void edge_edge_cross_norm2_hessian(const Eigen::Vector<T, 3>& ea0,
                                                 const Eigen::Vector<T, 3>& ea1,
                                                 const Eigen::Vector<T, 3>& eb0,
                                                 const Eigen::Vector<T, 3>& eb1,
-                                                Hessian&                   HessianOut);
+                                                Hessian& HessianOut);
 
 template <typename T>
 UIPC_GENERIC void edge_edge_mollifier(const Eigen::Vector<T, 3>& ea0,

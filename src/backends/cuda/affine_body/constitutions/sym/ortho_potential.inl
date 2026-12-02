@@ -51,9 +51,18 @@ q:
         * (2 * uipc::backend::cuda::sym_math::sq(q(10) * q(4) + q(11) * q(5) + q(3) * q(9))
            + 2 * uipc::backend::cuda::sym_math::sq(q(10) * q(7) + q(11) * q(8) + q(6) * q(9))
            + 2 * uipc::backend::cuda::sym_math::sq(q(3) * q(6) + q(4) * q(7) + q(5) * q(8))
-           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(10)) + uipc::backend::cuda::sym_math::sq(q(11)) + uipc::backend::cuda::sym_math::sq(q(9)) - 1)
-           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(3)) + uipc::backend::cuda::sym_math::sq(q(4)) + uipc::backend::cuda::sym_math::sq(q(5)) - 1)
-           + uipc::backend::cuda::sym_math::sq(uipc::backend::cuda::sym_math::sq(q(6)) + uipc::backend::cuda::sym_math::sq(q(7)) + uipc::backend::cuda::sym_math::sq(q(8)) - 1));
+           + uipc::backend::cuda::sym_math::sq(
+               uipc::backend::cuda::sym_math::sq(q(10))
+               + uipc::backend::cuda::sym_math::sq(q(11))
+               + uipc::backend::cuda::sym_math::sq(q(9)) - 1)
+           + uipc::backend::cuda::sym_math::sq(
+               uipc::backend::cuda::sym_math::sq(q(3))
+               + uipc::backend::cuda::sym_math::sq(q(4))
+               + uipc::backend::cuda::sym_math::sq(q(5)) - 1)
+           + uipc::backend::cuda::sym_math::sq(
+               uipc::backend::cuda::sym_math::sq(q(6))
+               + uipc::backend::cuda::sym_math::sq(q(7))
+               + uipc::backend::cuda::sym_math::sq(q(8)) - 1));
 }
 template <typename T>
 __host__ __device__ void dEdq(Eigen::Vector<T, 9>&        R,
@@ -80,10 +89,16 @@ q:
     /* Sub Exprs */
     auto x0 = 4 * q(3) * q(6) + 4 * q(4) * q(7) + 4 * q(5) * q(8);
     auto x1 = 4 * q(10) * q(4) + 4 * q(11) * q(5) + 4 * q(3) * q(9);
-    auto x2 = 4 * uipc::backend::cuda::sym_math::sq(q(3)) + 4 * uipc::backend::cuda::sym_math::sq(q(4)) + 4 * uipc::backend::cuda::sym_math::sq(q(5)) - 4;
+    auto x2 = 4 * uipc::backend::cuda::sym_math::sq(q(3))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(4))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(5)) - 4;
     auto x3 = 4 * q(10) * q(7) + 4 * q(11) * q(8) + 4 * q(6) * q(9);
-    auto x4 = 4 * uipc::backend::cuda::sym_math::sq(q(6)) + 4 * uipc::backend::cuda::sym_math::sq(q(7)) + 4 * uipc::backend::cuda::sym_math::sq(q(8)) - 4;
-    auto x5 = 4 * uipc::backend::cuda::sym_math::sq(q(10)) + 4 * uipc::backend::cuda::sym_math::sq(q(11)) + 4 * uipc::backend::cuda::sym_math::sq(q(9)) - 4;
+    auto x4 = 4 * uipc::backend::cuda::sym_math::sq(q(6))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(7))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(8)) - 4;
+    auto x5 = 4 * uipc::backend::cuda::sym_math::sq(q(10))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(11))
+              + 4 * uipc::backend::cuda::sym_math::sq(q(9)) - 4;
     /* Simplified Expr */
     R(0) = kappa * (q(3) * x2 + q(6) * x0 + q(9) * x1);
     R(1) = kappa * (q(10) * x1 + q(4) * x2 + q(7) * x0);

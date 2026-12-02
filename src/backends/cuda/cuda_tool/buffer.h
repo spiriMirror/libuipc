@@ -33,12 +33,24 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace uipc::backend::cuda_tool
 {
 namespace details
 {
+    template <typename U, typename = void>
+    struct has_static_zero : std::false_type
+    {
+    };
+
+    template <typename U>
+    struct has_static_zero<U, std::void_t<decltype(U::Zero())>>
+        : std::bool_constant<std::is_convertible_v<decltype(U::Zero()), U>>
+    {
+    };
+
     // See device_allocation_epoch().
     inline std::atomic<std::uint64_t> device_allocation_epoch{0};
     inline void                       bump_device_allocation_epoch() noexcept
@@ -221,12 +233,17 @@ class DeviceVector
         size_t old = m_size;
         ensure_capacity_for_resize(n, true, s);
         // muda parity: value-initialize the newly expanded portion
-        // (zero for trivially-constructible types, T{} otherwise)
+        // (zero for trivially-constructible types, T::Zero() for Eigen matrices/
+        // vectors whose default constructor leaves storage uninitialized, T{} otherwise)
         if(n > old)
         {
             if constexpr(std::is_trivially_constructible_v<T>)
             {
                 CUDA_TOOL_CHECK(cudaMemsetAsync(m_data + old, 0, (n - old) * sizeof(T), s));
+            }
+            else if constexpr(details::has_static_zero<T>::value)
+            {
+                fill(subview(old, n - old), T{T::Zero()}, s);
             }
             else
             {
@@ -697,8 +714,16 @@ class DeviceBuffer2D
         m_extent = e;
         m_buf.resize(e.count(), s);
     }
-    void clear() { m_buf.clear(); }
-    void release() { m_buf.release(); }
+    void clear()
+    {
+        m_buf.clear();
+        m_extent = Extent2D{};
+    }
+    void release()
+    {
+        m_buf.release();
+        m_extent = Extent2D{};
+    }
     void fill(const T& v, cudaStream_t s = default_stream())
     {
         m_buf.fill(v, s);

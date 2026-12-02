@@ -111,7 +111,7 @@ void ABDContactDiffDofReporter::Impl::assemble(DiffDofInfo& info)
 
         UIPC_ASSERT(row_count == col_count, "Now only support same dof count for X and Xn");
 
-        auto pGpXn = receiver->H();
+        auto      pGpXn      = receiver->H();
         const int task_count = static_cast<int>(pGpXn.triplet_count());
         if(task_count == 0)
             return;
