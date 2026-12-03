@@ -134,8 +134,9 @@ UIPC_DEVICE bool selfadjoint_evd_four_vertex_translation_free_fixed_bank(Workspa
         }
     }
 
-    Vector9 reduced_eigen_values;
-    const bool success = selfadjoint_evd_fixed_bank_shared<9>(reduced, reduced_eigen_values);
+    Vector9    reduced_eigen_values;
+    const bool success =
+        selfadjoint_evd_fixed_bank_shared<9, false>(reduced, reduced_eigen_values);
 
     eigen_values.setZero();
 #pragma unroll
@@ -230,8 +231,9 @@ UIPC_DEVICE bool selfadjoint_evd_three_vertex_translation_free_fixed_bank(Worksp
         }
     }
 
-    Vector6 reduced_eigen_values;
-    const bool success = selfadjoint_evd_fixed_bank_shared<6>(reduced, reduced_eigen_values);
+    Vector6    reduced_eigen_values;
+    const bool success =
+        selfadjoint_evd_fixed_bank_shared<6, false>(reduced, reduced_eigen_values);
 
     eigen_values.setZero();
 #pragma unroll
@@ -303,8 +305,9 @@ UIPC_DEVICE bool selfadjoint_evd_two_vertex_translation_free_fixed_bank(Workspac
         for(int row = 0; row < 3; ++row)
             reduced(row, col) = red_copy[row][col];
 
-    Vector3 reduced_eigen_values;
-    const bool success = selfadjoint_evd_fixed_bank_shared<3>(reduced, reduced_eigen_values);
+    Vector3    reduced_eigen_values;
+    const bool success =
+        selfadjoint_evd_fixed_bank_shared<3, false>(reduced, reduced_eigen_values);
 
     eigen_values.setZero();
 #pragma unroll
