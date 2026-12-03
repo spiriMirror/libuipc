@@ -124,9 +124,10 @@ class BufferView : public CBufferView<T>
         : Base(data, size, offset)
     {
     }
-    // allow slicing a CBufferView into a read-write view (used by muda callers)
+    // allow slicing a CBufferView into a read-write view (used by muda callers).
+    // other.data() already includes other.offset(), so the new view starts at 0.
     __host__ __device__ explicit BufferView(const CBufferView<T>& other)
-        : Base(const_cast<T*>(other.data()), other.size(), other.offset())
+        : Base(const_cast<T*>(other.data()), other.size(), 0)
     {
     }
 

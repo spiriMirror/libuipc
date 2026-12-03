@@ -107,7 +107,7 @@ class ABDJacobi  // for every point
         if(block_col == 0)
             return (x * Hessian.row(block_row - 1)).eval();
 
-        return ((x * y.transpose()) * Hessian(block_row - 1, block_col - 1)).eval();
+        return ((x * Hessian(block_row - 1, block_col - 1)) * y.transpose()).eval();
     }
 
   private:

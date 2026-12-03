@@ -433,7 +433,21 @@ namespace
         cuda_tool::CBufferView<int>                         sort_index;
         __device__ MatrixConverterBlockT<T, N> operator()(int i) const
         {
-            return blocks(sort_index(i));
+            const int src = __ldg(sort_index.data() + i);
+            if constexpr(N == 1)
+            {
+                return __ldg(blocks.data() + src);
+            }
+            else
+            {
+                MatrixConverterBlockT<T, N> out;
+                const T*                    ptr = blocks.data()[src].data();
+                T*                          dst = out.data();
+#pragma unroll
+                for(int k = 0; k < N * N; ++k)
+                    dst[k] = __ldg(ptr + k);
+                return out;
+            }
         }
     };
 
@@ -857,6 +871,9 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceBCOOMatrix<T, N>& to)
 {
     using namespace cuda_tool;
 
+    if(to.non_zeros() == 0)
+        return;
+
     // alias to reuse the memory
     auto& counts     = unique_counts;
     auto& block_temp = blocks_sorted;
@@ -912,6 +929,9 @@ template <typename T, int N>
 void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceTripletMatrix<T, N>& to)
 {
     using namespace cuda_tool;
+
+    if(to.triplet_count() == 0)
+        return;
 
     // alias to reuse the memory
     auto& counts     = unique_counts;

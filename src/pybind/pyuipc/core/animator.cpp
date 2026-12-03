@@ -76,14 +76,24 @@ Returns:
             {
                 throw py::type_error("The second argument must be a callable");
             }
+            auto fn =
+                std::shared_ptr<py::function>(new py::function(std::move(callable)),
+                                              [](py::function* p)
+                                              {
+                                                  if(Py_IsInitialized())
+                                                  {
+                                                      py::gil_scoped_acquire acquire;
+                                                      delete p;
+                                                  }
+                                              });
             self.insert(obj,
-                        [callable](Animation::UpdateInfo& info)
+                        [fn = std::move(fn)](Animation::UpdateInfo& info)
                         {
                             py::gil_scoped_acquire acquire;
                             try
                             {
-                                // acquire gil
-                                callable(py::cast(info));
+                                // Pass UpdateInfo by reference so mutations on info remain visible to C++.
+                                (*fn)(py::cast(&info, py::return_value_policy::reference));
                             }
                             catch(const std::exception& e)
                             {
@@ -122,27 +132,24 @@ Args:
 Returns:
     int: Number of substeps per frame.)");
 
-    class_Animator.def(
-        "animation_count",
-        &Animator::animation_count,
-        R"(Get the number of animated objects.
+    class_Animator.def("animation_count",
+                       &Animator::animation_count,
+                       R"(Get the number of animated objects.
 Returns:
     int: Number of objects that currently have animation callbacks.)");
 
-    class_Animator.def(
-        "has_animation",
-        &Animator::has_animation,
-        py::arg("object_id"),
-        R"(Check whether an object has a registered animation callback.
+    class_Animator.def("has_animation",
+                       &Animator::has_animation,
+                       py::arg("object_id"),
+                       R"(Check whether an object has a registered animation callback.
 Args:
     object_id: Object id to query.
 Returns:
     bool: True if the object is animated, False otherwise.)");
 
-    class_Animator.def(
-        "animation_ids",
-        &Animator::animation_ids,
-        R"(Get sorted object ids that have registered animation callbacks.
+    class_Animator.def("animation_ids",
+                       &Animator::animation_ids,
+                       R"(Get sorted object ids that have registered animation callbacks.
 Returns:
     list[int]: Animated object ids.)");
 

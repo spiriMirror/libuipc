@@ -116,7 +116,8 @@ namespace
         auto Vdt2 = volumes(I) * dt * dt;
 
         Matrix3x3 dEdF;
-        SNH::dEdF(dEdF, mu, lambda, F);
+        Float     J;
+        SNH::dEdF_with_det(dEdF, J, mu, lambda, F);
         auto VecdEdF = flatten(dEdF);
         VecdEdF *= Vdt2;
 
@@ -146,89 +147,98 @@ namespace
         if(gradient_only)
             return;
 
-        // analytically SPD-projected 9x9 energy Hessian (Stiff SNK1);
-        // scaling by the positive Vdt2 commutes with the projection
-        Matrix9x9 ddEddF;
         if constexpr(ProjectHessian)
-            SNH::ddEddF_spd(ddEddF, mu, lambda, F);
-        else
-            ddEddF = tet_diff::exact_hessian(F, mu, lambda);
-        ddEddF *= Vdt2;
-
-        // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
-        // vertex is the one with the smaller global index (ties keep the local
-        // order), i.e. the lower rank below. Visiting the blocks by rank lets
-        // each left vertex form its products shape_gradient(k) *
-        // ddEddF(3k+a, 3l+b) once for all of its blocks; every block still
-        // adds the same terms in the same order as
-        // fem::project_F_hessian_block, so the result is bitwise unchanged.
-        int rank[StencilSize];
-#pragma unroll
-        for(int v = 0; v < StencilSize; ++v)
         {
-            rank[v] = 0;
-#pragma unroll
-            for(int u = 0; u < StencilSize; ++u)
+            auto write_block = [&](int a, int b, const Matrix3x3& H_ab)
             {
-                if(u != v && (tet(u) < tet(v) || (tet(u) == tet(v) && u < v)))
-                    ++rank[v];
-            }
+                const int lo   = min(a, b);
+                const int hi   = max(a, b);
+                const int slot = I * HalfHessianSize + lo * (7 - lo) / 2 + hi;
+                const int ta   = tet(a);
+                const int tb   = tet(b);
+                if(ta < tb || (ta == tb && a <= b))
+                    H3x3s(slot).write(ta, tb, H_ab);
+                else
+                    H3x3s(slot).write(tb, ta, H_ab.transpose());
+            };
+            SNH::project_tet_hessian_spd(mu, lambda, F, J, Vdt2, shape_gradients, write_block);
         }
-
-        int     local[StencilSize];  // local vertex of each rank
-        Vector3 G[StencilSize];      // its shape gradient
-#pragma unroll
-        for(int r = 0; r < StencilSize; ++r)
+        else
         {
-            local[r] = 0;
-            G[r]     = shape_gradients.col(0);
+            Matrix9x9 ddEddF = tet_diff::exact_hessian(F, mu, lambda);
+            ddEddF *= Vdt2;
+
+            // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
+            // vertex is the one with the smaller global index (ties keep the local
+            // order), i.e. the lower rank below.
+            int rank[StencilSize];
 #pragma unroll
-            for(int v = 1; v < StencilSize; ++v)
+            for(int v = 0; v < StencilSize; ++v)
             {
-                if(rank[v] == r)
+                rank[v] = 0;
+#pragma unroll
+                for(int u = 0; u < StencilSize; ++u)
                 {
-                    local[r] = v;
-                    G[r]     = shape_gradients.col(v);
+                    if(u != v && (tet(u) < tet(v) || (tet(u) == tet(v) && u < v)))
+                        ++rank[v];
                 }
             }
-        }
 
+            int     local[StencilSize];  // local vertex of each rank
+            Vector3 G[StencilSize];      // its shape gradient
 #pragma unroll
-        for(int r = 0; r < StencilSize; ++r)
-        {
-            Matrix3x3 H[StencilSize];  // blocks (r, s), s >= r
-#pragma unroll
-            for(int s = r; s < StencilSize; ++s)
-                H[s].setZero();
-
-#pragma unroll
-            for(int a = 0; a < 3; ++a)
+            for(int r = 0; r < StencilSize; ++r)
             {
+                local[r] = 0;
+                G[r]     = shape_gradients.col(0);
 #pragma unroll
-                for(int b = 0; b < 3; ++b)
+                for(int v = 1; v < StencilSize; ++v)
                 {
-#pragma unroll
-                    for(int k = 0; k < 3; ++k)
+                    if(rank[v] == r)
                     {
-#pragma unroll
-                        for(int l = 0; l < 3; ++l)
-                        {
-                            Float product = G[r](k) * ddEddF(3 * k + a, 3 * l + b);
-#pragma unroll
-                            for(int s = r; s < StencilSize; ++s)
-                                H[s](a, b) += product * G[s](l);
-                        }
+                        local[r] = v;
+                        G[r]     = shape_gradients.col(v);
                     }
                 }
             }
 
 #pragma unroll
-            for(int s = r; s < StencilSize; ++s)
+            for(int r = 0; r < StencilSize; ++r)
             {
-                int lo = min(local[r], local[s]);
-                int hi = max(local[r], local[s]);
-                H3x3s(I * HalfHessianSize + lo * (7 - lo) / 2 + hi)
-                    .write(tet(local[r]), tet(local[s]), H[s]);
+                Matrix3x3 H[StencilSize];  // blocks (r, s), s >= r
+#pragma unroll
+                for(int s = r; s < StencilSize; ++s)
+                    H[s].setZero();
+
+#pragma unroll
+                for(int a = 0; a < 3; ++a)
+                {
+#pragma unroll
+                    for(int b = 0; b < 3; ++b)
+                    {
+#pragma unroll
+                        for(int k = 0; k < 3; ++k)
+                        {
+#pragma unroll
+                            for(int l = 0; l < 3; ++l)
+                            {
+                                Float product = G[r](k) * ddEddF(3 * k + a, 3 * l + b);
+#pragma unroll
+                                for(int s = r; s < StencilSize; ++s)
+                                    H[s](a, b) += product * G[s](l);
+                            }
+                        }
+                    }
+                }
+
+#pragma unroll
+                for(int s = r; s < StencilSize; ++s)
+                {
+                    int lo = min(local[r], local[s]);
+                    int hi = max(local[r], local[s]);
+                    H3x3s(I * HalfHessianSize + lo * (7 - lo) / 2 + hi)
+                        .write(tet(local[r]), tet(local[s]), H[s]);
+                }
             }
         }
     }
@@ -300,6 +310,34 @@ namespace
             return;
         StableNeoHookean3D_gradient_hessian<true>(
             I, mus, lambdas, indices, xs, Dm_invs, {}, direct_gradients, is_fixed, H3x3s, volumes, dt, false);
+    }
+    int cached_sm_count()
+    {
+        static thread_local int cached_device = -1;
+        static thread_local int cached_sms    = 0;
+        int                     device        = 0;
+        CUDA_TOOL_CHECK(cudaGetDevice(&device));
+        if(device != cached_device || cached_sms <= 0)
+        {
+            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(
+                &cached_sms, cudaDevAttrMultiProcessorCount, device));
+            cached_device = device;
+        }
+        return cached_sms;
+    }
+
+    // Spread a register-heavy FP64 kernel across up to target_blocks SMs by
+    // narrowing the block width (in warps) when default_block leaves SMs idle.
+    int spread_fp64_block_dim(int n, int default_block, int target_blocks)
+    {
+        if(n <= 0 || target_blocks <= 0 || default_block <= 32)
+            return default_block;
+        const int default_grid = (n + default_block - 1) / default_block;
+        if(default_grid >= target_blocks)
+            return default_block;
+        const int per_block = (n + target_blocks - 1) / target_blocks;
+        const int rounded   = ((per_block + 31) / 32) * 32;
+        return std::clamp(rounded, 32, default_block);
     }
 }  // namespace
 
@@ -399,7 +437,8 @@ class StableNeoHookean3D final : public FEM3DConstitution
             // same launch shape as the doublet kernel, within the grid cap
             auto k = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
             auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
-            int grid = cuda_tool::best_grid_dim(n, d);
+            const int default_bd = cuda_tool::best_block_dim(d);
+            int       grid       = (n + default_bd - 1) / default_bd;
             if(info.block_cap() > 0 && grid > info.block_cap())
             {
                 // the narrowest width (a warp at a time) that covers the
@@ -441,19 +480,35 @@ class StableNeoHookean3D final : public FEM3DConstitution
                     return;
                 }
                 grid = info.block_cap();
+                k<<<grid, default_bd, 0, info.stream()>>>(mus.cview(),
+                                                          lambdas.cview(),
+                                                          info.indices(),
+                                                          info.xs(),
+                                                          info.Dm_invs(),
+                                                          info.direct_gradients(),
+                                                          info.is_fixed(),
+                                                          info.hessians(),
+                                                          info.rest_volumes(),
+                                                          info.dt(),
+                                                          n);
+                info.gradients_added_directly();
+                return;
             }
-            k<<<grid, cuda_tool::best_block_dim(d), 0, info.stream()>>>(
-                mus.cview(),
-                lambdas.cview(),
-                info.indices(),
-                info.xs(),
-                info.Dm_invs(),
-                info.direct_gradients(),
-                info.is_fixed(),
-                info.hessians(),
-                info.rest_volumes(),
-                info.dt(),
-                n);
+            const int target_blocks =
+                info.block_cap() > 0 ? info.block_cap() : 4 * cached_sm_count();
+            const int bd = spread_fp64_block_dim(n, default_bd, target_blocks);
+            grid         = (n + bd - 1) / bd;
+            k<<<grid, bd, 0, info.stream()>>>(mus.cview(),
+                                              lambdas.cview(),
+                                              info.indices(),
+                                              info.xs(),
+                                              info.Dm_invs(),
+                                              info.direct_gradients(),
+                                              info.is_fixed(),
+                                              info.hessians(),
+                                              info.rest_volumes(),
+                                              info.dt(),
+                                              n);
             info.gradients_added_directly();
             return;
         }
@@ -462,18 +517,23 @@ class StableNeoHookean3D final : public FEM3DConstitution
                      StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
-                mus.cview(),
-                lambdas.cview(),
-                info.indices(),
-                info.xs(),
-                info.Dm_invs(),
-                info.gradients(),
-                info.hessians(),
-                info.rest_volumes(),
-                info.dt(),
-                info.gradient_only(),
-                n);
+            const int default_bd = cuda_tool::best_block_dim(k);
+            const int bd =
+                info.gradient_only() ?
+                    default_bd :
+                    spread_fp64_block_dim(n, default_bd, 4 * cached_sm_count());
+            const int grid = (n + bd - 1) / bd;
+            k<<<grid, bd, 0, info.stream()>>>(mus.cview(),
+                                              lambdas.cview(),
+                                              info.indices(),
+                                              info.xs(),
+                                              info.Dm_invs(),
+                                              info.gradients(),
+                                              info.hessians(),
+                                              info.rest_volumes(),
+                                              info.dt(),
+                                              info.gradient_only(),
+                                              n);
         }
     }
 };

@@ -225,6 +225,11 @@ namespace
 
             aabbs(parent) = L.merged(R);
 
+            // Publish the updated internal AABB before incrementing our
+            // parent's arrival flag so the second child sees this write after
+            // its acquire fence.
+            ::cuda::atomic_thread_fence(::cuda::memory_order_release, ::cuda::thread_scope_system);
+
             // look the next parent...
             parent = nodes(parent).parent_idx;
         }
@@ -257,10 +262,10 @@ UIPC_INLINE UIPC_GENERIC std::uint32_t expand_bits(std::uint32_t v) noexcept
 
 UIPC_INLINE UIPC_GENERIC std::uint32_t morton_code(Eigen::Vector3f xyz) noexcept
 {
-    xyz = xyz.cwiseMin(1.0).cwiseMax(0.0);
-    const std::uint32_t xx = expand_bits(static_cast<std::uint32_t>(xyz.x() * 1024.0));
-    const std::uint32_t yy = expand_bits(static_cast<std::uint32_t>(xyz.y() * 1024.0));
-    const std::uint32_t zz = expand_bits(static_cast<std::uint32_t>(xyz.z() * 1024.0));
+    xyz = xyz.cwiseMin(1.0f).cwiseMax(0.0f);
+    const std::uint32_t xx = expand_bits(static_cast<std::uint32_t>(xyz.x() * 1023.0f));
+    const std::uint32_t yy = expand_bits(static_cast<std::uint32_t>(xyz.y() * 1023.0f));
+    const std::uint32_t zz = expand_bits(static_cast<std::uint32_t>(xyz.z() * 1023.0f));
     return xx * 4 + yy * 2 + zz;
 }
 
@@ -416,8 +421,10 @@ namespace
                            aabb.min().y(),
                            aabb.min().z());
 
+        const Eigen::Vector3f sizes = max_aabb->sizes();
         p -= max_aabb->min();
-        p.array() /= max_aabb->sizes().array();
+        for(int d = 0; d < 3; ++d)
+            p(d) = sizes(d) > 0.0f ? p(d) / sizes(d) : 0.0f;
         mortons(i) = detail::morton_code(p);
     }
 
@@ -624,14 +631,20 @@ UIPC_INLINE void LinearBVH::update(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
                 aabbs.size(),
                 m_indices.size());
 
-    // 1) update leaf aabbs
-    auto leaf_aabbs = m_aabbs.view(m_nodes.size() - aabbs.size());
+    // 1) reset internal aabbs and update leaf aabbs on stream s
+    const auto num_internal_nodes = m_nodes.size() - aabbs.size();
+    if(num_internal_nodes > 0)
+    {
+        LinearBVHAABB default_aabb;
+        BufferLaunch(s).fill(m_aabbs.view(0, num_internal_nodes), default_aabb);
+    }
+    auto leaf_aabbs = m_aabbs.view(num_internal_nodes);
     {
         int n = (int)aabbs.size();
         if(n > 0)
         {
             auto k = linear_bvh_update_leaf_aabbs_kernel;
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
+            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_new_to_old.viewer(), aabbs.viewer(), leaf_aabbs.viewer(), n);
         }
     }

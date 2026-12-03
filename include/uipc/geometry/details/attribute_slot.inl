@@ -1,4 +1,5 @@
 #include <uipc/common/format.h>
+#include <uipc/common/log.h>
 #include <uipc/common/readable_type_name.h>
 
 namespace uipc::geometry
@@ -89,9 +90,13 @@ S<IAttributeSlot> AttributeSlot<T>::do_clone_empty(std::string_view name, bool a
 template <typename T>
 void AttributeSlot<T>::do_share_from(const IAttributeSlot& other) noexcept
 {
+    UIPC_ASSERT(type_name() == other.type_name(),
+                "AttributeSlot::share_from type mismatch: expected '{}', got '{}'.",
+                type_name(),
+                other.type_name());
     auto& other_slot = static_cast<const AttributeSlot<T>&>(other);
-    m_name           = other_slot.m_name;
-    m_attribute      = other_slot.m_attribute;
+    // Keep m_name: it identifies this slot inside its owning AttributeCollection.
+    m_attribute = other_slot.m_attribute;
     // m_last_modified is updated in base class
     m_is_evolving = other_slot.m_is_evolving;
 }

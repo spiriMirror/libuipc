@@ -14,11 +14,26 @@ PyBuffer::PyBuffer(py::module& m)
         py::init(
             [](py::function resize_func, py::function get_buffer_view_func)
             {
-                return Buffer{[resize_func](SizeT size)
+                auto make_gil_safe = [](py::function f)
+                {
+                    return std::shared_ptr<py::function>(new py::function(std::move(f)),
+                                                         [](py::function* p)
+                                                         {
+                                                             if(Py_IsInitialized())
+                                                             {
+                                                                 py::gil_scoped_acquire acquire;
+                                                                 delete p;
+                                                             }
+                                                         });
+                };
+                auto safe_resize = make_gil_safe(std::move(resize_func));
+                auto safe_view = make_gil_safe(std::move(get_buffer_view_func));
+                return Buffer{[safe_resize = std::move(safe_resize)](SizeT size)
                               {
+                                  py::gil_scoped_acquire acquire;
                                   try
                                   {
-                                      resize_func(size);
+                                      (*safe_resize)(size);
                                   }
                                   catch(const std::exception& e)
                                   {
@@ -26,12 +41,13 @@ PyBuffer::PyBuffer(py::module& m)
                                                                e.what()));
                                   }
                               },
-                              [get_buffer_view_func]() -> BufferView
+                              [safe_view = std::move(safe_view)]() -> BufferView
                               {
-                                  BufferView bv;
+                                  py::gil_scoped_acquire acquire;
+                                  BufferView             bv;
                                   try
                                   {
-                                      bv = py::cast<BufferView>(get_buffer_view_func());
+                                      bv = py::cast<BufferView>((*safe_view)());
                                   }
                                   catch(const std::exception& e)
                                   {

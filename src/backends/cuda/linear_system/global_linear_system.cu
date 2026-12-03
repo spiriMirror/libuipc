@@ -97,18 +97,19 @@ void GlobalLinearSystem::prepare_adjoint_system()
     m_impl.build_linear_system();
 }
 
-void GlobalLinearSystem::solve_adjoint_variable(cuda_tool::DenseVectorView<Float> lambda,
-                                                cuda_tool::CDenseVectorView<Float> rhs)
+GlobalLinearSystem::AdjointInitialMeasure GlobalLinearSystem::solve_adjoint_variable(
+    cuda_tool::DenseVectorView<Float> lambda, cuda_tool::CDenseVectorView<Float> rhs)
 {
     UIPC_ASSERT(lambda.size() == dof_count() && rhs.size() == dof_count(),
                 "Adjoint dimensions do not match the current frame");
     if(m_impl.empty_system)
-        return;
+        return {.provided = true, .pending = false, .value = 0};
     UIPC_ASSERT(m_impl.iterative_solver, "An iterative solver is required for adjoints");
     SolvingInfo info{&m_impl};
-    info.m_b           = rhs;
-    info.m_x           = lambda;
-    const auto& config = world().scene().config();
+    info.m_b                              = rhs;
+    info.m_x                              = lambda;
+    info.m_require_nonnegative_initial_rz = true;
+    const auto& config                    = world().scene().config();
     info.m_tolerance_override =
         config.find<Float>("diff_sim/linear_system/tol_rate")->view()[0];
     info.m_iteration_limit_override =
@@ -116,6 +117,17 @@ void GlobalLinearSystem::solve_adjoint_variable(cuda_tool::DenseVectorView<Float
     info.m_graph_mode_override =
         config.find<IndexT>("diff_sim/linear_system/use_cuda_graph")->view()[0];
     m_impl.iterative_solver->solve(info);
+    if(info.has_initial_rz_pending())
+        return {.provided = true, .pending = true, .value = 0};
+    if(info.has_initial_rz())
+        return {.provided = true, .pending = false, .value = info.initial_rz()};
+    return {};
+}
+
+Float GlobalLinearSystem::pending_adjoint_initial_rz()
+{
+    UIPC_ASSERT(m_impl.iterative_solver, "An iterative solver is required for adjoints");
+    return m_impl.iterative_solver->pending_initial_rz();
 }
 
 REGISTER_SIM_SYSTEM(GlobalLinearSystem);
@@ -1453,11 +1465,14 @@ void GlobalLinearSystem::Impl::compute_gradient(ComputeGradientInfo& info)
     }
 
     // assemble gradient only
+    auto diag_dof_counts  = diag_dof_offsets_counts.counts();
+    auto diag_dof_offsets = diag_dof_offsets_counts.offsets();
     for(auto&& [i, diag_subsystem] : enumerate(diag_subsystem_view))
     {
         DiagInfo diag_info{this};
-        diag_info.m_index           = diag_subsystem->m_index;
-        diag_info.m_gradients       = info.m_gradients;
+        diag_info.m_index = diag_subsystem->m_index;
+        diag_info.m_gradients =
+            info.m_gradients.subview(diag_dof_offsets[i], diag_dof_counts[i]);
         diag_info.m_hessians        = TripletMatrixView{};
         diag_info.m_gradient_only   = true;
         diag_info.m_component_flags = info.m_flags;

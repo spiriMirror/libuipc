@@ -113,21 +113,9 @@ namespace
         auto global_thread_id = blockDim.x * blockIdx.x + threadIdx.x;
         int  lane_id          = threadIdx.x & (WarpSize - 1);
 
-        int    prev_i = -1;
-        int    next_i = -1;
-        int    i      = -1;
-        bool   valid  = false;
+        int    i     = -1;
+        bool   valid = false;
         ValueT value;
-
-        if(global_thread_id > 0 && global_thread_id < in_size)
-        {
-            prev_i = get_key_op(global_thread_id - 1);
-        }
-
-        if(global_thread_id < in_size - 1)
-        {
-            next_i = get_key_op(global_thread_id + 1);
-        }
 
         if(global_thread_id < in_size)
         {
@@ -140,6 +128,18 @@ namespace
             i     = -1;
             value = ValueT{0};
         }
+
+        // Obtain neighbor keys via warp shuffle (only lane 0 and lane 31 read boundary keys).
+        // Out-of-range lanes keep prev_i = -1 to match CUB's tail segment boundary.
+        int prev_i = __shfl_up_sync(0xffffffffu, i, 1);
+        if(!valid)
+            prev_i = -1;
+        else if(lane_id == 0)
+            prev_i = (global_thread_id > 0) ? get_key_op(global_thread_id - 1) : -1;
+
+        int next_i = -1;
+        if(lane_id == WarpSize - 1 && global_thread_id + 1 < in_size)
+            next_i = get_key_op(global_thread_id + 1);
 
         const int              is_head  = lane_id == 0 ? 1 : b2i(prev_i != i);
         const WarpHeadSegments segments = warp_head_segments(is_head, lane_id);
@@ -176,21 +176,9 @@ namespace
         auto global_thread_id = blockDim.x * blockIdx.x + threadIdx.x;
         int  lane_id          = threadIdx.x & (WarpSize - 1);
 
-        int    prev_i = -1;
-        int    next_i = -1;
-        int    i      = -1;
-        bool   valid  = false;
+        int    i     = -1;
+        bool   valid = false;
         Matrix value;
-
-        if(global_thread_id > 0 && global_thread_id < in_size)
-        {
-            prev_i = get_key_op(global_thread_id - 1);
-        }
-
-        if(global_thread_id < in_size - 1)
-        {
-            next_i = get_key_op(global_thread_id + 1);
-        }
 
         if(global_thread_id < in_size)
         {
@@ -203,6 +191,18 @@ namespace
             i = -1;
             value.setZero();
         }
+
+        // Obtain neighbor keys via warp shuffle (only lane 0 and lane 31 read boundary keys).
+        // Out-of-range lanes keep prev_i = -1 to match CUB's tail segment boundary.
+        int prev_i = __shfl_up_sync(0xffffffffu, i, 1);
+        if(!valid)
+            prev_i = -1;
+        else if(lane_id == 0)
+            prev_i = (global_thread_id > 0) ? get_key_op(global_thread_id - 1) : -1;
+
+        int next_i = -1;
+        if(lane_id == WarpSize - 1 && global_thread_id + 1 < in_size)
+            next_i = get_key_op(global_thread_id + 1);
 
         const int              is_head  = lane_id == 0 ? 1 : b2i(prev_i != i);
         const WarpHeadSegments segments = warp_head_segments(is_head, lane_id);

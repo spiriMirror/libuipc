@@ -349,8 +349,9 @@ void LineSearcher::launch_initial_energy()
 {
     Timer timer{"Compute Energy"};
 
-    // A line search that threw before reading its E_0 left it pending; the
-    // copy is complete before this one in stream order.
+    // A line search that threw before reading its E_0 or completing a trial
+    // left them pending; drain them before starting a fresh initial energy.
+    discard_energy();
     if(std::exchange(m_initial_energy_pending, false))
         CUDA_TOOL_CHECK(cudaEventSynchronize(m_initial_energy_ready));
     enqueue_energy(true);

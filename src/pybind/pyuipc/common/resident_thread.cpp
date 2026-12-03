@@ -22,17 +22,27 @@ PyResidentThread::PyResidentThread(py::module& m)
         {
             // func must be a callable object with no arguments
             PYUIPC_ASSERT(py::isinstance<py::function>(func), "func must be a callable object");
+            auto safe_func =
+                std::shared_ptr<py::function>(new py::function(std::move(func)),
+                                              [](py::function* p)
+                                              {
+                                                  if(Py_IsInitialized())
+                                                  {
+                                                      py::gil_scoped_acquire acquire;
+                                                      delete p;
+                                                  }
+                                              });
             return self.post(
-                [func]()
+                [safe_func = std::move(safe_func)]()
                 {
                     py::gil_scoped_acquire acquire;
                     try
                     {
-                        func();
+                        (*safe_func)();
                     }
                     catch(const std::exception& e)
                     {
-                        logger::error("Exception in ResidentThread:", e.what());
+                        logger::error("Exception in ResidentThread: {}", e.what());
                     }
                 });
         },

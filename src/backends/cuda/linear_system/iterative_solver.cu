@@ -131,4 +131,15 @@ SizeT IterativeSolver::pending_iter_count()
 {
     return do_pending_iter_count();
 }
+
+Float IterativeSolver::do_pending_initial_rz()
+{
+    UIPC_ASSERT(false, "{} reported a pending initial rz without providing it", name());
+    return 0;
+}
+
+Float IterativeSolver::pending_initial_rz()
+{
+    return do_pending_initial_rz();
+}
 }  // namespace uipc::backend::cuda

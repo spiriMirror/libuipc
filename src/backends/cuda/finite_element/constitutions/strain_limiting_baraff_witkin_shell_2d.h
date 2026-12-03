@@ -199,12 +199,138 @@ namespace sym::strainlimiting_baraff_witkin_shell_2d
         }
 
 
-        Float stretch_energy_a =
-            std::pow(I5u - 1, 2) + ucoeff * strainRate * std::pow(I5u - 1, 3);
-        Float stretch_energy_b =
-            std::pow(I5v - 1, 2) + vcoeff * strainRate * std::pow(I5v - 1, 3);
+        const Float du = I5u - Float(1);
+        const Float dv = I5v - Float(1);
+        const Float stretch_energy_a =
+            du * du + (ucoeff ? strainRate * du * du * du : Float(0));
+        const Float stretch_energy_b =
+            dv * dv + (vcoeff ? strainRate * dv * dv * dv : Float(0));
 
         return stretchA * stretch_energy_a + stretchB * stretch_energy_b + shearS * shear_energy;
+    }
+
+    // Fast combined gradient and PSD-projected 6x6 Hessian blocks (D00, D11, D01)
+    // for canonical rest-frame axes a=(1,0), b=(0,1). Avoids redundant sqrt()
+    // calls and eliminates intermediate Matrix6x6 temporaries.
+    inline UIPC_GENERIC void d2EdF2_canonical(Matrix<Float, 3, 2>& dEdF_out,
+                                              Matrix3x3&           D00,
+                                              Matrix3x3&           D11,
+                                              Matrix3x3&           D01,
+                                              const Matrix<Float, 3, 2>& F,
+                                              Float stretchA,
+                                              Float stretchB,
+                                              Float shearS,
+                                              Float strainRate,
+                                              bool  compute_hessian)
+    {
+        const Vector3 f0 = F.col(0);
+        const Vector3 f1 = F.col(1);
+        const Float   I6 = f0.dot(f1);
+
+        const Float sq0      = f0.squaredNorm();
+        const Float sq1      = f1.squaredNorm();
+        const Float I5u      = sq0 > Float(1e-12) ? sq0 : Float(1e-12);
+        const Float I5v      = sq1 > Float(1e-12) ? sq1 : Float(1e-12);
+        const Float sqrtI5u  = sqrt(I5u);
+        const Float sqrtI5v  = sqrt(I5v);
+        const Float invSqrtU = Float(1) / sqrtI5u;
+        const Float invSqrtV = Float(1) / sqrtI5v;
+
+        Float ucoeff = Float(1) - invSqrtU;
+        Float vcoeff = Float(1) - invSqrtV;
+        if(I5u > Float(1))
+            ucoeff += Float(1.5) * strainRate * (sqrtI5u + invSqrtU - Float(2));
+        if(I5v > Float(1))
+            vcoeff += Float(1.5) * strainRate * (sqrtI5v + invSqrtV - Float(2));
+
+        const Float two_shear_I6 = Float(2) * shearS * I6;
+        dEdF_out.col(0) = (Float(2) * stretchA * ucoeff) * f0 + two_shear_I6 * f1;
+        dEdF_out.col(1) = (Float(2) * stretchB * vcoeff) * f1 + two_shear_I6 * f0;
+
+        if(!compute_hessian)
+            return;
+
+        // Stretch diagonal blocks
+        const Float diag_u = sqrtI5u > Float(1) ?
+                                 stretchA
+                                     * ((sqrtI5u - Float(1))
+                                        * (Float(3) * sqrtI5u * strainRate
+                                           - Float(3) * strainRate + Float(2))
+                                        * invSqrtU) :
+                                 Float(0);
+        const Float diag_v = sqrtI5v > Float(1) ?
+                                 stretchB
+                                     * ((sqrtI5v - Float(1))
+                                        * (Float(3) * sqrtI5v * strainRate
+                                           - Float(3) * strainRate + Float(2))
+                                        * invSqrtV) :
+                                 Float(0);
+
+        const Float uCoeff =
+            stretchA
+            * (sqrtI5u > Float(1) ?
+                   (Float(3) * I5u * strainRate - Float(3) * strainRate + Float(2)) * invSqrtU :
+                   Float(2));
+        const Float vCoeff =
+            stretchB
+            * (sqrtI5v > Float(1) ?
+                   (Float(3) * I5v * strainRate - Float(3) * strainRate + Float(2)) * invSqrtV :
+                   Float(2));
+
+        const Vector3 fu = f0.normalized();
+        const Vector3 fv = f1.normalized();
+
+        D00 = uCoeff * (fu * fu.transpose());
+        D00(0, 0) += diag_u;
+        D00(1, 1) += diag_u;
+        D00(2, 2) += diag_u;
+
+        D11 = vCoeff * (fv * fv.transpose());
+        D11(0, 0) += diag_v;
+        D11(1, 1) += diag_v;
+        D11(2, 2) += diag_v;
+
+        // Shear blocks: H_swap = [[0, I], [I, 0]], T = 0.5 * [[I, s*I], [s*I, I]]
+        // vec_g = [f1; f0], so (I6 * H_swap + lambda0 * I) * vec_g = [I6*f0 + lambda0*f1; I6*f1 + lambda0*f0]
+        const Float signI6 = (I6 >= Float(0)) ? Float(1) : Float(-1);
+        const Float I2     = sq0 + sq1;
+        const Float lambda0 = Float(0.5) * (I2 + sqrt(I2 * I2 + Float(12) * I6 * I6));
+        const Vector3 q_top_u = I6 * f0 + lambda0 * f1;
+        const Vector3 q_bot_u = I6 * f1 + lambda0 * f0;
+        const Float   q_sqn   = q_top_u.squaredNorm() + q_bot_u.squaredNorm();
+        const Float inv_qn = q_sqn > Float(0) ? Float(1) / sqrt(q_sqn) : Float(0);
+        const Vector3 q0_top = q_top_u * inv_qn;
+        const Vector3 q0_bot = q_bot_u * inv_qn;
+
+        // T * q0 = [t; signI6 * t] where t = 0.5 * (q0_top + signI6 * q0_bot)
+        const Vector3 t       = Float(0.5) * (q0_top + signI6 * q0_bot);
+        const Float   normTq  = Float(2) * t.squaredNorm();
+        const Float   two_s   = Float(2) * shearS;
+        const Float   absI6_s = two_s * fabs(I6);
+        const Float   lam_s   = two_s * lambda0;
+
+        // T contributes 0.5 * absI6_s * I to D00 and D11, and 0.5 * signI6 * absI6_s * I to D01
+        const Float t_diag = Float(0.5) * absI6_s;
+        const Float t_off  = signI6 * t_diag;
+        const Float c_tq   = normTq > Float(0) ? (absI6_s / normTq) : Float(0);
+        const Float c_tq_s = signI6 * c_tq;
+
+        const Matrix3x3 tt = t * t.transpose();
+
+        D00 += lam_s * (q0_top * q0_top.transpose()) - c_tq * tt;
+        D00(0, 0) += t_diag;
+        D00(1, 1) += t_diag;
+        D00(2, 2) += t_diag;
+
+        D11 += lam_s * (q0_bot * q0_bot.transpose()) - c_tq * tt;
+        D11(0, 0) += t_diag;
+        D11(1, 1) += t_diag;
+        D11(2, 2) += t_diag;
+
+        D01 = lam_s * (q0_top * q0_bot.transpose()) - c_tq_s * tt;
+        D01(0, 0) += t_off;
+        D01(1, 1) += t_off;
+        D01(2, 2) += t_off;
     }
 
     inline UIPC_GENERIC void dEdF(Matrix<Float, 3, 2>&       R,
@@ -324,7 +450,7 @@ namespace sym::strainlimiting_baraff_witkin_shell_2d
             T            = Float{0.5} * (T + signI6 * H);
             auto  Tq     = T * q0;
             Float normTq = Tq.squaredNorm();
-            H_shear      = fabs(I6) * (T - (Tq * Tq.transpose()) / normTq)
+            H_shear = fabs(I6) * (normTq > Float(0) ? (T - (Tq * Tq.transpose()) / normTq) : T)
                       + lambda0 * (q0 * q0.transpose());
             H_shear *= 2;
         }

@@ -105,7 +105,9 @@ void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
     max_iter = std::max(max_iter, SizeT{1});
     if(info.iteration_limit_override())
         max_iter = info.iteration_limit_override();
-    auto iter = pcg(x, b, max_iter);
+    m_last_initial_rz_valid = false;
+    m_last_initial_rz       = 0;
+    auto iter = pcg(x, b, max_iter, info.require_nonnegative_initial_rz());
 
     logger::info("LinearPCG: frame={} newton_iter={} dof={} max_iter={} -> iters={}",
                  engine().frame(),
@@ -121,6 +123,8 @@ void LinearPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
             max_iter);
 
     info.iter_count(iter);
+    if(m_last_initial_rz_valid)
+        info.initial_rz(m_last_initial_rz);
 }
 
 void LinearPCG::dump_r_z(SizeT k)
@@ -179,15 +183,15 @@ void LinearPCG::check_init_rz_nan_inf(Float rz)
         bool r_bad  = !std::isfinite(norm_r);
         auto hint = r_bad ? "gradient assembling produced NaN values, likely due to error in formula implementation" :
                             "preconditioner failed, likely due to inverse matrix calculation failure";
-        UIPC_ASSERT(false,
-                    "Frame {}, Newton {}, PCG Init: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
-                    "Hint: {}.",
-                    engine().frame(),
-                    engine().newton_iter(),
-                    rz,
-                    norm_r,
-                    norm_z,
-                    hint);
+        UIPC_ASSERT_THROW(false,
+                          "Frame {}, Newton {}, PCG Init: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
+                          "Hint: {}.",
+                          engine().frame(),
+                          engine().newton_iter(),
+                          rz,
+                          norm_r,
+                          norm_z,
+                          hint);
     }
 }
 
@@ -202,16 +206,16 @@ void LinearPCG::check_iter_rz_nan_inf(Float rz, SizeT k)
         auto hint   = (r_ok && z_bad) ?
                           "preconditioner failed, likely due to inverse matrix calculation failure" :
                           "PCG iteration diverged";
-        UIPC_ASSERT(false,
-                    "Frame {}, Newton {}, PCG Iter {}: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
-                    "Hint: {}.",
-                    engine().frame(),
-                    engine().newton_iter(),
-                    k,
-                    rz,
-                    norm_r,
-                    norm_z,
-                    hint);
+        UIPC_ASSERT_THROW(false,
+                          "Frame {}, Newton {}, PCG Iter {}: r^T*z = {}, norm(r) = {}, norm(z) = {}. "
+                          "Hint: {}.",
+                          engine().frame(),
+                          engine().newton_iter(),
+                          k,
+                          rz,
+                          norm_r,
+                          norm_z,
+                          hint);
     }
 }
 
@@ -243,7 +247,8 @@ void update_p(cuda_tool::DenseVectorView<Float> p, cuda_tool::CDenseVectorView<F
 
 SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
                      cuda_tool::CDenseVectorView<Float> b,
-                     SizeT                              max_iter)
+                     SizeT                              max_iter,
+                     bool                               stop_on_nonpositive_rz0)
 {
     Timer pcg_timer{"PCG"};
 
@@ -274,8 +279,18 @@ SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
 
     // init rz
     // rz = r^T * z
-    rz = ctx().dot(r.cview(), z.cview());
-    check_init_rz_nan_inf(rz);
+    rz                      = ctx().dot(r.cview(), z.cview());
+    m_last_initial_rz       = rz;
+    m_last_initial_rz_valid = true;
+    if(stop_on_nonpositive_rz0)
+    {
+        if(!std::isfinite(rz) || rz <= Float{0.0})
+            return 0;
+    }
+    else
+    {
+        check_init_rz_nan_inf(rz);
+    }
 
     abs_rz0 = std::abs(rz);
 
@@ -283,15 +298,16 @@ SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
     if(accuracy_statisfied(r) && abs_rz0 == Float{0.0})
         return 0;
 
-    for(k = 1; k < max_iter; ++k)
+    for(k = 0; k < max_iter; ++k)
     {
+        const SizeT iter = k + 1;
         {
             Timer timer{"SpMV"};
             spmv(p.cview(), Ap.view());
         }
 
         if(need_debug_dump) [[unlikely]]
-            dump_p_Ap(k);
+            dump_p_Ap(iter);
 
         // alpha = rz / p^T * Ap
         alpha = rz / ctx().dot(p.cview(), Ap.cview());
@@ -307,15 +323,18 @@ SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
         }
 
         if(need_debug_dump) [[unlikely]]
-            dump_r_z(k);
+            dump_r_z(iter);
 
         // rz_new = r^T * z
         Float rz_new = ctx().dot(r.cview(), z.cview());
-        check_iter_rz_nan_inf(rz_new, k);
+        check_iter_rz_nan_inf(rz_new, iter);
 
         // check convergence
         if(accuracy_statisfied(r) && std::abs(rz_new) <= global_tol_rate * abs_rz0)
-            break;
+            return iter;
+
+        if(iter >= max_iter)
+            return max_iter;
 
         // beta = rz_new / rz
         beta = rz_new / rz;
@@ -326,6 +345,6 @@ SizeT LinearPCG::pcg(cuda_tool::DenseVectorView<Float>  x,
         rz = rz_new;
     }
 
-    return k;
+    return max_iter;
 }
 }  // namespace uipc::backend::cuda

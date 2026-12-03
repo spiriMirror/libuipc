@@ -146,4 +146,18 @@ TEST_CASE("attribute_collection", "[geometry]")
         assigned = source;
         REQUIRE(assigned.find("evolving")->is_evolving());
     }
+
+    SECTION("share_from preserves target slot name")
+    {
+        AttributeCollection collection;
+        collection.resize(3);
+        auto src = collection.create<IndexT>("src", 7);
+        auto dst = collection.create<IndexT>("dst", 1);
+
+        collection.share("dst", *src);
+        REQUIRE(dst->name() == "dst");
+        REQUIRE(dst->is_shared());
+        REQUIRE(dst->view()[0] == 7);
+        REQUIRE(collection.find<IndexT>("dst") == dst);
+    }
 }

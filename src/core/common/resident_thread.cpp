@@ -1,4 +1,6 @@
 #include <uipc/common/resident_thread.h>
+#include <uipc/common/log.h>
+#include <exception>
 #include <thread>
 #include <queue>
 #include <mutex>
@@ -29,22 +31,16 @@ class ResidentThread::Impl
 
     bool post(std::function<void()> task)
     {
-        bool success = false;
+        std::unique_lock<std::mutex> lock(mtx);
+        if(waiting_task)
+            return false;
+        if(task)
         {
-            std::unique_lock<std::mutex> lock(mtx);
-            if(waiting_task)
-            {
-                success = false;
-            }
-            else
-            {
-                success      = true;
-                waiting_task = std::move(task);
-                cv.notify_one();
-            }
+            waiting_task = std::move(task);
+            done.store(false, std::memory_order_release);
+            cv.notify_one();
         }
-
-        return success;
+        return true;
     }
 
     std::size_t hash() const
@@ -52,7 +48,7 @@ class ResidentThread::Impl
         return std::hash<std::thread::id>()(worker.get_id());
     }
 
-    bool is_ready() const { return done; }
+    bool is_ready() const { return done.load(std::memory_order_acquire); }
 
   private:
     void run()
@@ -62,23 +58,34 @@ class ResidentThread::Impl
             std::function<void()> local;
             {
                 std::unique_lock<std::mutex> lock(mtx);
-                cv.wait(lock,
-                        [this] { return waiting_task != nullptr || stop_flag; });
-                if(stop_flag && waiting_task == nullptr)
-                    break;
+                if(!waiting_task)
+                {
+                    done.store(true, std::memory_order_release);
+                    cv.wait(lock,
+                            [this]
+                            { return waiting_task != nullptr || stop_flag; });
+                    if(stop_flag && waiting_task == nullptr)
+                        break;
+                }
                 local        = std::move(waiting_task);
                 waiting_task = nullptr;
+                done.store(false, std::memory_order_release);
             }
 
             if(local)
             {
-                done = false;
-                local();
-                done = true;
-            }
-            else
-            {
-                done = true;
+                try
+                {
+                    local();
+                }
+                catch(const std::exception& e)
+                {
+                    logger::error("Exception in ResidentThread: {}", e.what());
+                }
+                catch(...)
+                {
+                    logger::error("Unknown exception in ResidentThread");
+                }
             }
         }
     }

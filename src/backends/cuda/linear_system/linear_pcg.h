@@ -21,7 +21,8 @@ class LinearPCG : public IterativeSolver
 
     SizeT pcg(cuda_tool::DenseVectorView<Float>  x,
               cuda_tool::CDenseVectorView<Float> b,
-              SizeT                              max_iter);
+              SizeT                              max_iter,
+              bool stop_on_nonpositive_rz0 = false);
     void  dump_r_z(SizeT k);
     void  dump_p_Ap(SizeT k);
     void  check_init_rz_nan_inf(Float rz);
@@ -34,9 +35,11 @@ class LinearPCG : public IterativeSolver
     DeviceDenseVector            Ap;  // A*p
     cuda_tool::DeviceVar<IndexT> d_converged_false;
 
-    Float max_iter_ratio  = 2.0;
-    Float global_tol_rate = 1e-4;
-    Float reserve_ratio   = 1.5;
+    Float max_iter_ratio          = 2.0;
+    Float global_tol_rate         = 1e-4;
+    Float reserve_ratio           = 1.5;
+    Float m_last_initial_rz       = 0;
+    bool  m_last_initial_rz_valid = false;
 
     bool        need_debug_dump = false;
     std::string debug_dump_path;

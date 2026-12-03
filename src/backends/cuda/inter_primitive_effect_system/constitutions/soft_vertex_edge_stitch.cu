@@ -76,6 +76,7 @@ namespace
         cuda_tool::TripletMatrixView<Float, 3, 3> H3x3s,
         Float                                     dt,
         bool                                      gradient_only,
+        bool                                      project_hessian,
         int                                       n)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
@@ -102,7 +103,8 @@ namespace
 
         Matrix9x9 H;
         NH::ddEddX(H, lambdas(I), mus(I), X, IBs(I));
-        make_spd(H);
+        if(project_hessian)
+            make_spd(H);
         H *= Vdt2;
 
         TripletMatrixAssembler MA{H3x3s};
@@ -354,6 +356,7 @@ class SoftVertexEdgeStitch : public InterPrimitiveConstitution
                 info.hessians().viewer(),
                 info.dt(),
                 info.gradient_only(),
+                info.project_hessian(),
                 n);
         }
     }

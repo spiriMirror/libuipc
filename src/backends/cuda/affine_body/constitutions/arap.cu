@@ -23,6 +23,7 @@
  */
 
 #include <sim_system.h>
+#include <sim_engine.h>
 #include <affine_body/constitutions/arap_function.h>
 #include <affine_body/constitutions/shape_stiffness_adjoint.h>
 #include <affine_body/affine_body_constitution.h>
@@ -76,6 +77,7 @@ namespace
         cuda_tool::CBufferView<Float>      kappas,
         Float                              dt,
         bool                               gradient_only,
+        bool                               project_hessian,
         int                                n)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -99,7 +101,7 @@ namespace
             return;
 
         Matrix9x9 H9x9;
-        abd_arap::ddEddq(H9x9, kappa, q);
+        abd_arap::ddEddq(H9x9, kappa, q, project_hessian);
         H.block<9, 9>(3, 3) = H9x9 * Vdt2;
 
         hessians(i) = H;
@@ -194,6 +196,7 @@ class ARAP final : public AffineBodyConstitution
                 kappas.cview(),
                 info.dt(),
                 gradient_only,
+                !engine().is_backward(),
                 n);
         }
     }

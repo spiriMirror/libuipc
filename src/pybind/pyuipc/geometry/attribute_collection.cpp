@@ -80,27 +80,27 @@ Returns:
 
                 if(is_vector)  // Vector Type
                 {
-                    if(arr.shape(0) == 2)
+                    if(arr.size() == 2)
                     {
                         return self.create(name, to_matrix<Vector2>(arr));
                     }
-                    else if(arr.shape(0) == 3)
+                    else if(arr.size() == 3)
                     {
                         return self.create(name, to_matrix<Vector3>(arr));
                     }
-                    else if(arr.shape(0) == 4)
+                    else if(arr.size() == 4)
                     {
                         return self.create(name, to_matrix<Vector4>(arr));
                     }
-                    else if(arr.shape(0) == 6)
+                    else if(arr.size() == 6)
                     {
                         return self.create(name, to_matrix<Vector6>(arr));
                     }
-                    else if(arr.shape(0) == 9)
+                    else if(arr.size() == 9)
                     {
                         return self.create(name, to_matrix<Vector9>(arr));
                     }
-                    else if(arr.shape(0) == 12)
+                    else if(arr.size() == 12)
                     {
                         return self.create(name, to_matrix<Vector12>(arr));
                     }
@@ -159,7 +159,9 @@ Returns:
             "create",
             [](AttributeCollection& self, std::string_view name, py::array_t<IndexT> arr) -> S<IAttributeSlot>
             {
-                bool is_scalar = arr.ndim() == 0;
+                bool is_scalar =
+                    arr.ndim() == 0 || (arr.ndim() == 1 && arr.shape(0) == 1)
+                    || (arr.ndim() == 2 && arr.shape(0) == 1 && arr.shape(1) == 1);
                 if(is_scalar)
                 {
                     return self.create(name, *arr.data());
@@ -171,27 +173,27 @@ Returns:
 
                 if(is_vector)  // Vector Type
                 {
-                    if(arr.shape(0) == 2)
+                    if(arr.size() == 2)
                     {
                         return self.create(name, to_matrix<Vector2i>(arr));
                     }
-                    else if(arr.shape(0) == 3)
+                    else if(arr.size() == 3)
                     {
                         return self.create(name, to_matrix<Vector3i>(arr));
                     }
-                    else if(arr.shape(0) == 4)
+                    else if(arr.size() == 4)
                     {
                         return self.create(name, to_matrix<Vector4i>(arr));
                     }
-                    else if(arr.shape(0) == 6)
+                    else if(arr.size() == 6)
                     {
                         return self.create(name, to_matrix<Vector6i>(arr));
                     }
-                    else if(arr.shape(0) == 9)
+                    else if(arr.size() == 9)
                     {
                         return self.create(name, to_matrix<Vector9i>(arr));
                     }
-                    else if(arr.shape(0) == 12)
+                    else if(arr.size() == 12)
                     {
                         return self.create(name, to_matrix<Vector12i>(arr));
                     }

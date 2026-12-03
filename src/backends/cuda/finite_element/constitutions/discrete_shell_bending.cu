@@ -34,6 +34,7 @@
 #include <sim_engine.h>
 #include <numbers>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/four_vertex_translation_free_spd.h>
 #include <utils/matrix_assembler.h>
 #include <kernel_cout.h>
 
@@ -267,28 +268,265 @@ namespace
         }
         else
         {
-            constexpr int    SharedLanePitch = 16;
-            __shared__ Float shared_h[12 * 12 * SharedLanePitch];
+            Float                    theta;
+            Vector12                 dthetadx;
+            DihedralAngleGeom<Float> geom;
 
-            Vector12                             G12;
-            FixedBankSoAMap<12, SharedLanePitch> H12x12(shared_h + threadIdx.x);
-            DSB::d2Edx2(G12, H12x12, x0, x1, x2, x3, L0, h_bar, theta_bar, kappa);
+            dihedral_angle_value_grad(x0, x1, x2, x3, theta, dthetadx, geom);
 
-            G12 *= Vdt2;
+            Float dEdtheta;
+            DSB::dEdtheta(dEdtheta, kappa, theta, theta_bar, L0, h_bar);
+            Float ddEddtheta;
+            DSB::ddEddtheta(ddEddtheta, kappa, theta, theta_bar, L0, h_bar);
+
+            const Float dEdtheta_s   = dEdtheta * Vdt2;
+            const Float ddEddtheta_s = ddEddtheta * Vdt2;
+
             DoubletVectorAssembler DVA{G3s};
-            DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
+            DVA.segment<StencilSize>(I * StencilSize).write(stencil, dEdtheta_s * dthetadx);
 
-            H12x12 *= Vdt2;
-            Vector12               eigen_values;
-            TripletMatrixAssembler TMA{H3x3s};
-            if constexpr(ProjectHessian)
+            const int base_slot = I * static_cast<int>(HalfHessianSize);
+
+            auto write_block = [&](int a, int b, int slot, const Matrix3x3& M)
             {
-                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
-                TMA.half_block<StencilSize>(I * HalfHessianSize)
-                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+                const int sa = stencil[a];
+                const int sb = stencil[b];
+                if(sa <= sb)
+                    H3x3s(base_slot + slot).write(sa, sb, M);
+                else
+                    H3x3s(base_slot + slot).write(sb, sa, M.transpose());
+            };
+
+            // Flat / zero-gradient fast-path: Hessian is purely rank-1 ddEddtheta_s * g * g^T.
+            if(dEdtheta_s == Float(0) && (!ProjectHessian || ddEddtheta_s >= Float(0)))
+            {
+                const Float coeff =
+                    ProjectHessian && ddEddtheta_s < Float(0) ? Float(0) : ddEddtheta_s;
+                int slot = 0;
+#pragma unroll
+                for(int a = 0; a < 4; ++a)
+                {
+                    const Vector3 ga = dthetadx.template segment<3>(3 * a);
+#pragma unroll
+                    for(int b = a; b < 4; ++b)
+                    {
+                        const Vector3 gb = dthetadx.template segment<3>(3 * b);
+                        write_block(a, b, slot, coeff * (ga * gb.transpose()));
+                        ++slot;
+                    }
+                }
+                return;
+            }
+
+            // General path: reuse geom intermediates to build the 10 Hessian blocks.
+            Matrix3x3 H_blocks[10];
+            dihedral_angle_hess_blocks(geom, H_blocks);
+
+            {
+                int slot = 0;
+#pragma unroll
+                for(int a = 0; a < 4; ++a)
+                {
+                    const Vector3 ga = dthetadx.template segment<3>(3 * a);
+#pragma unroll
+                    for(int b = a; b < 4; ++b)
+                    {
+                        const Vector3 gb = dthetadx.template segment<3>(3 * b);
+                        H_blocks[slot]   = dEdtheta_s * H_blocks[slot]
+                                         + ddEddtheta_s * (ga * gb.transpose());
+                        ++slot;
+                    }
+                }
+            }
+
+            if constexpr(!ProjectHessian)
+            {
+                int slot = 0;
+#pragma unroll
+                for(int a = 0; a < 4; ++a)
+                {
+#pragma unroll
+                    for(int b = a; b < 4; ++b)
+                    {
+                        write_block(a, b, slot, H_blocks[slot]);
+                        ++slot;
+                    }
+                }
+                return;
             }
             else
-                TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);
+            {
+                using namespace four_vertex_translation_free_spd_detail;
+
+                // 9x9 reduced Hadamard workspace (20.7 KB vs 36.9 KB for 12x12 -> 2x occupancy).
+                constexpr int    SharedLanePitch = 32;
+                __shared__ Float shared_h[9 * 9 * SharedLanePitch];
+                FixedBankSoAMap<9, SharedLanePitch> A9(shared_h + threadIdx.x);
+
+                // Extreme-range overflow guard before the Hadamard transform.
+                Float input_scale = Float(0);
+#pragma unroll
+                for(int s = 0; s < 10; ++s)
+                    input_scale = fmax(input_scale, H_blocks[s].cwiseAbs().maxCoeff());
+                const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+                const Float pre_scale =
+                    normalize_input ? Float(0.25) / input_scale : Float(0.25);
+
+                // Map upper-triangle block (a, b) with a <= b to slot index.
+                auto block_entry = [&](int a, int b, int r, int c) -> Float
+                {
+                    if(a <= b)
+                        return H_blocks[a * (7 - a) / 2 + b](r, c);
+                    return H_blocks[b * (7 - b) / 2 + a](c, r);
+                };
+
+                // Direct 10-block -> 9x9 lower-triangle Hadamard reduction: A9 = Q^T * H * Q.
+                for(int r = 0; r < 3; ++r)
+                {
+                    for(int c = 0; c < 3; ++c)
+                    {
+                        Float t0[3], t1[3], t2[3], t3[3];
+                        four_to_relative(block_entry(0, 0, r, c),
+                                         block_entry(0, 1, r, c),
+                                         block_entry(0, 2, r, c),
+                                         block_entry(0, 3, r, c),
+                                         t0[0],
+                                         t0[1],
+                                         t0[2]);
+                        four_to_relative(block_entry(1, 0, r, c),
+                                         block_entry(1, 1, r, c),
+                                         block_entry(1, 2, r, c),
+                                         block_entry(1, 3, r, c),
+                                         t1[0],
+                                         t1[1],
+                                         t1[2]);
+                        four_to_relative(block_entry(2, 0, r, c),
+                                         block_entry(2, 1, r, c),
+                                         block_entry(2, 2, r, c),
+                                         block_entry(2, 3, r, c),
+                                         t2[0],
+                                         t2[1],
+                                         t2[2]);
+                        four_to_relative(block_entry(3, 0, r, c),
+                                         block_entry(3, 1, r, c),
+                                         block_entry(3, 2, r, c),
+                                         block_entry(3, 3, r, c),
+                                         t3[0],
+                                         t3[1],
+                                         t3[2]);
+
+#pragma unroll
+                        for(int q = 0; q < 3; ++q)
+                        {
+                            Float a0, a1, a2;
+                            four_to_relative(t0[q], t1[q], t2[q], t3[q], a0, a1, a2);
+                            const int col = 3 * q + c;
+                            if(r >= col)
+                                A9(r, col) = pre_scale * a0;
+                            if(3 + r >= col)
+                                A9(3 + r, col) = pre_scale * a1;
+                            if(6 + r >= col)
+                                A9(6 + r, col) = pre_scale * a2;
+                        }
+                    }
+                }
+
+                Vector9 eigen_values;
+                selfadjoint_evd_fixed_bank_shared<9, false>(A9, eigen_values);
+
+                const Float out_scale =
+                    normalize_input ? Float(0.25) * input_scale : Float(0.25);
+
+                // Write triplet row/col indices once, then stream all 6 (r, c) axis pairs
+                // via 405-FMA symmetric P reconstruction + exact Hadamard lift.
+                const int2 sub_off  = H3x3s.submatrix_offset();
+                auto       row_view = H3x3s.row_indices();
+                auto       col_view = H3x3s.col_indices();
+                auto       val_view = H3x3s.values();
+                {
+                    int slot = 0;
+#pragma unroll
+                    for(int a = 0; a < 4; ++a)
+                    {
+#pragma unroll
+                        for(int b = a; b < 4; ++b)
+                        {
+                            const int sa = stencil[a];
+                            const int sb = stencil[b];
+                            row_view(base_slot + slot) = sub_off.x + (sa <= sb ? sa : sb);
+                            col_view(base_slot + slot) = sub_off.y + (sa <= sb ? sb : sa);
+                            ++slot;
+                        }
+                    }
+                }
+
+                for(int r = 0; r < 3; ++r)
+                {
+                    for(int c = r; c < 3; ++c)
+                    {
+                        Float p[3][3];
+                        for(int q = 0; q < 3; ++q)
+                        {
+                            const int p_start = (r == c) ? q : 0;
+                            for(int pi = p_start; pi < 3; ++pi)
+                            {
+                                Float acc = Float(0);
+                                for(int k = 0; k < 9; ++k)
+                                {
+                                    const Float wv = eigen_values(k) * A9(3 * q + c, k);
+                                    acc = fma(A9(3 * pi + r, k), wv, acc);
+                                }
+                                p[pi][q] = acc;
+                                if(r == c && pi != q)
+                                    p[q][pi] = acc;
+                            }
+                        }
+
+                        Float w[4][3];
+#pragma unroll
+                        for(int q = 0; q < 3; ++q)
+                            relative_to_four(
+                                p[0][q], p[1][q], p[2][q], w[0][q], w[1][q], w[2][q], w[3][q]);
+
+                        Float h[4][4];
+#pragma unroll
+                        for(int a = 0; a < 4; ++a)
+                        {
+                            Float h0, h1, h2, h3;
+                            relative_to_four(w[a][0], w[a][1], w[a][2], h0, h1, h2, h3);
+                            h[a][0] = out_scale * h0;
+                            h[a][1] = out_scale * h1;
+                            h[a][2] = out_scale * h2;
+                            h[a][3] = out_scale * h3;
+                        }
+
+                        int slot = 0;
+#pragma unroll
+                        for(int a = 0; a < 4; ++a)
+                        {
+#pragma unroll
+                            for(int b = a; b < 4; ++b)
+                            {
+                                const bool swap_ab = stencil[a] > stencil[b];
+                                Matrix3x3& M       = val_view(base_slot + slot);
+                                if(!swap_ab)
+                                {
+                                    M(r, c) = h[a][b];
+                                    if(r < c)
+                                        M(c, r) = h[b][a];
+                                }
+                                else
+                                {
+                                    M(r, c) = h[b][a];
+                                    if(r < c)
+                                        M(c, r) = h[a][b];
+                                }
+                                ++slot;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }  // namespace
@@ -321,7 +559,7 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
             info.project_hessian ?
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, true> :
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, false>;
-        constexpr int BlockSize = 16;
+        constexpr int BlockSize = 32;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.stencils,
             info.stiffnesses,

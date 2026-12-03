@@ -151,7 +151,6 @@ void AffineBodyConstitutionDiffVolume::Impl::assemble(DiffParmInfo& info)
                 info.Js().viewer());
         }
     }
-    cuda_tool::debug_sync_all();
 }
 
 void AffineBodyConstitutionDiffVolume::do_assemble(DiffParmInfo& info)

@@ -202,4 +202,127 @@ UIPC_GENERIC void dihedral_angle_hessian(const Eigen::Matrix<T, 3, 1>& v0,
 {
     detail::dihedral_angle_hessian(v0, v1, v2, v3, Hess);
 }
+
+// Fused dihedral angle geometry intermediates so value+gradient and Hessian
+// blocks share all edge/normal quantities with only 2 square roots and 4
+// divisions (instead of 13 square roots and 24 divisions) and zero 12x12 spill.
+template <typename T>
+struct DihedralAngleGeom
+{
+    Eigen::Matrix<T, 3, 1> e0, e1, e2, e3, e4;
+    Eigen::Matrix<T, 3, 1> n1, n2;
+    T                      e0Sq, e0norm, inv_e0;
+    T                      inv_n1Sq, inv_n2Sq;
+    T                      d01, d02, d03, d04;
+};
+
+template <typename T>
+UIPC_GENERIC void dihedral_angle_value_grad(const Eigen::Matrix<T, 3, 1>& x0,
+                                            const Eigen::Matrix<T, 3, 1>& x1,
+                                            const Eigen::Matrix<T, 3, 1>& x2,
+                                            const Eigen::Matrix<T, 3, 1>& x3,
+                                            T&                            theta,
+                                            Eigen::Matrix<T, 12, 1>&      grad,
+                                            DihedralAngleGeom<T>&         g)
+{
+    g.e0 = x2 - x1;
+    g.e1 = x0 - x1;
+    g.e2 = x3 - x1;
+    g.e3 = x0 - x2;
+    g.e4 = x3 - x2;
+
+    g.n1 = g.e0.cross(g.e1);
+    g.n2 = g.e2.cross(g.e0);
+
+    const T n1Sq = g.n1.squaredNorm();
+    const T n2Sq = g.n2.squaredNorm();
+    g.e0Sq       = g.e0.squaredNorm();
+    g.e0norm     = std::sqrt(g.e0Sq);
+    g.inv_e0     = T(1) / g.e0norm;
+    g.inv_n1Sq   = T(1) / n1Sq;
+    g.inv_n2Sq   = T(1) / n2Sq;
+
+    const T cos_t =
+        std::max(T(-1), std::min(T(1), g.n1.dot(g.n2) / std::sqrt(n1Sq * n2Sq)));
+    theta = std::acos(cos_t);
+    if(g.n1.cross(g.n2).dot(g.e0) < T(0))
+        theta = -theta;
+
+    g.d01 = g.e0.dot(g.e1);
+    g.d02 = g.e0.dot(g.e2);
+    g.d03 = -g.e0.dot(g.e3);
+    g.d04 = -g.e0.dot(g.e4);
+
+    grad.template segment<3>(0) = (-g.e0norm * g.inv_n1Sq) * g.n1;
+    grad.template segment<3>(3) = (g.d03 * g.inv_e0 * g.inv_n1Sq) * g.n1
+                                  + (g.d04 * g.inv_e0 * g.inv_n2Sq) * g.n2;
+    grad.template segment<3>(6) = (g.d01 * g.inv_e0 * g.inv_n1Sq) * g.n1
+                                  + (g.d02 * g.inv_e0 * g.inv_n2Sq) * g.n2;
+    grad.template segment<3>(9) = (-g.e0norm * g.inv_n2Sq) * g.n2;
+}
+
+// H_blocks[0..9] stores upper-triangle blocks in row-major order:
+//   0:(0,0), 1:(0,1), 2:(0,2), 3:(0,3)=0,
+//   4:(1,1), 5:(1,2), 6:(1,3),
+//   7:(2,2), 8:(2,3),
+//   9:(3,3).
+template <typename T>
+UIPC_GENERIC void dihedral_angle_hess_blocks(const DihedralAngleGeom<T>& g,
+                                             Eigen::Matrix<T, 3, 3> H_blocks[10])
+{
+    using V3 = Eigen::Matrix<T, 3, 1>;
+    using M3 = Eigen::Matrix<T, 3, 3>;
+
+    const V3 u01 = g.e0.cross(g.n1);
+    const V3 u1  = g.n1.cross(g.e1);
+    const V3 u3  = g.e3.cross(g.n1);
+    const V3 u02 = g.n2.cross(g.e0);
+    const V3 u2  = g.e2.cross(g.n2);
+    const V3 u4  = g.n2.cross(g.e4);
+
+    const T inv_n1Sq2 = g.inv_n1Sq * g.inv_n1Sq;
+    const T inv_n2Sq2 = g.inv_n2Sq * g.inv_n2Sq;
+    const T k1        = g.inv_e0 * inv_n1Sq2;
+    const T k2        = g.inv_e0 * inv_n2Sq2;
+    const T c1        = g.e0norm * inv_n1Sq2;
+    const T c2        = g.e0norm * inv_n2Sq2;
+    const T inv_e03   = g.inv_e0 / g.e0Sq;
+    const T b1        = inv_e03 * g.inv_n1Sq;
+    const T b2        = inv_e03 * g.inv_n2Sq;
+
+    const T d01_k1 = g.d01 * k1;
+    const T d03_k1 = g.d03 * k1;
+    const T d02_k2 = g.d02 * k2;
+    const T d04_k2 = g.d04 * k2;
+
+    auto outer_sym = [](const V3& a, const V3& b) -> M3
+    {
+        M3 m;
+#pragma unroll
+        for(int j = 0; j < 3; ++j)
+#pragma unroll
+            for(int i = 0; i <= j; ++i)
+            {
+                const T v = a(i) * b(j) + b(i) * a(j);
+                m(i, j)   = v;
+                m(j, i)   = v;
+            }
+        return m;
+    };
+
+    const M3 B1_plus_B2 = b1 * (g.n1 * u01.transpose()) + b2 * (g.n2 * u02.transpose());
+
+    H_blocks[0] = -c1 * outer_sym(g.n1, u01);
+    H_blocks[1] = d03_k1 * (g.n1 * u01.transpose()) - c1 * (u3 * g.n1.transpose());
+    H_blocks[2] = d01_k1 * (g.n1 * u01.transpose()) - c1 * (u1 * g.n1.transpose());
+    H_blocks[3].setZero();
+    H_blocks[4] = d03_k1 * outer_sym(u3, g.n1) + d04_k2 * outer_sym(u4, g.n2) - B1_plus_B2;
+    H_blocks[5] = d03_k1 * (u1 * g.n1.transpose()) + d01_k1 * (g.n1 * u3.transpose())
+                  + d04_k2 * (u2 * g.n2.transpose())
+                  + d02_k2 * (g.n2 * u4.transpose()) + B1_plus_B2;
+    H_blocks[6] = d04_k2 * (u02 * g.n2.transpose()) - c2 * (g.n2 * u4.transpose());
+    H_blocks[7] = d01_k1 * outer_sym(u1, g.n1) + d02_k2 * outer_sym(u2, g.n2) - B1_plus_B2;
+    H_blocks[8] = d02_k2 * (u02 * g.n2.transpose()) - c2 * (g.n2 * u2.transpose());
+    H_blocks[9] = -c2 * outer_sym(g.n2, u02);
+}
 }  // namespace uipc::backend::cuda

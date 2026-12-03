@@ -1,5 +1,6 @@
 #include <app/app.h>
 #include <uipc/uipc.h>
+#include <uipc/geometry/geometry_atlas.h>
 #include <numeric>
 
 using namespace uipc;
@@ -193,7 +194,8 @@ TEST_CASE("geometry_commit", "[simplicial_complex]")
     auto pos_view = view(mesh.positions());
     std::ranges::transform(pos_view,
                            pos_view.begin(),
-                           [](auto& p)->Vector3 { return p + Vector3{1.0, 1.0, 1.0}; });
+                           [](auto& p) -> Vector3
+                           { return p + Vector3{1.0, 1.0, 1.0}; });
 
     REQUIRE(mesh_copy.positions().last_modified() < mesh.positions().last_modified());
 
@@ -206,4 +208,30 @@ TEST_CASE("geometry_commit", "[simplicial_complex]")
     auto dst_pos_view = view(mesh_copy.positions());
     auto src_pos_view = view(mesh.positions());
     REQUIRE(std::ranges::equal(src_pos_view, dst_pos_view));
+}
+
+TEST_CASE("build_from_attribute_collections_refreshes_shortcuts", "[simplicial_complex]")
+{
+    auto src     = create_tetrahedron();
+    auto src_pos = view(src.positions());
+    src_pos[0]   = Vector3{3.0, 4.0, 5.0};
+    src.meta().create<IndexT>("tag", 42);
+
+    GeometryAtlas atlas;
+    atlas.create(src);
+    Json j = atlas.to_json();
+
+    GeometryAtlas loaded;
+    loaded.from_json(j);
+    auto slot = loaded.find(0);
+    REQUIRE(slot != nullptr);
+    const auto* dst = slot->geometry().as<SimplicialComplex>();
+    REQUIRE(dst != nullptr);
+
+    REQUIRE(dst->vertices().size() == src.vertices().size());
+    REQUIRE(dst->tetrahedra().size() == src.tetrahedra().size());
+    REQUIRE(dst->positions().view()[0] == Vector3{3.0, 4.0, 5.0});
+    auto tag = dst->meta().find<IndexT>("tag");
+    REQUIRE(tag != nullptr);
+    REQUIRE(tag->view()[0] == 42);
 }

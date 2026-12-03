@@ -224,8 +224,14 @@ UIPC_GENERIC bool point_triangle_ccd(Eigen::Vector<T, 3> p,
     T    dist2_cur;
     auto flag = point_triangle_distance_flag(p, t0, t1, t2);
     point_triangle_distance2(flag, p, t0, t1, t2, dist2_cur);
+    T dFunc = dist2_cur - thickness * thickness;
+    if(dFunc <= T(0))
+    {
+        toc = T(0);
+        return true;
+    }
     T dist_cur = sqrt(dist2_cur);
-    T gap = eta * (dist2_cur - thickness * thickness) / (dist_cur + thickness);
+    T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
     while(true)
@@ -236,8 +242,7 @@ UIPC_GENERIC bool point_triangle_ccd(Eigen::Vector<T, 3> p,
                 return true;
         }
 
-        T tocLowerBound = (1 - eta) * (dist2_cur - thickness * thickness)
-                          / ((dist_cur + thickness) * maxDispMag);
+        T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
 
         p += tocLowerBound * dp;
         t0 += tocLowerBound * dt0;
@@ -245,8 +250,13 @@ UIPC_GENERIC bool point_triangle_ccd(Eigen::Vector<T, 3> p,
         t2 += tocLowerBound * dt2;
         flag = point_triangle_distance_flag(p, t0, t1, t2);
         point_triangle_distance2(flag, p, t0, t1, t2, dist2_cur);
+        dFunc = dist2_cur - thickness * thickness;
+        if(dFunc <= T(0))
+        {
+            break;
+        }
         dist_cur = sqrt(dist2_cur);
-        if(toc && ((dist2_cur - thickness * thickness) / (dist_cur + thickness) < gap))
+        if(toc && (dFunc / (dist_cur + thickness) < gap))
         {
             break;
         }
@@ -301,6 +311,11 @@ UIPC_GENERIC bool edge_edge_ccd(Eigen::Vector<T, 3> ea0,
                                (ea1 - eb1).squaredNorm()};
         dist2_cur = dists.minCoeff();
         dFunc     = dist2_cur - thickness * thickness;
+        if(dFunc <= T(0))
+        {
+            toc = T(0);
+            return true;
+        }
     }
     T dist_cur = sqrt(dist2_cur);
     T gap      = eta * dFunc / (dist_cur + thickness);
@@ -333,6 +348,10 @@ UIPC_GENERIC bool edge_edge_ccd(Eigen::Vector<T, 3> ea0,
                                    (ea1 - eb1).squaredNorm()};
             dist2_cur = dists.minCoeff();
             dFunc     = dist2_cur - thickness * thickness;
+            if(dFunc <= T(0))
+            {
+                break;
+            }
         }
         dist_cur = sqrt(dist2_cur);
         if(toc && (dFunc / (dist_cur + thickness) < gap))
@@ -375,8 +394,14 @@ UIPC_GENERIC bool point_edge_ccd(Eigen::Vector<T, 3> p,
     T    dist2_cur;
     auto flag = point_edge_distance_flag(p, e0, e1);
     point_edge_distance2(flag, p, e0, e1, dist2_cur);
+    T dFunc = dist2_cur - thickness * thickness;
+    if(dFunc <= T(0))
+    {
+        toc = T(0);
+        return true;
+    }
     T dist_cur = sqrt(dist2_cur);
-    T gap = eta * (dist2_cur - thickness * thickness) / (dist_cur + thickness);
+    T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
     while(true)
@@ -387,16 +412,20 @@ UIPC_GENERIC bool point_edge_ccd(Eigen::Vector<T, 3> p,
                 return true;
         }
 
-        T tocLowerBound = (1 - eta) * (dist2_cur - thickness * thickness)
-                          / ((dist_cur + thickness) * maxDispMag);
+        T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
 
         p += tocLowerBound * dp;
         e0 += tocLowerBound * de0;
         e1 += tocLowerBound * de1;
         flag = point_edge_distance_flag(p, e0, e1);
         point_edge_distance2(flag, p, e0, e1, dist2_cur);
+        dFunc = dist2_cur - thickness * thickness;
+        if(dFunc <= T(0))
+        {
+            break;
+        }
         dist_cur = sqrt(dist2_cur);
-        if(toc && (dist2_cur - thickness * thickness) / (dist_cur + thickness) < gap)
+        if(toc && dFunc / (dist_cur + thickness) < gap)
         {
             break;
         }
@@ -433,8 +462,14 @@ UIPC_GENERIC bool point_point_ccd(Eigen::Vector<T, 3> p0,
     T    dist2_cur;
     auto flag = point_point_distance_flag(p0, p1);
     point_point_distance2(flag, p0, p1, dist2_cur);
+    T dFunc = dist2_cur - thickness * thickness;
+    if(dFunc <= T(0))
+    {
+        toc = T(0);
+        return true;
+    }
     T dist_cur = sqrt(dist2_cur);
-    T gap = eta * (dist2_cur - thickness * thickness) / (dist_cur + thickness);
+    T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
     while(true)
@@ -445,15 +480,19 @@ UIPC_GENERIC bool point_point_ccd(Eigen::Vector<T, 3> p0,
                 return true;
         }
 
-        T tocLowerBound = (1 - eta) * (dist2_cur - thickness * thickness)
-                          / ((dist_cur + thickness) * maxDispMag);
+        T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
 
         p0 += tocLowerBound * dp0;
         p1 += tocLowerBound * dp1;
         flag = point_point_distance_flag(p0, p1);
         point_point_distance2(flag, p0, p1, dist2_cur);
+        dFunc = dist2_cur - thickness * thickness;
+        if(dFunc <= T(0))
+        {
+            break;
+        }
         dist_cur = sqrt(dist2_cur);
-        if(toc && (dist2_cur - thickness * thickness) / (dist_cur + thickness) < gap)
+        if(toc && dFunc / (dist_cur + thickness) < gap)
         {
             break;
         }

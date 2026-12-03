@@ -141,9 +141,9 @@ class DeviceTripletMatrix
     operator CTripletMatrixView<T, M, N>() const { return view(); }
 
     // raw owning-buffer access (cuda_tool extension, not in muda)
-    DeviceVector<int>&   row_index_buffer() { return m_row_indices; }
-    DeviceVector<int>&   col_index_buffer() { return m_col_indices; }
-    DeviceVector<ValueT> values_buffer() { return m_values; }
+    DeviceVector<int>&    row_index_buffer() { return m_row_indices; }
+    DeviceVector<int>&    col_index_buffer() { return m_col_indices; }
+    DeviceVector<ValueT>& values_buffer() { return m_values; }
 
   protected:
     int                  m_rows = 0, m_cols = 0;
@@ -224,7 +224,6 @@ class DeviceDenseVector
     void copy_to(T* host, cudaStream_t s = default_stream()) const
     {
         m_values.copy_to(host, s);
-        CUDA_TOOL_CHECK(cudaStreamSynchronize(s));
     }
     template <typename Alloc>
     void copy_to(std::vector<T, Alloc>& host, cudaStream_t s = default_stream()) const
@@ -412,7 +411,12 @@ class DeviceDenseMatrix
         m_data.resize(Extent2D{row, col});
     }
     void fill(T value) { BufferLaunch().fill(m_data.view(), value); }
-    void clear() { m_data.clear(); }
+    void clear()
+    {
+        m_data.clear();
+        m_row = 0;
+        m_col = 0;
+    }
 
     size_t row() const { return m_row; }
     size_t col() const { return m_col; }

@@ -53,7 +53,8 @@ namespace
                                        cuda_tool::CBufferView<Vector3> plane_normals,
                                        cuda_tool::DoubletVectorView<Float, 3> Gs,
                                        cuda_tool::TripletMatrixView<Float, 3> Hs,
-                                       int n)
+                                       bool gradient_only,
+                                       int  n)
     {
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
         if(idx >= n)
@@ -76,6 +77,8 @@ namespace
             G, H, mu, eps_v * dt, normal_force, x(vI), prev_x(vI), N);
 
         Gs(idx).write(vI, G);
+        if(gradient_only)
+            return;
         Hs(idx).write(vI, vI, H);
     }
 }  // namespace
@@ -83,6 +86,14 @@ namespace
 void ALVertexHalfPlaneFrictionalContact::do_build(ContactReporter::BuildInfo& info)
 {
     require<ALIPCPipelineFlag>();
+
+    auto& config      = world().scene().config();
+    auto  enable_attr = config.find<IndexT>("contact/friction/enable");
+    if(enable_attr && !enable_attr->view()[0])
+    {
+        throw SimSystemException("Frictional contact is disabled");
+    }
+
     m_impl.global_contact_manager = require<GlobalContactManager>();
     m_impl.global_vertex_manager  = require<GlobalVertexManager>();
     m_impl.global_surf_manager    = require<GlobalSimplicialSurfaceManager>();
@@ -90,7 +101,7 @@ void ALVertexHalfPlaneFrictionalContact::do_build(ContactReporter::BuildInfo& in
     m_impl.half_plane_vertex_reporter = require<HalfPlaneVertexReporter>();
     m_impl.half_plane                 = require<HalfPlane>();
 
-    m_impl.dt_attr = world().scene().config().find<Float>("dt");
+    m_impl.dt_attr = config.find<Float>("dt");
     UIPC_ASSERT(m_impl.dt_attr, "Scene config must have a 'dt' attribute.");
 }
 
@@ -120,7 +131,7 @@ void ALVertexHalfPlaneFrictionalContact::do_report_gradient_hessian_extent(
     }
 
     info.gradient_count(active_set->PHs_friction().size());
-    info.hessian_count(active_set->PHs_friction().size());
+    info.hessian_count(info.gradient_only() ? 0 : active_set->PHs_friction().size());
 }
 
 void ALVertexHalfPlaneFrictionalContact::Impl::do_compute_energy(GlobalContactManager::EnergyInfo& info)
@@ -165,9 +176,11 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_assemble(GlobalContactManager:
     if(!active_set->is_enabled())
         return;
 
-    auto PH_size = active_set->PHs_friction().size();
-    auto PH_grad = info.gradients().subview(0, PH_size);
-    auto PH_hess = info.hessians().subview(0, PH_size);
+    auto                        PH_size = active_set->PHs_friction().size();
+    auto                        PH_grad = info.gradients().subview(0, PH_size);
+    TripletMatrixView<Float, 3> PH_hess{};
+    if(!info.gradient_only())
+        PH_hess = info.hessians().subview(0, PH_size);
 
     auto x         = global_vertex_manager->positions();
     auto prev_x    = global_vertex_manager->prev_positions();
@@ -188,6 +201,7 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_assemble(GlobalContactManager:
             half_plane->normals().viewer(),
             PH_grad.viewer(),
             PH_hess.viewer(),
+            info.gradient_only(),
             (int)PH_size);
 }
 

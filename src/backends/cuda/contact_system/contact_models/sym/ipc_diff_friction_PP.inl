@@ -24,14 +24,18 @@ e_hat:
     auto x3 = -Xn(0) + Xn(3);
     auto x4 = -e_hat(0) * x1 + e_hat(1) * x3;
     auto x5 = e_hat(0) * x0 - e_hat(2) * x3;
-    auto x6 = std::pow(std::pow(x2, 2) + std::pow(x4, 2) + std::pow(x5, 2), -1.0 / 2.0);
+    auto x6 = uipc::backend::cuda::sym_math::inv_sqrt(
+        uipc::backend::cuda::sym_math::sq(x2) + uipc::backend::cuda::sym_math::sq(x4)
+        + uipc::backend::cuda::sym_math::sq(x5));
     auto x7  = x2 * x6;
     auto x8  = x5 * x6;
     auto x9  = x4 * x6;
     auto x10 = -x0 * x8 + x1 * x9;
     auto x11 = x0 * x2 * x6 - x3 * x9;
     auto x12 = -x1 * x7 + x3 * x8;
-    auto x13 = std::pow(std::pow(x10, 2) + std::pow(x11, 2) + std::pow(x12, 2), -1.0 / 2.0);
+    auto x13 = uipc::backend::cuda::sym_math::inv_sqrt(
+        uipc::backend::cuda::sym_math::sq(x10) + uipc::backend::cuda::sym_math::sq(x11)
+        + uipc::backend::cuda::sym_math::sq(x12));
     auto x14 = x10 * x13;
     auto x15 = x11 * x13;
     auto x16 = x12 * x13;
@@ -87,14 +91,16 @@ e_hat:
     auto x11 = e_hat(0) * x2;
     auto x12 = e_hat(2) * x9;
     auto x13 = x11 - x12;
-    auto x14 = std::pow(x10, 2) + std::pow(x13, 2) + std::pow(x6, 2);
-    auto x15 = std::pow(x14, -3.0 / 2.0);
+    auto x14 = uipc::backend::cuda::sym_math::sq(x10)
+               + uipc::backend::cuda::sym_math::sq(x13)
+               + uipc::backend::cuda::sym_math::sq(x6);
+    auto x15 = uipc::backend::cuda::sym_math::inv_sqrt3(x14);
     auto x16 = e_hat(1) * x10 - e_hat(2) * x13;
     auto x17 = x15 * x16;
     auto x18 = x17 * x6;
     auto x19 = X(3) + x8;
     auto x20 = X(1) - Xn(1);
-    auto x21 = std::pow(x14, -1.0 / 2.0);
+    auto x21 = uipc::backend::cuda::sym_math::inv_sqrt(x14);
     auto x22 = e_hat(2) * x21;
     auto x23 = x13 * x17;
     auto x24 = x22 + x23;
@@ -144,9 +150,11 @@ e_hat:
     auto x68 = x21 * x6;
     auto x69 = -x5 * x68 + x67 * x9;
     auto x70 = -x2 * x67 + x5 * x65;
-    auto x71 = std::pow(x66, 2) + std::pow(x69, 2) + std::pow(x70, 2);
-    auto x72 = std::pow(x71, -1.0 / 2.0);
-    auto x73 = std::pow(x71, -3.0 / 2.0);
+    auto x71 = uipc::backend::cuda::sym_math::sq(x66)
+               + uipc::backend::cuda::sym_math::sq(x69)
+               + uipc::backend::cuda::sym_math::sq(x70);
+    auto x72 = uipc::backend::cuda::sym_math::inv_sqrt(x71);
+    auto x73 = uipc::backend::cuda::sym_math::inv_sqrt3(x71);
     auto x74 = 2 * x62;
     auto x75 = 2 * x63;
     auto x76 = x74 + x75;
@@ -299,15 +307,17 @@ e_hat:
     auto x8  = e_hat(1) * x3 - e_hat(2) * x7;
     auto x9  = e_hat(1) * x4;
     auto x10 = e_hat(2) * x0 - x9;
-    auto x11 = std::pow(x10, 2) + std::pow(x3, 2) + std::pow(x7, 2);
-    auto x12 = std::pow(x11, -3.0 / 2.0);
+    auto x11 = uipc::backend::cuda::sym_math::sq(x10)
+               + uipc::backend::cuda::sym_math::sq(x3)
+               + uipc::backend::cuda::sym_math::sq(x7);
+    auto x12 = uipc::backend::cuda::sym_math::inv_sqrt3(x11);
     auto x13 = x10 * x12;
     auto x14 = dfdtau(0) * x13;
     auto x15 = x14 * x8;
     auto x16 = x12 * x7;
     auto x17 = x16 * x8;
     auto x18 = x17 * x4;
-    auto x19 = std::pow(x11, -1.0 / 2.0);
+    auto x19 = uipc::backend::cuda::sym_math::inv_sqrt(x11);
     auto x20 = e_hat(1) * x19;
     auto x21 = x0 * x20;
     auto x22 = e_hat(2) * x19;
@@ -319,8 +329,10 @@ e_hat:
     auto x28 = x10 * x19;
     auto x29 = -x0 * x28 + x2 * x27;
     auto x30 = x0 * x25 - x27 * x4;
-    auto x31 = std::pow(x26, 2) + std::pow(x29, 2) + std::pow(x30, 2);
-    auto x32 = std::pow(x31, -1.0 / 2.0);
+    auto x31 = uipc::backend::cuda::sym_math::sq(x26)
+               + uipc::backend::cuda::sym_math::sq(x29)
+               + uipc::backend::cuda::sym_math::sq(x30);
+    auto x32 = uipc::backend::cuda::sym_math::inv_sqrt(x31);
     auto x33 = 2 * x21;
     auto x34 = 2 * x23;
     auto x35 = x33 + x34;
@@ -341,7 +353,7 @@ e_hat:
     auto x50 = (1.0 / 2.0) * x29;
     auto x51 = -x36 * (2 * x0 * x12 * x3 * x8 - 2 * x18 - x35)
                - x43 * (-2 * x38 + 2 * x39 + x42) - x50 * (-2 * x45 + 2 * x46 + x49);
-    auto x52 = std::pow(x31, -3.0 / 2.0);
+    auto x52 = uipc::backend::cuda::sym_math::inv_sqrt3(x31);
     auto x53 = x30 * x52;
     auto x54 = x32 * (x0 * x12 * x3 * x8 - x18 - x24) + x51 * x53;
     auto x55 = e_hat(0) * x3 - e_hat(2) * x10;

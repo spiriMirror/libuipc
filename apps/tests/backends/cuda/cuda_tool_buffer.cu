@@ -26,6 +26,7 @@
 
 #include <cuda_tool/cuda_tool.h>
 #include <cuda_tool/cub.h>
+#include <type_define.h>
 
 #include <app/app.h>
 
@@ -60,6 +61,30 @@ TEST_CASE("cuda_tool DeviceVector growth policies", "[cuda][cuda_tool][buffer]")
         std::vector<int> host;
         values.copy_to(host);
         REQUIRE(host == std::vector<int>(5, 9));
+    }
+
+    SECTION("resize grows geometrically after initial allocation")
+    {
+        DeviceBuffer<int> values;
+        values.resize(4, 1);
+        REQUIRE(values.capacity() == 4);
+
+        values.resize(5, 2);
+        REQUIRE(values.size() == 5);
+        REQUIRE(values.capacity() > 5);
+
+        const auto cap = values.capacity();
+        auto*      ptr = values.data();
+        values.resize(cap);
+        REQUIRE(values.data() == ptr);
+        REQUIRE(values.capacity() == cap);
+
+        std::vector<int> host;
+        values.copy_to(host);
+        REQUIRE(host[0] == 1);
+        REQUIRE(host[3] == 1);
+        REQUIRE(host[4] == 2);
+        REQUIRE(host[5] == 0);
     }
 
     SECTION("discard resize grows from the latest requirement")
@@ -107,6 +132,40 @@ TEST_CASE("cuda_tool DeviceVector growth policies", "[cuda][cuda_tool][buffer]")
         std::vector<int> host;
         values.copy_to(host);
         REQUIRE(host == std::vector<int>(4, 5));
+    }
+
+    SECTION("resize zero-initializes newly expanded Eigen matrix elements")
+    {
+        using uipc::Matrix3x3;
+        DeviceBuffer<Matrix3x3> mats;
+        Matrix3x3               ones = Matrix3x3::Ones();
+        mats.resize(2, ones);
+        mats.resize(1);
+        mats.resize(4);
+
+        std::vector<Matrix3x3> host;
+        mats.copy_to(host);
+        REQUIRE(host.size() == 4);
+        REQUIRE(host[0] == ones);
+        REQUIRE(host[1] == Matrix3x3::Zero());
+        REQUIRE(host[2] == Matrix3x3::Zero());
+        REQUIRE(host[3] == Matrix3x3::Zero());
+    }
+
+    SECTION("DeviceBuffer2D clear and release reset extent")
+    {
+        using uipc::backend::cuda_tool::DeviceBuffer2D;
+        using uipc::backend::cuda_tool::Extent2D;
+        DeviceBuffer2D<int> grid(Extent2D{3, 4});
+        REQUIRE(grid.extent().h == 3);
+        REQUIRE(grid.extent().w == 4);
+        grid.clear();
+        REQUIRE(grid.extent().h == 0);
+        REQUIRE(grid.extent().w == 0);
+        grid.resize(Extent2D{2, 5});
+        grid.release();
+        REQUIRE(grid.extent().h == 0);
+        REQUIRE(grid.extent().w == 0);
     }
 
     SECTION("discard reserve keeps the logical size and requested capacity")
@@ -209,5 +268,25 @@ TEST_CASE("cuda_tool PinnedHostBuffer gathers several read-backs for one synchro
     CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
     REQUIRE(host[5] == 4);
     REQUIRE(host[7] == 4);
+}
+
+TEST_CASE("cuda_tool BufferView constructed from offset CBufferView preserves offset",
+          "[cuda][cuda_tool][buffer]")
+{
+    DeviceBuffer<int>        device;
+    const std::array<int, 8> init = {10, 20, 30, 40, 50, 60, 70, 80};
+    device.copy_from(init.data(), init.size());
+
+    auto csub = device.cview().subview(3, 4);
+    REQUIRE(csub.offset() == 3);
+    REQUIRE(csub.size() == 4);
+
+    uipc::backend::cuda_tool::BufferView<int> rw{csub};
+    REQUIRE(rw.data() == csub.data());
+    REQUIRE(rw.size() == 4);
+
+    std::array<int, 4> out{};
+    rw.copy_to(out.data());
+    REQUIRE(out == std::array<int, 4>{40, 50, 60, 70});
 }
 }  // namespace

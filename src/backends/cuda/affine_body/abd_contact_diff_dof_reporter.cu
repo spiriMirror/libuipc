@@ -44,39 +44,18 @@ namespace
         }
 
 
+        for(int k = 0; k < 12; ++k)
+            for(int l = 0; l < 12; ++l)
+                UIPC_KERNEL_ASSERT(isfinite(H12(k, l)),
+                                   "Nonfinite ABD contact diff-dof Hessian at triplet %d (%d, %d)",
+                                   I,
+                                   k,
+                                   l);
+
         TMU.template block<4, 4>(I * 4 * 4)  // 16 * matrix3x3
             .write(bodyI * 4,                // bodyI
                    bodyJ * 4,                // bodyJ
                    H12);
-    }
-
-    template <typename Capture0, typename Capture1>
-    __global__ void AbdContactDiffDofReporter_diff_k1_kernel(int count, Capture0 Hs, Capture1 device_contain_nan)
-    {
-        int I = blockIdx.x * blockDim.x + threadIdx.x;
-        if(I >= count)
-            return;
-
-        auto ctriplet = Hs(I).read();
-        auto i        = ctriplet.row_index;
-        auto j        = ctriplet.col_index;
-        auto Aij      = ctriplet.value;
-        for(int k = 0; k < 3; ++k)
-        {
-            for(int l = 0; l < 3; ++l)
-            {
-                if(isnan(Aij(k, l)))
-                {
-                    printf("NaN detected in triplet %d index %d %d at position (%d, %d)\n",
-                           I,
-                           i,
-                           j,
-                           k,
-                           l);
-                    atomicCAS(device_contain_nan, 0, 1);
-                }
-            }
-        }
     }
 
 }  // namespace
@@ -132,55 +111,28 @@ void ABDContactDiffDofReporter::Impl::assemble(DiffDofInfo& info)
 
         UIPC_ASSERT(row_count == col_count, "Now only support same dof count for X and Xn");
 
-        auto pGpXn = receiver->H();
+        auto      pGpXn      = receiver->H();
+        const int task_count = static_cast<int>(pGpXn.triplet_count());
+        if(task_count == 0)
+            return;
+
         auto H = info.H().submatrix({row_offset, col_offset}, {row_count, col_count});
 
-        {
-            const int task_count = static_cast<int>(pGpXn.triplet_count());
-            if(task_count > 0)
-            {
-                auto kernel = AbdContactDiffDofReporter_diff_k0_kernel<
-                    std::decay_t<decltype(pGpXn.viewer())>,
-                    std::decay_t<decltype(abd->v2b().cviewer())>,
-                    std::decay_t<decltype(abd->Js().viewer())>,
-                    std::decay_t<decltype(abd->body_is_fixed().viewer())>,
-                    std::decay_t<decltype(global_vertex_offset)>,
-                    std::decay_t<decltype(H.viewer())>>;
-                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
-                    task_count,
-                    pGpXn.viewer(),
-                    abd->v2b().cviewer(),
-                    abd->Js().viewer(),
-                    abd->body_is_fixed().viewer(),
-                    global_vertex_offset,
-                    H.viewer());
-            }
-        }
-
-        int* device_contain_nan;
-        cudaMalloc(&device_contain_nan, sizeof(int));
-        int initial_value = 0;
-        cudaMemcpy(device_contain_nan, &initial_value, sizeof(int), cudaMemcpyHostToDevice);
-        {
-            const int task_count = static_cast<int>(H.triplet_count());
-            if(task_count > 0)
-            {
-                auto kernel =
-                    AbdContactDiffDofReporter_diff_k1_kernel<std::decay_t<decltype(H.viewer())>,
-                                                             std::decay_t<decltype(device_contain_nan)>>;
-                kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
-                    task_count, H.viewer(), device_contain_nan);
-            }
-        }
-
-        cudaDeviceSynchronize();
-
-        bool host_contain_nan = false;
-        cudaMemcpy(&host_contain_nan, device_contain_nan, sizeof(bool), cudaMemcpyDeviceToHost);
-
-        cudaFree(device_contain_nan);
-
-        UIPC_ASSERT(host_contain_nan == false, "NaN detected in SPMV operation");
+        auto kernel = AbdContactDiffDofReporter_diff_k0_kernel<
+            std::decay_t<decltype(pGpXn.viewer())>,
+            std::decay_t<decltype(abd->v2b().cviewer())>,
+            std::decay_t<decltype(abd->Js().viewer())>,
+            std::decay_t<decltype(abd->body_is_fixed().viewer())>,
+            std::decay_t<decltype(global_vertex_offset)>,
+            std::decay_t<decltype(H.viewer())>>;
+        kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
+            task_count,
+            pGpXn.viewer(),
+            abd->v2b().cviewer(),
+            abd->Js().viewer(),
+            abd->body_is_fixed().viewer(),
+            global_vertex_offset,
+            H.viewer());
     }
 }
 }  // namespace uipc::backend::cuda

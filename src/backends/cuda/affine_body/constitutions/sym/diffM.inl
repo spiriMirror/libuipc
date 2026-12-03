@@ -34,9 +34,9 @@ rho:
     auto x8  = -x7;
     auto x9  = (1.0 / 12.0) * X0(4);
     auto x10 = (1.0 / 12.0) * X0(7);
-    auto x11 = std::pow(X0(1), 2);
-    auto x12 = std::pow(X0(4), 2);
-    auto x13 = std::pow(X0(7), 2);
+    auto x11 = uipc::backend::cuda::sym_math::sq(X0(1));
+    auto x12 = uipc::backend::cuda::sym_math::sq(X0(4));
+    auto x13 = uipc::backend::cuda::sym_math::sq(X0(7));
     auto x14 = X0(1) * x10 + X0(1) * x9 + X0(7) * x9 + (1.0 / 12.0) * x11
                + (1.0 / 12.0) * x12 + (1.0 / 12.0) * x13;
     auto x15 = x14 * x8;
@@ -45,9 +45,9 @@ rho:
     auto x18 = X0(4) + x17;
     auto x19 = (1.0 / 12.0) * X0(5);
     auto x20 = (1.0 / 12.0) * X0(8);
-    auto x21 = std::pow(X0(2), 2);
-    auto x22 = std::pow(X0(5), 2);
-    auto x23 = std::pow(X0(8), 2);
+    auto x21 = uipc::backend::cuda::sym_math::sq(X0(2));
+    auto x22 = uipc::backend::cuda::sym_math::sq(X0(5));
+    auto x23 = uipc::backend::cuda::sym_math::sq(X0(8));
     auto x24 = X0(2) * x19 + X0(2) * x20 + X0(8) * x19 + (1.0 / 12.0) * x21
                + (1.0 / 12.0) * x22 + (1.0 / 12.0) * x23;
     auto x25 = x18 * x24;
@@ -67,9 +67,9 @@ rho:
     auto x39 = x35 * (x36 + x37 + x38);
     auto x40 = (1.0 / 6.0) * X0(3);
     auto x41 = (1.0 / 6.0) * X0(5) * X0(6) - X0(8) * x40;
-    auto x42 = std::pow(X0(0), 2);
-    auto x43 = std::pow(X0(3), 2);
-    auto x44 = std::pow(X0(6), 2);
+    auto x42 = uipc::backend::cuda::sym_math::sq(X0(0));
+    auto x43 = uipc::backend::cuda::sym_math::sq(X0(3));
+    auto x44 = uipc::backend::cuda::sym_math::sq(X0(6));
     auto x45 = X0(0) * x37 + X0(0) * x38 + X0(6) * x37 + (1.0 / 12.0) * x42
                + (1.0 / 12.0) * x43 + (1.0 / 12.0) * x44;
     auto x46  = x26 * x45;
@@ -180,9 +180,11 @@ rho:
     auto x151 = X0(6) * x118;
     auto x152 = x150 + x151;
     auto x153 = x145 + x146 + x149 + x152;
-    auto x154 = (1.0 / 20.0) * std::pow(X0(0), 3) + X0(0) * x104 + X0(0) * x105
-                + X0(0) * x108 + (1.0 / 20.0) * std::pow(X0(3), 3)
-                + X0(3) * x105 + X0(3) * x145 + (1.0 / 20.0) * std::pow(X0(6), 3)
+    auto x154 = (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(0))
+                + X0(0) * x104 + X0(0) * x105 + X0(0) * x108
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(3))
+                + X0(3) * x105 + X0(3) * x145
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(6))
                 + X0(6) * x108 + X0(6) * x145;
     auto x155 = x112 * x154;
     auto x156 = X0(7) * x127;
@@ -234,9 +236,11 @@ rho:
     auto x194 = (1.0 / 20.0) * x193;
     auto x195 = (1.0 / 20.0) * x12;
     auto x196 = (1.0 / 20.0) * x13;
-    auto x197 = (1.0 / 20.0) * std::pow(X0(1), 3) + X0(1) * x194 + X0(1) * x195
-                + X0(1) * x196 + (1.0 / 20.0) * std::pow(X0(4), 3)
-                + X0(4) * x182 + X0(4) * x196 + (1.0 / 20.0) * std::pow(X0(7), 3)
+    auto x197 = (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(1))
+                + X0(1) * x194 + X0(1) * x195 + X0(1) * x196
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(4))
+                + X0(4) * x182 + X0(4) * x196
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(7))
                 + X0(7) * x182 + X0(7) * x195;
     auto x198 = dq(4) * x111;
     auto x199 = x197 * x198;
@@ -301,9 +305,11 @@ rho:
     auto x250 = (1.0 / 20.0) * x244;
     auto x251 = (1.0 / 20.0) * x22;
     auto x252 = (1.0 / 20.0) * x23;
-    auto x253 = (1.0 / 20.0) * std::pow(X0(2), 3) + X0(2) * x250 + X0(2) * x251
-                + X0(2) * x252 + (1.0 / 20.0) * std::pow(X0(5), 3)
-                + X0(5) * x243 + X0(5) * x252 + (1.0 / 20.0) * std::pow(X0(8), 3)
+    auto x253 = (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(2))
+                + X0(2) * x250 + X0(2) * x251 + X0(2) * x252
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(5))
+                + X0(5) * x243 + X0(5) * x252
+                + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(8))
                 + X0(8) * x243 + X0(8) * x251;
     auto x254 = dq(5) * x111;
     auto x255 = x253 * x254;
@@ -558,17 +564,20 @@ rho:
     auto x9 = (1.0 / 12.0) * X0(2);
     /* Simplified Expr */
     R(0) = x5 * (x0 * x1 - x2 * x3)
-           * ((1.0 / 12.0) * std::pow(X0(0), 2)
-              + (1.0 / 12.0) * std::pow(X0(3), 2) + (1.0 / 12.0) * X0(3) * X0(6)
-              + X0(3) * x4 + (1.0 / 12.0) * std::pow(X0(6), 2) + X0(6) * x4);
+           * ((1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(0))
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(3))
+              + (1.0 / 12.0) * X0(3) * X0(6) + X0(3) * x4
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(6)) + X0(6) * x4);
     R(1) = x5 * (-x1 * x6 + x3 * x7)
-           * ((1.0 / 12.0) * std::pow(X0(1), 2)
-              + (1.0 / 12.0) * std::pow(X0(4), 2) + (1.0 / 12.0) * X0(4) * X0(7)
-              + X0(4) * x8 + (1.0 / 12.0) * std::pow(X0(7), 2) + X0(7) * x8);
+           * ((1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(1))
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(4))
+              + (1.0 / 12.0) * X0(4) * X0(7) + X0(4) * x8
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(7)) + X0(7) * x8);
     R(2) = x5 * (-x0 * x7 + x2 * x6)
-           * ((1.0 / 12.0) * std::pow(X0(2), 2)
-              + (1.0 / 12.0) * std::pow(X0(5), 2) + (1.0 / 12.0) * X0(5) * X0(8)
-              + X0(5) * x9 + (1.0 / 12.0) * std::pow(X0(8), 2) + X0(8) * x9);
+           * ((1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(2))
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(5))
+              + (1.0 / 12.0) * X0(5) * X0(8) + X0(5) * x9
+              + (1.0 / 12.0) * uipc::backend::cuda::sym_math::sq(X0(8)) + X0(8) * x9);
 }
 template <typename T>
 __host__ __device__ void Lab(Eigen::Matrix<T, 3, 3>& R, const Eigen::Vector<T, 9>& X0, const T& rho)
@@ -590,9 +599,9 @@ rho:
     /* Sub Exprs */
     auto x0  = (1.0 / 20.0) * X0(0);
     auto x1  = X0(3) * X0(6);
-    auto x2  = std::pow(X0(3), 2);
-    auto x3  = std::pow(X0(6), 2);
-    auto x4  = std::pow(X0(0), 2);
+    auto x2  = uipc::backend::cuda::sym_math::sq(X0(3));
+    auto x3  = uipc::backend::cuda::sym_math::sq(X0(6));
+    auto x4  = uipc::backend::cuda::sym_math::sq(X0(0));
     auto x5  = (1.0 / 20.0) * X0(3);
     auto x6  = (1.0 / 20.0) * X0(6);
     auto x7  = -X0(1) + X0(4);
@@ -625,10 +634,10 @@ rho:
     auto x34 = X0(6) * X0(7);
     auto x35 = (1.0 / 30.0) * X0(7);
     auto x36 = (1.0 / 30.0) * X0(4);
-    auto x37 = std::pow(X0(1), 2);
-    auto x38 = std::pow(X0(4), 2);
+    auto x37 = uipc::backend::cuda::sym_math::sq(X0(1));
+    auto x38 = uipc::backend::cuda::sym_math::sq(X0(4));
     auto x39 = (1.0 / 60.0) * X0(0);
-    auto x40 = std::pow(X0(7), 2);
+    auto x40 = uipc::backend::cuda::sym_math::sq(X0(7));
     auto x41 = (1.0 / 60.0) * X0(3);
     auto x42 = (1.0 / 60.0) * X0(6);
     auto x43 = -X0(0) + X0(3);
@@ -648,18 +657,19 @@ rho:
     auto x57 = (1.0 / 30.0) * X0(2);
     auto x58 = X0(3) * X0(5);
     auto x59 = X0(6) * X0(8);
-    auto x60 = std::pow(X0(2), 2);
-    auto x61 = std::pow(X0(5), 2);
-    auto x62 = std::pow(X0(8), 2);
+    auto x60 = uipc::backend::cuda::sym_math::sq(X0(2));
+    auto x61 = uipc::backend::cuda::sym_math::sq(X0(5));
+    auto x62 = uipc::backend::cuda::sym_math::sq(X0(8));
     auto x63 = rho * (x43 * x9 - x44 * x7);
     auto x64 = (1.0 / 2.0) * x63;
     auto x65 = X0(5) * X0(8);
     auto x66 = X0(5) * x36;
     /* Simplified Expr */
     R(0, 0) = (1.0 / 3.0) * x11
-              * ((1.0 / 20.0) * std::pow(X0(0), 3) + (1.0 / 20.0) * std::pow(X0(3), 3)
-                 + (1.0 / 20.0) * std::pow(X0(6), 3) + x0 * x1 + x0 * x2
-                 + x0 * x3 + x2 * x6 + x3 * x5 + x4 * x5 + x4 * x6);
+              * ((1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(0))
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(3))
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(6)) + x0 * x1
+                 + x0 * x2 + x0 * x3 + x2 * x6 + x3 * x5 + x4 * x5 + x4 * x6);
     R(0, 1) = x25
               * (X0(1) * x22 + X0(3) * x13 + X0(4) * x14 + X0(4) * x21
                  + X0(4) * x23 + X0(6) * x13 + X0(7) * x19 + X0(7) * x21
@@ -676,8 +686,10 @@ rho:
                  + x34 * x36 + x37 * x41 + x37 * x42 + x38 * x39 + x38 * x42
                  + x38 * x5 + x39 * x40 + x40 * x41 + x40 * x6);
     R(1, 1) = (1.0 / 3.0) * x45
-              * ((1.0 / 20.0) * std::pow(X0(1), 3) + (1.0 / 20.0) * std::pow(X0(4), 3)
-                 + X0(4) * X0(7) * x47 + (1.0 / 20.0) * std::pow(X0(7), 3) + x37 * x48
+              * ((1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(1))
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(4))
+                 + X0(4) * X0(7) * x47
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(7)) + x37 * x48
                  + x37 * x49 + x38 * x47 + x38 * x49 + x40 * x47 + x40 * x48);
     R(1, 2) = x46
               * (X0(2) * x29 + X0(4) * x50 + X0(4) * x52 + X0(5) * x32
@@ -696,7 +708,8 @@ rho:
                  + x15 * x60 + x15 * x61 + x17 * x60 + x17 * x62 + x20 * x61
                  + x20 * x62 + x20 * x65 + x47 * x60 + x48 * x61 + x49 * x62);
     R(2, 2) = (1.0 / 3.0) * x63
-              * ((1.0 / 20.0) * std::pow(X0(2), 3) + (1.0 / 20.0) * std::pow(X0(5), 3)
-                 + (1.0 / 20.0) * std::pow(X0(8), 3) + x53 * x61 + x53 * x62
-                 + x53 * x65 + x54 * x60 + x54 * x62 + x55 * x60 + x55 * x61);
+              * ((1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(2))
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(5))
+                 + (1.0 / 20.0) * uipc::backend::cuda::sym_math::cube(X0(8)) + x53 * x61
+                 + x53 * x62 + x53 * x65 + x54 * x60 + x54 * x62 + x55 * x60 + x55 * x61);
 }

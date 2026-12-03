@@ -11,7 +11,7 @@ SimplicialComplex::SimplicialComplex(const CreateInfo& info)
     : Geometry()
 {
     UIPC_ASSERT_THROW(find("meta") && find("instances"),
-                "SimplicialComplex should have meta and instance attributes.");
+                      "SimplicialComplex should have meta and instance attributes.");
 
     // create attribute collections and setup shortcuts
     m_vertex_attributes      = create("vertices");
@@ -114,6 +114,16 @@ auto SimplicialComplex::tetrahedra() const noexcept -> CTetrahedronAttributes
 S<IGeometry> SimplicialComplex::do_clone() const
 {
     return uipc::make_shared<SimplicialComplex>(*this);
+}
+
+void SimplicialComplex::do_build_from_attribute_collections(
+    span<const std::string> names, span<const AttributeCollection*> collections)
+{
+    Geometry::do_build_from_attribute_collections(names, collections);
+    m_vertex_attributes      = find("vertices");
+    m_edge_attributes        = find("edges");
+    m_triangle_attributes    = find("triangles");
+    m_tetrahedron_attributes = find("tetrahedra");
 }
 
 void SimplicialComplex::_create(const CreateInfo& info) {}

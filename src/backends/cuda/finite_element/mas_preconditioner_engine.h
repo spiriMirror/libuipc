@@ -254,8 +254,9 @@ class MASPreconditionerEngine
     // (bank aligned); the banks between there and m_level1_begin, which
     // exist when unpartitioned vertices make m_total_nodes larger, belong to
     // no level: no Hessian entry, residual or prolongation ever reaches them.
-    int  m_level1_begin = 0;
-    Int2 m_h_level_size;
+    int               m_level1_begin = 0;
+    Int2              m_h_level_size;
+    std::vector<Int2> m_h_level_sizes;
 
     // ---- GPU buffers: hierarchy ----
     cuda_tool::DeviceBuffer<Int2>         level_sizes;

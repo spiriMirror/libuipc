@@ -821,23 +821,23 @@ UIPC_GENERIC void edge_edge_distance2_gradient(const Vector4i&            flag,
     }
 }
 
-template <typename T>
+template <typename T, typename Hessian = Eigen::Matrix<T, 6, 6>>
 UIPC_GENERIC void point_point_distance2_hessian(const Vector2i&            flag,
                                                 const Eigen::Vector<T, 3>& a,
                                                 const Eigen::Vector<T, 3>& b,
-                                                Eigen::Matrix<T, 6, 6>&    H)
+                                                Hessian&                   H)
 {
     H.setZero();
     H.diagonal().setConstant(2.0);
     H(0, 3) = H(1, 4) = H(2, 5) = H(3, 0) = H(4, 1) = H(5, 2) = -2.0;
 }
 
-template <typename T>
+template <typename T, typename Hessian = Eigen::Matrix<T, 9, 9>>
 UIPC_GENERIC void point_edge_distance2_hessian(const Vector<IndexT, 3>&   flag,
                                                const Eigen::Vector<T, 3>& p,
                                                const Eigen::Vector<T, 3>& e0,
                                                const Eigen::Vector<T, 3>& e1,
-                                               Eigen::Matrix<T, 9, 9>&    H)
+                                               Hessian&                   H)
 {
     H.setZero();
 
@@ -846,19 +846,17 @@ UIPC_GENERIC void point_edge_distance2_hessian(const Vector<IndexT, 3>&   flag,
 
     if(dim == 2)
     {
-        Vector2i offsets = detail::pp_from_pe(flag);
-        auto&    P0      = P[offsets[0]];
-        auto&    P1      = P[offsets[1]];
-        Vector2i flag    = {1, 1};
-
-        Eigen::Matrix<T, 6, 6> H6;
-        point_point_distance2_hessian(flag, P0, P1, H6);
-
+        Vector2i  offsets = detail::pp_from_pe(flag);
+        const int o0      = offsets[0] * 3;
+        const int o1      = offsets[1] * 3;
 #pragma unroll
-        for(int i = 0; i < 2; ++i)
-            for(int j = 0; j < 2; ++j)
-                H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
-                    H6.template block<3, 3>(i * 3, j * 3);
+        for(int k = 0; k < 3; ++k)
+        {
+            H(o0 + k, o0 + k) = T(2.0);
+            H(o1 + k, o1 + k) = T(2.0);
+            H(o0 + k, o1 + k) = T(-2.0);
+            H(o1 + k, o0 + k) = T(-2.0);
+        }
     }
     else if(dim == 3)
     {
@@ -870,13 +868,14 @@ UIPC_GENERIC void point_edge_distance2_hessian(const Vector<IndexT, 3>&   flag,
     }
 }
 
-template <typename T>
+template <typename T, typename Hessian = Eigen::Matrix<T, 12, 12>>
 UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
                                                    const Eigen::Vector<T, 3>& p,
                                                    const Eigen::Vector<T, 3>& t0,
                                                    const Eigen::Vector<T, 3>& t1,
                                                    const Eigen::Vector<T, 3>& t2,
-                                                   Eigen::Matrix<T, 12, 12>& H)
+                                                   Hessian& H,
+                                                   T* h9_scratch = nullptr)
 {
     H.setZero();
 
@@ -885,19 +884,17 @@ UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
 
     if(dim == 2)
     {
-        Vector2i offsets = detail::pp_from_pt(flag);
-        auto&    P0      = P[offsets[0]];
-        auto&    P1      = P[offsets[1]];
-        Vector2i flag    = {1, 1};
-
-        Eigen::Matrix<T, 6, 6> H6;
-        point_point_distance2_hessian(flag, P0, P1, H6);
-
+        Vector2i  offsets = detail::pp_from_pt(flag);
+        const int o0      = offsets[0] * 3;
+        const int o1      = offsets[1] * 3;
 #pragma unroll
-        for(int i = 0; i < 2; ++i)
-            for(int j = 0; j < 2; ++j)
-                H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
-                    H6.template block<3, 3>(i * 3, j * 3);
+        for(int k = 0; k < 3; ++k)
+        {
+            H(o0 + k, o0 + k) = T(2.0);
+            H(o1 + k, o1 + k) = T(2.0);
+            H(o0 + k, o1 + k) = T(-2.0);
+            H(o1 + k, o0 + k) = T(-2.0);
+        }
     }
     else if(dim == 3)
     {
@@ -906,14 +903,26 @@ UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
         auto&    P1      = P[offsets[1]];
         auto&    P2      = P[offsets[2]];
 
-        Eigen::Matrix<T, 9, 9> H9;
-        point_edge_distance2_hessian(P0, P1, P2, H9);
-
+        if(h9_scratch != nullptr)
+        {
+            details::H_PE3D(P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
+            Eigen::Map<const Eigen::Matrix<T, 9, 9>> H9(h9_scratch);
 #pragma unroll
-        for(int i = 0; i < 3; ++i)
-            for(int j = 0; j < 3; ++j)
-                H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
-                    H9.template block<3, 3>(i * 3, j * 3);
+            for(int i = 0; i < 3; ++i)
+                for(int j = 0; j < 3; ++j)
+                    H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
+                        H9.template block<3, 3>(i * 3, j * 3);
+        }
+        else
+        {
+            Eigen::Matrix<T, 9, 9> H9;
+            point_edge_distance2_hessian(P0, P1, P2, H9);
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+                for(int j = 0; j < 3; ++j)
+                    H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
+                        H9.template block<3, 3>(i * 3, j * 3);
+        }
     }
     else if(dim == 4)
     {
@@ -927,13 +936,14 @@ UIPC_GENERIC void point_triangle_distance2_hessian(const Vector4i& flag,
     }
 }
 
-template <typename T>
+template <typename T, typename Hessian = Eigen::Matrix<T, 12, 12>>
 UIPC_GENERIC void edge_edge_distance2_hessian(const Vector4i&            flag,
                                               const Eigen::Vector<T, 3>& ea0,
                                               const Eigen::Vector<T, 3>& ea1,
                                               const Eigen::Vector<T, 3>& eb0,
                                               const Eigen::Vector<T, 3>& eb1,
-                                              Eigen::Matrix<T, 12, 12>&  H)
+                                              Hessian&                   H,
+                                              T* h9_scratch = nullptr)
 {
     H.setZero();
 
@@ -942,19 +952,17 @@ UIPC_GENERIC void edge_edge_distance2_hessian(const Vector4i&            flag,
 
     if(dim == 2)
     {
-        Vector2i offsets = detail::pp_from_ee(flag);
-        auto&    P0      = P[offsets[0]];
-        auto&    P1      = P[offsets[1]];
-        Vector2i flag    = {1, 1};
-
-        Eigen::Matrix<T, 6, 6> H6;
-        point_point_distance2_hessian(flag, P0, P1, H6);
-
+        Vector2i  offsets = detail::pp_from_ee(flag);
+        const int o0      = offsets[0] * 3;
+        const int o1      = offsets[1] * 3;
 #pragma unroll
-        for(int i = 0; i < 2; ++i)
-            for(int j = 0; j < 2; ++j)
-                H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
-                    H6.template block<3, 3>(i * 3, j * 3);
+        for(int k = 0; k < 3; ++k)
+        {
+            H(o0 + k, o0 + k) = T(2.0);
+            H(o1 + k, o1 + k) = T(2.0);
+            H(o0 + k, o1 + k) = T(-2.0);
+            H(o1 + k, o0 + k) = T(-2.0);
+        }
     }
     else if(dim == 3)
     {
@@ -963,14 +971,26 @@ UIPC_GENERIC void edge_edge_distance2_hessian(const Vector4i&            flag,
         auto&    P1      = P[offsets[1]];
         auto&    P2      = P[offsets[2]];
 
-        Eigen::Matrix<T, 9, 9> H9;
-        point_edge_distance2_hessian(P0, P1, P2, H9);
-
+        if(h9_scratch != nullptr)
+        {
+            details::H_PE3D(P0[0], P0[1], P0[2], P1[0], P1[1], P1[2], P2[0], P2[1], P2[2], h9_scratch);
+            Eigen::Map<const Eigen::Matrix<T, 9, 9>> H9(h9_scratch);
 #pragma unroll
-        for(int i = 0; i < 3; ++i)
-            for(int j = 0; j < 3; ++j)
-                H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
-                    H9.template block<3, 3>(i * 3, j * 3);
+            for(int i = 0; i < 3; ++i)
+                for(int j = 0; j < 3; ++j)
+                    H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
+                        H9.template block<3, 3>(i * 3, j * 3);
+        }
+        else
+        {
+            Eigen::Matrix<T, 9, 9> H9;
+            point_edge_distance2_hessian(P0, P1, P2, H9);
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+                for(int j = 0; j < 3; ++j)
+                    H.template block<3, 3>(offsets[i] * 3, offsets[j] * 3) =
+                        H9.template block<3, 3>(i * 3, j * 3);
+        }
     }
     else if(dim == 4)
     {

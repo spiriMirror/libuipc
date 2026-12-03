@@ -133,6 +133,11 @@ cuda_tool::CBufferView<IndexT> SimplexFrictionalContactDiffDof::BaseInfo::contac
     return m_impl->global_vertex_manager->contact_element_ids();
 }
 
+cuda_tool::CBufferView<Float> SimplexFrictionalContactDiffDof::BaseInfo::d_hats() const
+{
+    return m_impl->global_vertex_manager->d_hats();
+}
+
 Float SimplexFrictionalContactDiffDof::BaseInfo::d_hat() const
 {
     return m_impl->global_contact_manager->d_hat();

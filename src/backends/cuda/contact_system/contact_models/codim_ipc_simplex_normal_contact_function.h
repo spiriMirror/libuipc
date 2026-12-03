@@ -156,17 +156,19 @@ namespace sym::codim_ipc_simplex_contact
         H = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
     }
 
-    template <typename Hessian>
-    inline __device__ void PT_barrier_gradient_hessian(Vector12&       G,
-                                                       Hessian&        H,
-                                                       const Vector4i& flag,
-                                                       Float           kappa,
-                                                       Float           d_hat,
-                                                       Float          thickness,
-                                                       const Vector3& P,
-                                                       const Vector3& T0,
-                                                       const Vector3& T1,
-                                                       const Vector3& T2)
+    template <typename Hessian, typename HessScratch>
+    inline __device__ void PT_barrier_gradient_hessian_with_scratch(Vector12& G,
+                                                                    Hessian&  H,
+                                                                    HessScratch& HessD,
+                                                                    Float* h9_scratch,
+                                                                    const Vector4i& flag,
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P,
+                                                                    const Vector3& T0,
+                                                                    const Vector3& T1,
+                                                                    const Vector3& T2)
     {
         using namespace codim_ipc_contact;
         using namespace distance;
@@ -180,23 +182,31 @@ namespace sym::codim_ipc_simplex_contact
         Float dBdD;
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
 
-        //tex:
-        //$$
-        // G = \frac{\partial B}{\partial D} \frac{\partial D}{\partial x}
-        //$$
         G = dBdD * GradD;
 
         Float ddBddD;
         ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
 
-        Matrix12x12 HessD;
-        point_triangle_distance2_hessian(flag, P, T0, T1, T2, HessD);
+        point_triangle_distance2_hessian(flag, P, T0, T1, T2, HessD, h9_scratch);
 
-        //tex:
-        //$$
-        // H = \frac{\partial^2 B}{\partial D^2} \frac{\partial D}{\partial x} \frac{\partial D}{\partial x}^T + \frac{\partial B}{\partial D} \frac{\partial^2 D}{\partial x^2}
-        //$$
         H = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
+    }
+
+    template <typename Hessian>
+    inline __device__ void PT_barrier_gradient_hessian(Vector12&       G,
+                                                       Hessian&        H,
+                                                       const Vector4i& flag,
+                                                       Float           kappa,
+                                                       Float           d_hat,
+                                                       Float          thickness,
+                                                       const Vector3& P,
+                                                       const Vector3& T0,
+                                                       const Vector3& T1,
+                                                       const Vector3& T2)
+    {
+        Matrix12x12 HessD;
+        PT_barrier_gradient_hessian_with_scratch(
+            G, H, HessD, nullptr, flag, kappa, d_hat, thickness, P, T0, T1, T2);
     }
 
     inline __device__ void PT_barrier_gradient(Vector12&       G,
@@ -256,6 +266,98 @@ namespace sym::codim_ipc_simplex_contact
         return ek * B;
     }
 
+    template <typename Hessian, typename HessScratch>
+    inline __device__ void mollified_EE_barrier_gradient_hessian_with_scratch(
+        Vector12&       G,
+        Hessian&        H,
+        HessScratch&    HessD,
+        Float*          h9_scratch,
+        const Vector4i& flag,
+        Float           kappa,
+        Float           d_hat,
+        Float           thickness,
+        const Vector3&  t0_Ea0,
+        const Vector3&  t0_Ea1,
+        const Vector3&  t0_Eb0,
+        const Vector3&  t0_Eb1,
+        const Vector3&  Ea0,
+        const Vector3&  Ea1,
+        const Vector3&  Eb0,
+        const Vector3&  Eb1)
+    {
+        using namespace codim_ipc_contact;
+        using namespace distance;
+
+        Float D;
+        edge_edge_distance2(flag, Ea0, Ea1, Eb0, Eb1, D);
+
+        //tex: $$ \nabla D$$
+        Vector12 GradD;
+        edge_edge_distance2_gradient(flag, Ea0, Ea1, Eb0, Eb1, GradD);
+
+        //tex: $$ \nabla^2 D$$
+        edge_edge_distance2_hessian(flag, Ea0, Ea1, Eb0, Eb1, HessD, h9_scratch);
+
+        //tex: $$ \frac{\partial B}{\partial D} $$
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        //tex: $$ \frac{\partial^2 B}{\partial D^2} $$
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        //tex: $$ \nabla B = \frac{\partial B}{\partial D} \nabla D$$
+        Vector12 GradB = dBdD * GradD;
+
+        //tex: $$ \epsilon_x $$
+        Float eps_x;
+        edge_edge_mollifier_threshold(
+            t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
+
+        Float EECrossSqNorm;
+        edge_edge_cross_norm2(Ea0, Ea1, Eb0, Eb1, EECrossSqNorm);
+
+        const bool mollified = (EECrossSqNorm < eps_x);
+        Float      ek        = Float(1);
+        if(mollified)
+            distance::details::EEM(EECrossSqNorm, eps_x, ek);
+
+        // Single lockstep write into H (avoids duplicating the 12x12 Eigen
+        // unroll and avoids executing H = ... twice under warp divergence).
+        H = (ek * ddBddD) * GradD * GradD.transpose() + (ek * dBdD) * HessD;
+
+        if(!mollified)
+        {
+            G = GradB;
+            return;
+        }
+
+        Float B;
+        KappaBarrier(B, kappa, D, d_hat, thickness);
+
+        Float q_g;
+        Float q_H;
+        distance::details::g_EEM(EECrossSqNorm, eps_x, q_g);
+        distance::details::H_EEM(EECrossSqNorm, eps_x, q_H);
+
+        //tex: $$\nabla e_k$$
+        Vector12 grad_c;
+        edge_edge_cross_norm2_gradient(Ea0, Ea1, Eb0, Eb1, grad_c);
+        Vector12 Gradek = q_g * grad_c;
+
+        //tex:
+        //$$
+        // G = \nabla e_k B + e_k \nabla B
+        //$$
+        G = Gradek * B + ek * GradB;
+
+        //tex: $$ \nabla^2 e_k B + \nabla e_k \nabla B^T + \nabla B \nabla e_k^T + e_k \nabla^2 B$$
+        // Reuse HessD for cross-norm2 Hessian to avoid extra 12x12 stack matrices.
+        edge_edge_cross_norm2_hessian(Ea0, Ea1, Eb0, Eb1, HessD);
+        H += (B * q_g) * HessD + (B * q_H) * grad_c * grad_c.transpose()
+             + Gradek * GradB.transpose() + GradB * Gradek.transpose();
+    }
+
     template <typename Hessian>
     inline __device__ void mollified_EE_barrier_gradient_hessian(Vector12& G,
                                                                  Hessian&  H,
@@ -272,66 +374,9 @@ namespace sym::codim_ipc_simplex_contact
                                                                  const Vector3& Eb0,
                                                                  const Vector3& Eb1)
     {
-        using namespace codim_ipc_contact;
-        using namespace distance;
-
-        Float D;
-        edge_edge_distance2(flag, Ea0, Ea1, Eb0, Eb1, D);
-
-        //tex: $$ \nabla D$$
-        Vector12 GradD;
-        edge_edge_distance2_gradient(flag, Ea0, Ea1, Eb0, Eb1, GradD);
-
-        //tex: $$ \nabla^2 D$$
         Matrix12x12 HessD;
-        edge_edge_distance2_hessian(flag, Ea0, Ea1, Eb0, Eb1, HessD);
-
-        Float B;
-        KappaBarrier(B, kappa, D, d_hat, thickness);
-
-        //tex: $$ \frac{\partial B}{\partial D} $$
-        Float dBdD;
-        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
-
-        //tex: $$ \frac{\partial^2 B}{\partial D^2} $$
-        Float ddBddD;
-        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
-
-        //tex: $$ \nabla B = \frac{\partial B}{\partial D} \nabla D$$
-        Vector12 GradB = dBdD * GradD;
-
-        //tex:
-        //$$
-        // \nabla^2 B = \frac{\partial^2 B}{\partial D^2} \nabla D \nabla D^T + \frac{\partial B}{\partial D} \nabla^2 D
-        //$$
-        Matrix12x12 HessB = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
-
-        //tex: $$ \epsilon_x $$
-        Float eps_x;
-        edge_edge_mollifier_threshold(
-            t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
-
-        //tex: $$ e_k $$
-        Float ek;
-        edge_edge_mollifier(Ea0, Ea1, Eb0, Eb1, eps_x, ek);
-
-        //tex: $$\nabla e_k$$
-        Vector12 Gradek;
-        edge_edge_mollifier_gradient(Ea0, Ea1, Eb0, Eb1, eps_x, Gradek);
-
-
-        //tex: $$ \nabla^2 e_k$$
-        Matrix12x12 Hessek;
-        edge_edge_mollifier_hessian(Ea0, Ea1, Eb0, Eb1, eps_x, Hessek);
-
-        //tex:
-        //$$
-        // G = \nabla e_k B + e_k \nabla B
-        //$$
-        G = Gradek * B + ek * GradB;
-
-        //tex: $$ \nabla^2 e_k B + \nabla e_k \nabla B^T + \nabla B \nabla e_k^T + e_k \nabla^2 B$$
-        H = Hessek * B + Gradek * GradB.transpose() + GradB * Gradek.transpose() + ek * HessB;
+        mollified_EE_barrier_gradient_hessian_with_scratch(
+            G, H, HessD, nullptr, flag, kappa, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, Ea0, Ea1, Eb0, Eb1);
     }
 
     inline __device__ void mollified_EE_barrier_gradient(Vector12&       G,
@@ -357,9 +402,6 @@ namespace sym::codim_ipc_simplex_contact
         Vector12 GradD;
         edge_edge_distance2_gradient(flag, Ea0, Ea1, Eb0, Eb1, GradD);
 
-        Float B;
-        KappaBarrier(B, kappa, D, d_hat, thickness);
-
         Float dBdD;
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
 
@@ -369,11 +411,25 @@ namespace sym::codim_ipc_simplex_contact
         edge_edge_mollifier_threshold(
             t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
 
+        Float EECrossSqNorm;
+        edge_edge_cross_norm2(Ea0, Ea1, Eb0, Eb1, EECrossSqNorm);
+        if(EECrossSqNorm >= eps_x)
+        {
+            G = GradB;
+            return;
+        }
+
+        Float B;
+        KappaBarrier(B, kappa, D, d_hat, thickness);
+
         Float ek;
-        edge_edge_mollifier(Ea0, Ea1, Eb0, Eb1, eps_x, ek);
+        Float q_g;
+        distance::details::EEM(EECrossSqNorm, eps_x, ek);
+        distance::details::g_EEM(EECrossSqNorm, eps_x, q_g);
 
         Vector12 Gradek;
-        edge_edge_mollifier_gradient(Ea0, Ea1, Eb0, Eb1, eps_x, Gradek);
+        edge_edge_cross_norm2_gradient(Ea0, Ea1, Eb0, Eb1, Gradek);
+        Gradek *= q_g;
 
         G = Gradek * B + ek * GradB;
     }
@@ -395,6 +451,40 @@ namespace sym::codim_ipc_simplex_contact
         return E;
     }
 
+    template <typename Hessian, typename HessScratch>
+    inline __device__ void PE_barrier_gradient_hessian_with_scratch(Vector9& G,
+                                                                    Hessian& H,
+                                                                    HessScratch& HessD,
+                                                                    const Vector3i& flag,
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P,
+                                                                    const Vector3& E0,
+                                                                    const Vector3& E1)
+    {
+        using namespace codim_ipc_contact;
+        using namespace distance;
+
+        Float D = 0.0;
+        point_edge_distance2(flag, P, E0, E1, D);
+
+        Vector9 GradD;
+        point_edge_distance2_gradient(flag, P, E0, E1, GradD);
+
+        point_edge_distance2_hessian(flag, P, E0, E1, HessD);
+
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        G = dBdD * GradD;
+
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        H = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
+    }
+
     template <typename Hessian>
     inline __device__ void PE_barrier_gradient_hessian(Vector9&        G,
                                                        Hessian&        H,
@@ -406,35 +496,9 @@ namespace sym::codim_ipc_simplex_contact
                                                        const Vector3& E0,
                                                        const Vector3& E1)
     {
-        using namespace codim_ipc_contact;
-        using namespace distance;
-
-        Float D = 0.0;
-        point_edge_distance2(flag, P, E0, E1, D);
-
-        Vector9 GradD;
-        point_edge_distance2_gradient(flag, P, E0, E1, GradD);
-
         Matrix9x9 HessD;
-        point_edge_distance2_hessian(flag, P, E0, E1, HessD);
-
-        Float dBdD;
-        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
-
-        //tex:
-        //$$
-        // G = \frac{\partial B}{\partial D} \frac{\partial D}{\partial x}
-        //$$
-        G = dBdD * GradD;
-
-        Float ddBddD;
-        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
-
-        //tex:
-        //$$
-        // H = \frac{\partial^2 B}{\partial D^2} \frac{\partial D}{\partial x} \frac{\partial D}{\partial x}^T + \frac{\partial B}{\partial D} \frac{\partial^2 D}{\partial x^2}
-        //$$
-        H = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
+        PE_barrier_gradient_hessian_with_scratch(
+            G, H, HessD, flag, kappa, d_hat, thickness, P, E0, E1);
     }
 
     inline __device__ void PE_barrier_gradient(Vector9&        G,
@@ -477,15 +541,16 @@ namespace sym::codim_ipc_simplex_contact
         return E;
     }
 
-    template <typename Hessian>
-    inline __device__ void PP_barrier_gradient_hessian(Vector6&        G,
-                                                       Hessian&        H,
-                                                       const Vector2i& flag,
-                                                       Float           kappa,
-                                                       Float           d_hat,
-                                                       Float          thickness,
-                                                       const Vector3& P0,
-                                                       const Vector3& P1)
+    template <typename Hessian, typename HessScratch>
+    inline __device__ void PP_barrier_gradient_hessian_with_scratch(Vector6& G,
+                                                                    Hessian& H,
+                                                                    HessScratch& HessD,
+                                                                    const Vector2i& flag,
+                                                                    Float kappa,
+                                                                    Float d_hat,
+                                                                    Float thickness,
+                                                                    const Vector3& P0,
+                                                                    const Vector3& P1)
     {
         using namespace codim_ipc_contact;
         using namespace distance;
@@ -496,26 +561,32 @@ namespace sym::codim_ipc_simplex_contact
         Vector6 GradD;
         point_point_distance2_gradient(flag, P0, P1, GradD);
 
-        Matrix6x6 HessD;
         point_point_distance2_hessian(flag, P0, P1, HessD);
 
         Float dBdD;
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
 
-        //tex:
-        //$$
-        // G = \frac{\partial B}{\partial D} \frac{\partial D}{\partial x}
-        //$$
         G = dBdD * GradD;
 
         Float ddBddD;
         ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
 
-        //tex:
-        //$$
-        // H = \frac{\partial^2 B}{\partial D^2} \frac{\partial D}{\partial x} \frac{\partial D}{\partial x}^T + \frac{\partial B}{\partial D} \frac{\partial^2 D}{\partial x^2}
-        //$$
         H = ddBddD * GradD * GradD.transpose() + dBdD * HessD;
+    }
+
+    template <typename Hessian>
+    inline __device__ void PP_barrier_gradient_hessian(Vector6&        G,
+                                                       Hessian&        H,
+                                                       const Vector2i& flag,
+                                                       Float           kappa,
+                                                       Float           d_hat,
+                                                       Float          thickness,
+                                                       const Vector3& P0,
+                                                       const Vector3& P1)
+    {
+        Matrix6x6 HessD;
+        PP_barrier_gradient_hessian_with_scratch(
+            G, H, HessD, flag, kappa, d_hat, thickness, P0, P1);
     }
 
     inline __device__ void PP_barrier_gradient(Vector6&        G,

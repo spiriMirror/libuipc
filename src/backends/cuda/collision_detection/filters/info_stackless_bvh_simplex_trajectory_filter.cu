@@ -1067,6 +1067,20 @@ namespace
     // pairs are (min, max) with the query arrays equal to the leaf arrays.
     constexpr int JudgeTile = 128;
 
+    // leaf.intersects(query) of AlignedBox (leaf.min <= query.max, query.min
+    // <= leaf.max) with all six comparisons evaluated, so that both boxes
+    // load at once: [min x, min y], [min z, max x], [max y, max z].
+    __device__ __forceinline__ bool judge_boxes_overlap(const AABB* leaf, const AABB* query)
+    {
+        static_assert(sizeof(AABB) == 6 * sizeof(float));
+        const float2* l  = reinterpret_cast<const float2*>(leaf);
+        const float2* q  = reinterpret_cast<const float2*>(query);
+        const float2  l0 = l[0], l1 = l[1], l2 = l[2];
+        const float2  q0 = q[0], q1 = q[1], q2 = q[2];
+        return (l0.x <= q1.y) & (l0.y <= q2.x) & (l1.x <= q2.y) & (q0.x <= l1.y)
+               & (q0.y <= l2.x) & (q1.x <= l2.y);
+    }
+
     template <typename LeafPred>
     __global__ void __launch_bounds__(JudgeTile)
         InfoStacklessBVHSimplexTrajectoryFilter_judge_stored_kernel(
@@ -1080,34 +1094,48 @@ namespace
     {
         using BlockReduce = cub::BlockReduce<int, JudgeTile>;
         __shared__ typename BlockReduce::TempStorage storage;
+        __shared__ int                               queued[JudgeTile];
+        __shared__ int                               queued_count;
         constexpr IndexT                             none = -1;
 
-        int i    = blockIdx.x * JudgeTile + threadIdx.x;
-        int keep = 0;
+        if(threadIdx.x == 0)
+            queued_count = 0;
+        __syncthreads();
+
+        const int i = blockIdx.x * JudgeTile + static_cast<int>(threadIdx.x);
+        bool      overlap = false;
         if(i < n)
         {
-            Vector2i p = pairs(i);
-            keep       = leaf_aabbs(p[1]).intersects(query_aabbs(p[0]))
-                   && leaf_pred(InfoStacklessBVH::LeafPredInfo{p[0], p[1], none, none, none, none});
-            flags(i) = keep;
+            const int2 p = reinterpret_cast<const int2*>(pairs.data())[i];
+            overlap      = judge_boxes_overlap(leaf_aabbs.data() + p.y,
+                                          query_aabbs.data() + p.x);
+            if(!overlap)
+                flags(i) = 0;
         }
-        int kept = BlockReduce(storage).Sum(keep);
+        const unsigned lane = threadIdx.x & 31u;
+        const unsigned mask = __ballot_sync(0xffffffffu, overlap);
+        int            base = 0;
+        if(lane == 0 && mask)
+            base = atomicAdd(&queued_count, __popc(mask));
+        base = __shfl_sync(0xffffffffu, base, 0);
+        if(overlap)
+            queued[base + __popc(mask & ((1u << lane) - 1u))] = i;
+        __syncthreads();
+
+        const int total = queued_count;
+        int       keep  = 0;
+        if(static_cast<int>(threadIdx.x) < total)
+        {
+            const int      q_idx = queued[threadIdx.x];
+            const Vector2i p     = pairs(q_idx);
+            const int      k     = leaf_pred(
+                InfoStacklessBVH::LeafPredInfo{p[0], p[1], none, none, none, none});
+            flags(q_idx) = k;
+            keep         = k;
+        }
+        const int kept = BlockReduce(storage).Sum(keep);
         if(threadIdx.x == 0)
             tile_counts(blockIdx.x) = kept;
-    }
-
-    // leaf.intersects(query) of AlignedBox (leaf.min <= query.max, query.min
-    // <= leaf.max) with all six comparisons evaluated, so that both boxes
-    // load at once: [min x, min y], [min z, max x], [max y, max z].
-    __device__ __forceinline__ bool judge_boxes_overlap(const AABB* leaf, const AABB* query)
-    {
-        static_assert(sizeof(AABB) == 6 * sizeof(float));
-        const float2* l  = reinterpret_cast<const float2*>(leaf);
-        const float2* q  = reinterpret_cast<const float2*>(query);
-        const float2  l0 = l[0], l1 = l[1], l2 = l[2];
-        const float2  q0 = q[0], q1 = q[1], q2 = q[2];
-        return (l0.x <= q1.y) & (l0.y <= q2.x) & (l1.x <= q2.y) & (q0.x <= l1.y)
-               & (q0.y <= l2.x) & (q1.x <= l2.y);
     }
 
     // The stored cover EE pairs, judged as judge_stored_kernel judges them
@@ -1277,13 +1305,15 @@ namespace
         }
     }
 
+    template <bool Cover>
     __global__ void __launch_bounds__(JudgeTile)
         InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel(
             cuda_tool::CBufferView<Vector2i> pairs,
             cuda_tool::CBufferView<AABB>     query_aabbs,
             cuda_tool::CBufferView<AABB>     leaf_aabbs,
-            InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred cover,
-            cuda_tool::BufferView<int>                             flags,
+            cuda_tool::CBufferView<IndexT>   query_edges,
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_AllE_AllE_pred pred,
+            cuda_tool::BufferView<int>                                    flags,
             cuda_tool::BufferView<IndexT>                          tile_counts,
             InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue,
             int                                                    n)
@@ -1296,9 +1326,10 @@ namespace
             const int2 p = reinterpret_cast<const int2*>(pairs.data())[i];
             if(judge_boxes_overlap(leaf_aabbs.data() + p.y, query_aabbs.data() + p.x))
             {
-                s.y  = cover.query_edges.data()[p.x];
+                s.y  = Cover ? query_edges.data()[p.x] : p.x;
                 s.z  = p.y;
-                left = !judge_ee_certain(cover.pred, judge_ee_ids(s), false);
+                left = !judge_ee_certain(
+                    pred, Cover ? judge_ee_ids(s) : make_int2(s.y, s.z), false);
             }
             if(!left)
                 flags(i) = 0;
@@ -1310,11 +1341,12 @@ namespace
 
     // Whole warps run the second certain test over the pairs the screen left
     // and queue the pairs it leaves for the predicate by call site.
+    template <bool Cover>
     __global__ void __launch_bounds__(JudgeTile)
         InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel(
-            InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred cover,
-            cuda_tool::BufferView<int>                             flags,
-            InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue)
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_AllE_AllE_pred pred,
+            cuda_tool::BufferView<int>                                    flags,
+            InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue        queue)
     {
         const int m      = queue.counts[0];
         const int lane   = static_cast<int>(threadIdx.x & 31u);
@@ -1329,30 +1361,43 @@ namespace
             if(t < m)
             {
                 s      = queue.second[t];
-                queued = !judge_ee_certain(cover.pred, judge_ee_ids(s), true);
+                queued = !judge_ee_certain(
+                    pred, Cover ? judge_ee_ids(s) : make_int2(s.y, s.z), true);
                 if(!queued)
                     flags(s.x) = 0;
             }
-            judge_ee_append(
-                queued && s.y < s.z, queue.counts + 1, queue.pairs, s, queue.n, false);
-            judge_ee_append(
-                queued && s.y >= s.z, queue.counts + 2, queue.pairs, s, queue.n, true);
+            if constexpr(Cover)
+            {
+                judge_ee_append(
+                    queued && s.y < s.z, queue.counts + 1, queue.pairs, s, queue.n, false);
+                judge_ee_append(queued && s.y >= s.z,
+                                queue.counts + 2,
+                                queue.pairs,
+                                s,
+                                queue.n,
+                                true);
+            }
+            else
+            {
+                judge_ee_append(queued, queue.counts + 1, queue.pairs, s, queue.n, false);
+            }
         }
     }
 
-    // Site 0's queued pairs take the first lanes and site 1's start at the
-    // next warp, so each warp calls from one site.
+    // Site 0's queued pairs take the first lanes and (for Cover) site 1's start
+    // at the next warp, so each warp calls from one site.
+    template <bool Cover>
     __global__ void __launch_bounds__(JudgeTile)
         InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel(
-            InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred cover,
-            cuda_tool::BufferView<int>                             flags,
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_AllE_AllE_pred pred,
+            cuda_tool::BufferView<int>                                    flags,
             cuda_tool::BufferView<IndexT>                          tile_counts,
             InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue)
     {
         constexpr IndexT none   = -1;
         const int        c0     = queue.counts[1];
-        const int        r0     = (c0 + 31) / 32 * 32;
-        const int        end    = r0 + queue.counts[2];
+        const int        r0     = Cover ? ((c0 + 31) / 32 * 32) : c0;
+        const int        end    = Cover ? (r0 + queue.counts[2]) : c0;
         const int        stride = static_cast<int>(gridDim.x * blockDim.x);
         for(int t = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); t < end; t += stride)
         {
@@ -1362,13 +1407,16 @@ namespace
             {
                 const int4 s = queue.pairs[t];
                 i            = s.x;
-                k = cover.pred(InfoStacklessBVH::LeafPredInfo{s.y, s.z, none, none, none, none});
+                k = pred(InfoStacklessBVH::LeafPredInfo{s.y, s.z, none, none, none, none});
             }
-            else if(t >= r0)
+            else if constexpr(Cover)
             {
-                const int4 s = queue.pairs[queue.n - 1 - (t - r0)];
-                i            = s.x;
-                k = cover.pred(InfoStacklessBVH::LeafPredInfo{s.z, s.y, none, none, none, none});
+                if(t >= r0)
+                {
+                    const int4 s = queue.pairs[queue.n - 1 - (t - r0)];
+                    i            = s.x;
+                    k = pred(InfoStacklessBVH::LeafPredInfo{s.z, s.y, none, none, none, none});
+                }
             }
             if(i >= 0)
             {
@@ -3459,9 +3507,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             flag_offset += L.n;
             if(L.n > 0)
             {
-                const int list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
-                const auto cover = InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
-                    E.ids.view(0, E.count), E.is_query.view(), ee_pred};
+                const int  list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
                 const auto flags =
                     stored_flags.view(L.flags - stored_flags.data(), L.n);
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
@@ -3473,20 +3519,62 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                         judge_ee_queue.data() + L.n,
                         judge_ee_queue_counts.data(),
                         L.n};
-                    InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel<<<list_tiles, JudgeTile>>>(
-                        stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, queue, L.n);
-                    InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
-                        cover, flags, queue);
+                    InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel<true>
+                        <<<list_tiles, JudgeTile>>>(stored[2]->view(),
+                                                    E.aabbs,
+                                                    edge_aabbs,
+                                                    E.ids.view(0, E.count),
+                                                    ee_pred,
+                                                    flags,
+                                                    counts,
+                                                    queue,
+                                                    L.n);
+                    InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<true>
+                        <<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
+                            ee_pred, flags, queue);
                     const int finish_blocks =
                         std::min(judge_sm_count * JudgeFinishBlocksPerSM, list_tiles);
-                    InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel<<<finish_blocks, JudgeTile>>>(
-                        cover, flags, counts, queue);
+                    InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel<true>
+                        <<<finish_blocks, JudgeTile>>>(ee_pred, flags, counts, queue);
                 }
                 else
                 {
+                    const auto cover = InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
+                        E.ids.view(0, E.count), E.is_query.view(), ee_pred};
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_cover_ee_kernel<<<list_tiles, JudgeTile>>>(
                         stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, L.n);
                 }
+            }
+        }
+        else if(ee_pred.alpha != 0.0 && ee_pred.f32_positions.size() > 0)
+        {
+            // Self-join EE trajectory detect: run the same certified FP32
+            // screen + gap + warp-dense finish pipeline (single ordered site).
+            auto& L = lists.list[2];
+            L.flags = stored_flags.data() + flag_offset;
+            flag_offset += L.n;
+            if(L.n > 0)
+            {
+                const int  list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
+                const auto flags =
+                    stored_flags.view(L.flags - stored_flags.data(), L.n);
+                const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
+                judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
+                    judge_ee_queue.data(),
+                    judge_ee_queue.data() + L.n,
+                    judge_ee_queue_counts.data(),
+                    L.n};
+                InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel<false>
+                    <<<list_tiles, JudgeTile>>>(
+                        stored[2]->view(), edge_aabbs, edge_aabbs, {}, ee_pred, flags, counts, queue, L.n);
+                InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<false>
+                    <<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
+                        ee_pred, flags, queue);
+                const int finish_blocks =
+                    std::min(judge_sm_count * JudgeFinishBlocksPerSM, list_tiles);
+                InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel<false>
+                    <<<finish_blocks, JudgeTile>>>(ee_pred, flags, counts, queue);
             }
         }
         else

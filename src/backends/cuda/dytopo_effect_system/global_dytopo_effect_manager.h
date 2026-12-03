@@ -222,7 +222,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
 
         SimSystemSlot<GlobalVertexManager> global_vertex_manager;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
 
         /***********************************************************************

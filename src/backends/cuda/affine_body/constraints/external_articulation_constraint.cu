@@ -25,6 +25,7 @@
  * limitations under the License.
  */
 
+#include <sim_engine.h>
 #include <affine_body/inter_affine_body_constitution.h>
 #include <uipc/builtin/attribute_name.h>
 #include <affine_body/inter_affine_body_constraint.h>
@@ -251,7 +252,9 @@ namespace
         }
         else
         {
-            UIPC_KERNEL_ASSERT(false, "ExternalArticulationConstraint: Unknown joint UID {}", joint_uid);
+            UIPC_KERNEL_ASSERT(false,
+                               "ExternalArticulationConstraint: Unknown joint UID %llu",
+                               static_cast<unsigned long long>(joint_uid));
             G24.setZero();
         }
 
@@ -283,7 +286,8 @@ namespace
             cuda_tool::CBufferView<U64>             joint_id_to_uid,
             U64                                     RevoluteUID,
             U64                                     PrismaticUID,
-            SizeT                                   HalfHessianSize,
+            SizeT                                   FullHessianSize,
+            bool                                    project_hessian,
             int                                     n)
     {
         const int joint_joint_I = blockIdx.x;
@@ -332,7 +336,9 @@ namespace
             }
             else
             {
-                UIPC_KERNEL_ASSERT(false, "ExternalArticulationConstraint: Unknown joint UID {}", uid);
+                UIPC_KERNEL_ASSERT(false,
+                                   "ExternalArticulationConstraint: Unknown joint UID %llu",
+                                   static_cast<unsigned long long>(uid));
                 dDeltaTheta_dQ.setZero();
             }
             // the left factor carries m_ij, as in dDeltaTheta_dQ_i * m_ij * ...^T
@@ -393,7 +399,16 @@ namespace
                             A[e] = G_theta_i * ddDeltaTheta_ddF(e % 12, e / 12);
                 }
                 __syncwarp();
-                warp_make_spd<12>(A, A2, V, V2, rot, part, P, lane);
+                if(project_hessian)
+                {
+                    warp_make_spd<12>(A, A2, V, V2, rot, part, P, lane);
+                }
+                else
+                {
+                    for(int e = lane; e < 144; e += 32)
+                        P[e] = A[e];
+                    __syncwarp();
+                }
 
                 // H += J^T H_F J (the prismatic map also carries the
                 // translation of each body's first frame)
@@ -411,8 +426,8 @@ namespace
         Vector2i body_ids_i = joint_id_to_body_ids(ij[0]);
         Vector2i body_ids_j = joint_id_to_body_ids(ij[1]);
 
-        warp_write_half_block2(
-            hessians, joint_joint_I * HalfHessianSize, body_ids_i, body_ids_j, H, lane);
+        warp_write_full_block2_upper(
+            hessians, joint_joint_I * FullHessianSize, body_ids_i, body_ids_j, H, lane);
     }
 
     __global__ void external_articulation_constraint_time_integrator_update_state_kernel(
@@ -461,7 +476,9 @@ namespace
         }
         else
         {
-            UIPC_KERNEL_ASSERT(false, "ExternalArticulationConstraint: Unknown joint UID {}", joint_uid);
+            UIPC_KERNEL_ASSERT(false,
+                               "ExternalArticulationConstraint: Unknown joint UID %llu",
+                               static_cast<unsigned long long>(joint_uid));
             // should not reach here
             delta_theta = 0.0f;
         }
@@ -525,7 +542,7 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
 {
   public:
     static constexpr U64   ConstraintUID   = 24ull;
-    static constexpr SizeT HalfHessianSize = 2 * (2 + 1) / 2;
+    static constexpr SizeT FullHessianSize = 2 * 2;
 
     using InterAffineBodyConstraint::InterAffineBodyConstraint;
 
@@ -1032,7 +1049,7 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
         if(info.gradient_only())
             return;
 
-        auto h_count = joint_joint_id_to_mass.size() * HalfHessianSize;
+        auto h_count = joint_joint_id_to_mass.size() * FullHessianSize;
         info.hessian_count(h_count);
     }
 
@@ -1132,7 +1149,8 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
                 joint_id_to_uid.cview(),
                 ExternalArticulationConstituion::RevoluteJointConstitutionUID,
                 ExternalArticulationConstituion::PrismaticJointConstitutionUID,
-                HalfHessianSize,
+                FullHessianSize,
+                !engine().is_backward(),
                 n_hessian);
         }
     }

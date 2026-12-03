@@ -60,7 +60,7 @@ namespace
                                                                Capture5 prev_Ps,
                                                                Capture6 thicknesses,
                                                                Capture7 eps_v,
-                                                               Capture8 d_hat,
+                                                               Capture8 d_hats,
                                                                Capture9 dt)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -68,6 +68,8 @@ namespace
             return;
 
         const Vector4i& PT = PTs(i);
+        const Float     d_hat =
+            PT_d_hat(d_hats(PT(0)), d_hats(PT(1)), d_hats(PT(2)), d_hats(PT(3)));
 
         Vector4i cids = {contact_ids(PT[0]),
                          contact_ids(PT[1]),
@@ -120,7 +122,7 @@ namespace
                                                                Capture6 rest_Ps,
                                                                Capture7 eps_v,
                                                                Capture8 thicknesses,
-                                                               Capture9  d_hat,
+                                                               Capture9  d_hats,
                                                                Capture10 dt)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -128,6 +130,8 @@ namespace
             return;
 
         const Vector4i& EE = EEs(i);
+        const Float     d_hat =
+            EE_d_hat(d_hats(EE(0)), d_hats(EE(1)), d_hats(EE(2)), d_hats(EE(3)));
 
         Vector4i cids = {contact_ids(EE[0]),
                          contact_ids(EE[1]),
@@ -194,7 +198,7 @@ namespace
                                                                Capture5 prev_Ps,
                                                                Capture6 thicknesses,
                                                                Capture7 eps_v,
-                                                               Capture8 d_hat,
+                                                               Capture8 d_hats,
                                                                Capture9 dt)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -202,6 +206,7 @@ namespace
             return;
 
         const Vector3i& PE = PEs(i);
+        const Float d_hat = PE_d_hat(d_hats(PE(0)), d_hats(PE(1)), d_hats(PE(2)));
 
         Vector3i cids = {contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
 
@@ -248,14 +253,15 @@ namespace
                                                                Capture5 prev_Ps,
                                                                Capture6 thicknesses,
                                                                Capture7 eps_v,
-                                                               Capture8 d_hat,
+                                                               Capture8 d_hats,
                                                                Capture9 dt)
     {
         int i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i >= count)
             return;
 
-        const Vector2i& PP = PPs(i);
+        const Vector2i& PP    = PPs(i);
+        const Float     d_hat = PP_d_hat(d_hats(PP(0)), d_hats(PP(1)));
 
         Vector2i cids = {contact_ids(PP[0]), contact_ids(PP[1])};
 
@@ -1010,7 +1016,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         std::decay_t<decltype(info.prev_positions().viewer())>,
                         std::decay_t<decltype(info.thicknesses().viewer())>,
                         std::decay_t<decltype(info.eps_velocity())>,
-                        std::decay_t<decltype(info.d_hat())>,
+                        std::decay_t<decltype(info.d_hats())>,
                         std::decay_t<decltype(info.dt())>>;
                     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                         task_count,
@@ -1022,7 +1028,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.prev_positions().viewer(),
                         info.thicknesses().viewer(),
                         info.eps_velocity(),
-                        info.d_hat(),
+                        info.d_hats(),
                         info.dt());
                 }
             }
@@ -1048,7 +1054,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         std::decay_t<decltype(info.rest_positions().viewer())>,
                         std::decay_t<decltype(info.eps_velocity())>,
                         std::decay_t<decltype(info.thicknesses().viewer())>,
-                        std::decay_t<decltype(info.d_hat())>,
+                        std::decay_t<decltype(info.d_hats())>,
                         std::decay_t<decltype(info.dt())>>;
                     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                         task_count,
@@ -1061,7 +1067,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.rest_positions().viewer(),
                         info.eps_velocity(),
                         info.thicknesses().viewer(),
-                        info.d_hat(),
+                        info.d_hats(),
                         info.dt());
                 }
             }
@@ -1086,7 +1092,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         std::decay_t<decltype(info.prev_positions().viewer())>,
                         std::decay_t<decltype(info.thicknesses().viewer())>,
                         std::decay_t<decltype(info.eps_velocity())>,
-                        std::decay_t<decltype(info.d_hat())>,
+                        std::decay_t<decltype(info.d_hats())>,
                         std::decay_t<decltype(info.dt())>>;
                     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                         task_count,
@@ -1098,7 +1104,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.prev_positions().viewer(),
                         info.thicknesses().viewer(),
                         info.eps_velocity(),
-                        info.d_hat(),
+                        info.d_hats(),
                         info.dt());
                 }
             }
@@ -1122,7 +1128,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         std::decay_t<decltype(info.prev_positions().viewer())>,
                         std::decay_t<decltype(info.thicknesses().viewer())>,
                         std::decay_t<decltype(info.eps_velocity())>,
-                        std::decay_t<decltype(info.d_hat())>,
+                        std::decay_t<decltype(info.d_hats())>,
                         std::decay_t<decltype(info.dt())>>;
                     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                         task_count,
@@ -1134,7 +1140,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.prev_positions().viewer(),
                         info.thicknesses().viewer(),
                         info.eps_velocity(),
-                        info.d_hat(),
+                        info.d_hats(),
                         info.dt());
                 }
             }

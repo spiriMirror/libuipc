@@ -222,7 +222,7 @@ class SimplexTrajectoryFilter : public TrajectoryFilter
         cuda_tool::DeviceBuffer<Vector3i> recovered_PE;
         cuda_tool::DeviceBuffer<Vector2i> recovered_PP;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
         BufferDump dump_PTs;
         BufferDump dump_EEs;

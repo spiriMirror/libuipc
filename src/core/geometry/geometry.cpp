@@ -63,7 +63,7 @@ Geometry::Geometry(const Geometry& o)
     m_meta     = find("meta");
     m_intances = find("instances");
     UIPC_ASSERT_THROW(m_meta && m_intances,
-                "Meta and instances attribute collections should be created in the constructor");
+                      "Meta and instances attribute collections should be created in the constructor");
 }
 
 auto Geometry::meta() -> MetaAttributes
@@ -104,8 +104,8 @@ S<AttributeCollection> Geometry::create(std::string_view name)
 {
     auto s_name = std::string{name};
     UIPC_ASSERT_THROW(!m_attribute_collections.contains(s_name),
-                "Attribute collection with name '{}' already exists.",
-                s_name);
+                      "Attribute collection with name '{}' already exists.",
+                      s_name);
     auto ret                        = uipc::make_shared<AttributeCollection>();
     m_attribute_collections[s_name] = ret;
     return ret;
@@ -168,6 +168,8 @@ void Geometry::do_build_from_attribute_collections(span<const std::string> names
     {
         m_attribute_collections[name] = uipc::make_shared<AttributeCollection>(*ac);
     }
+    m_meta     = find("meta");
+    m_intances = find("instances");
 }
 
 void Geometry::do_update_from(const GeometryCommit& commit)

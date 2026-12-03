@@ -137,15 +137,16 @@ namespace
         velocities(v0_index) = v0;
     }
 
-    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6>
+    template <typename Capture0, typename Capture1, typename Capture2, typename Capture3, typename Capture4, typename Capture5, typename Capture6, typename Capture7>
     __global__ void AffineBodyBdf1Kinetic_diff_k4_kernel(int      count,
                                                          Capture0 v0_indices,
                                                          Capture1 v0_parm_indices,
                                                          Capture2 masses,
                                                          Capture3 is_fixed,
                                                          Capture4 is_dynamic,
-                                                         Capture5 pGpP,
-                                                         Capture6 dt)
+                                                         Capture5 is_external_kinetic,
+                                                         Capture6 pGpP,
+                                                         Capture7 dt)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
         if(I >= count)
@@ -157,7 +158,7 @@ namespace
         Vector12i   parm_index = v0_parm_indices(I);
         Matrix12x12 pGpQv;
 
-        if(is_fixed(index) || !is_dynamic(index))
+        if(is_fixed(index) || !is_dynamic(index) || is_external_kinetic(index))
         {
             pGpQv.setZero();
         }
@@ -746,6 +747,9 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
                             decltype(affine_body_dynamics->body_is_fixed().cviewer())>,
                         std::decay_t<
                             decltype(affine_body_dynamics->body_is_dynamic().cviewer())>,
+                        std::decay_t<decltype(affine_body_dynamics
+                                                  ->body_external_kinetic()
+                                                  .cviewer())>,
                         std::decay_t<decltype(info.pGpP().viewer())>,
                         std::decay_t<decltype(info.dt())>>;
                     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
@@ -755,6 +759,7 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
                         affine_body_dynamics->body_masses().cviewer(),
                         affine_body_dynamics->body_is_fixed().cviewer(),
                         affine_body_dynamics->body_is_dynamic().cviewer(),
+                        affine_body_dynamics->body_external_kinetic().cviewer(),
                         info.pGpP().viewer(),
                         info.dt());
                 }

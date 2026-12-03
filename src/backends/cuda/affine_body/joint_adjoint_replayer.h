@@ -23,6 +23,7 @@ namespace joint_diff
         cuda_tool::BufferView<Float>       parameters;
         cuda_tool::CBufferView<Vector12i>  initial_indices;
         cuda_tool::CBufferView<IndexT>     fixed;
+        cuda_tool::CBufferView<IndexT>     external_kinetic;
         IndexT                             current_offset, previous_offset;
         bool                               first_frame;
 
@@ -34,6 +35,17 @@ namespace joint_diff
                 result.segment<12>(12 * side) =
                     adjoint.segment<12>(current_offset + 12 * bodies(side)).as_eigen();
                 if(fixed(bodies(side)))
+                    result.segment<12>(12 * side).setZero();
+            }
+            return result;
+        }
+
+        UIPC_DEVICE Vector24 pair_adjoint_kinetic(const Vector2i& bodies) const
+        {
+            Vector24 result = pair_adjoint(bodies);
+            for(int side = 0; side < 2; ++side)
+            {
+                if(external_kinetic(bodies(side)))
                     result.segment<12>(12 * side).setZero();
             }
             return result;
@@ -123,7 +135,7 @@ namespace joint_diff
         const auto     joint  = joint_indices(i);
         const auto     bodies = body_ids(joint);
         const auto     qi = previous(bodies(0)), qj = previous(bodies(1));
-        const Vector24 lambda = output.pair_adjoint(bodies);
+        const Vector24 lambda = output.pair_adjoint_kinetic(bodies);
         const Vector24 derivative =
             force_state_column<Revolute>(efforts(i), qi, qj, axes(joint), column);
         // Native force enters the predictor: C = -h^2 dF/dq_previous.
@@ -527,6 +539,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                                         info.parameter_gradient,
                                         m_initial->abd_indices(),
                                         m_abd->body_is_fixed(),
+                                        m_abd->body_external_kinetic(),
                                         m_abd->dof_offset(info.frame),
                                         info.frame > 1 ?
                                             m_diff->dof_offset(info.frame - 1)

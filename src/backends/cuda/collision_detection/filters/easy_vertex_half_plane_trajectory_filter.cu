@@ -86,6 +86,8 @@ namespace
             Vector3 diff = pos - plane_pos;
 
             Float dst = diff.dot(plane_normal);
+            if(dst <= 0)
+                continue;
 
             Float thickness = thicknesses(vI);
 
@@ -160,6 +162,8 @@ namespace
 
             Vector3 diff = P - x;
             Float   t0   = -N.dot(diff) - thickness;
+            if(t0 <= 0)  // already at or behind the plane offset
+                continue;
 
             Float this_toi = t0 / t * (1 - eta);
 

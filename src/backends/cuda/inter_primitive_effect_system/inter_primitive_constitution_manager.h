@@ -137,23 +137,27 @@ class InterPrimitiveConstitutionManager final : public DyTopoEffectReporter
                             bool   gradient_only,
                             Float  dt,
                             cuda_tool::DoubletVectorView<Float, 3> gradients,
-                            cuda_tool::TripletMatrixView<Float, 3> hessians)
+                            cuda_tool::TripletMatrixView<Float, 3> hessians,
+                            bool project_hessian = true)
             : BaseInfo(impl, index, dt)
             , m_gradients(gradients)
             , m_hessians(hessians)
             , m_gradient_only(gradient_only)
+            , m_project_hessian(project_hessian)
         {
         }
 
         cuda_tool::DoubletVectorView<Float, 3> gradients() const noexcept;
         cuda_tool::TripletMatrixView<Float, 3> hessians() const noexcept;
         bool                                   gradient_only() const noexcept;
+        bool project_hessian() const noexcept { return m_project_hessian; }
 
       private:
         friend class InterPrimitiveConstitutionManager;
         cuda_tool::DoubletVectorView<Float, 3> m_gradients;
         cuda_tool::TripletMatrixView<Float, 3> m_hessians;
-        bool                                   m_gradient_only = false;
+        bool                                   m_gradient_only   = false;
+        bool                                   m_project_hessian = true;
     };
 
     class GradientHessianExtentInfo

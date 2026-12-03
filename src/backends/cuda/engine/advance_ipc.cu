@@ -302,26 +302,10 @@ void SimEngine::advance()
         return true;
     };
 
-    auto convergence_check = [&](SizeT newton_iter) -> bool
+    auto tolerance_converged = [&](SizeT newton_iter) -> bool
     {
         if(!animation_reach_target())
             return false;
-
-        if(m_semi_implicit_enabled)
-        {
-            // Ref: https://arxiv.org/abs/2512.12151, Algorithm 1.
-            // newton/semi_implicit/K_min plays Stiff-GIPC's Kmin role: beta
-            // accumulation only starts from this iteration on; it is not a
-            // floor on the Newton iteration count (that is newton/min_iter,
-            // default 0 = no forced minimum).
-            auto k_min = m_semi_implicit_kmin->view()[0];
-            auto eps   = m_semi_implicit_beta_tol;
-            if(newton_iter >= k_min)
-                beta = (1.0 - alpha) * beta;
-
-            if(beta <= eps)
-                return true;  // early terminate
-        }
 
         NewtonToleranceManager::ResultInfo result_info;
         result_info.frame(m_current_frame);
@@ -336,6 +320,28 @@ void SimEngine::advance()
             return false;
 
         return true;
+    };
+
+    // Update the Stiff-GIPC semi-implicit beta accumulator AFTER line search
+    // using the accepted step length `accepted_alpha`. Updating beta before
+    // line search would shrink beta with the pre-backtracking alpha and let
+    // `if(converged) break;` skip the energy-decrease check on non-tiny steps.
+    auto semi_implicit_converged = [&](SizeT newton_iter, Float accepted_alpha) -> bool
+    {
+        if(!m_semi_implicit_enabled || !animation_reach_target())
+            return false;
+
+        // Ref: https://arxiv.org/abs/2512.12151, Algorithm 1.
+        // newton/semi_implicit/K_min plays Stiff-GIPC's Kmin role: beta
+        // accumulation only starts from this iteration on; it is not a
+        // floor on the Newton iteration count (that is newton/min_iter,
+        // default 0 = no forced minimum).
+        auto k_min = m_semi_implicit_kmin->view()[0];
+        auto eps   = m_semi_implicit_beta_tol;
+        if(newton_iter >= k_min)
+            beta = (1.0 - accepted_alpha) * beta;
+
+        return beta <= eps;
     };
 
 
@@ -656,8 +662,7 @@ void SimEngine::advance()
                         m_line_searcher->discard_energy();
 
                     // Line Search Iteration
-                    bool converged = convergence_check(newton_iter);
-                    bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
+                    bool  tol_converged    = tolerance_converged(newton_iter);
                     SizeT line_search_iter = 0;
                     Float last_E = 0.0;  // E_0 unless a trial is evaluated
                     bool  last_E_evaluated = false;
@@ -682,7 +687,7 @@ void SimEngine::advance()
                         last_E_evaluated = true;
 
                         // To prevent numerical energy (fake-) increasing caused by tiny dx
-                        if(converged)
+                        if(tol_converged)
                             break;
 
                         // Check Energy Decrease
@@ -758,6 +763,10 @@ void SimEngine::advance()
 
                     // newton/min_iter is a pure hard floor (default 0 = off);
                     // the semi-implicit Kmin lives in newton/semi_implicit/K_min
+                    bool converged =
+                        tol_converged
+                        || semi_implicit_converged(newton_iter, m_frame_last_line_search_alpha);
+                    bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
                     if(terminated)
                     {
                         m_frame_converged = true;

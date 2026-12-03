@@ -70,6 +70,7 @@ namespace
         cuda_tool::TripletMatrixView<Float, 3, 3> H3x3s,
         Float                                     dt,
         bool                                      gradient_only,
+        bool                                      project_hessian,
         int                                       n)
     {
         int I = blockIdx.x * blockDim.x + threadIdx.x;
@@ -105,6 +106,11 @@ namespace
                 H.block<3, 3>(3, 3) = blk;
             }
         }
+        else if(dx.squaredNorm() == 0.0)
+        {
+            G.setZero();
+            H.setZero();
+        }
         else
         {
             SVS::dEdX(G, Kt2, X, L0);
@@ -120,7 +126,8 @@ namespace
         if(gradient_only)
             return;
 
-        make_spd(H);
+        if(project_hessian)
+            make_spd(H);
         TripletMatrixAssembler MA{H3x3s};
         MA.half_block<StencilSize>(I * HalfHessianSize).write(PP, H);
     }
@@ -290,6 +297,7 @@ class SoftVertexStitch : public InterPrimitiveConstitution
                 info.hessians().viewer(),
                 info.dt(),
                 info.gradient_only(),
+                info.project_hessian(),
                 n);
         }
     }

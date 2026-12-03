@@ -401,16 +401,27 @@ MatrixT to_matrix(py::array_t<typename MatrixT::Scalar> arr)
     }
     else if(arr.ndim() == 2)
     {
-        PYUIPC_ASSERT(arr.shape(0) == Rows && arr.shape(1) == Cols,
-                      "Shape mismatch, ask for shape=({},{}), yours=({},{})",
-                      Rows,
-                      Cols,
-                      arr.shape(0),
-                      arr.shape(1));
-
-        for(int i = 0; i < Rows; i++)
-            for(int j = 0; j < Cols; j++)
-                m(i, j) = arr.at(i, j);
+        if(arr.shape(0) == Rows && arr.shape(1) == Cols)
+        {
+            for(int i = 0; i < Rows; i++)
+                for(int j = 0; j < Cols; j++)
+                    m(i, j) = arr.at(i, j);
+        }
+        else if((Rows == 1 || Cols == 1) && arr.shape(0) == Cols && arr.shape(1) == Rows)
+        {
+            for(int i = 0; i < Rows; i++)
+                for(int j = 0; j < Cols; j++)
+                    m(i, j) = arr.at(j, i);
+        }
+        else
+        {
+            PYUIPC_ASSERT(false,
+                          "Shape mismatch, ask for shape=({},{}), yours=({},{})",
+                          Rows,
+                          Cols,
+                          arr.shape(0),
+                          arr.shape(1));
+        }
     }
     else
     {

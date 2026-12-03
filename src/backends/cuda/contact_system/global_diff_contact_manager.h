@@ -182,8 +182,14 @@ class GlobalDiffContactManager : public SimSystem
         cuda_tool::DeviceTripletMatrix<Float, 3, 1> triplet_pGpP;
         // Parameter triplets retain duplicates; downstream accumulation sums them.
 
-        cuda_tool::DeviceBuffer<IndexT> selected_pGpP;
-        cuda_tool::DeviceBuffer<IndexT> selected_pGpP_offsets;
+        struct DiffParmSelection
+        {
+            cuda_tool::DeviceBuffer<IndexT> selected;
+            cuda_tool::DeviceBuffer<IndexT> offsets;
+        };
+        vector<DiffParmSelection>         diff_parm_selections;
+        vector<ClassifyInfo>              diff_parm_classify_infos;
+        cuda_tool::ReadbackBuffer<IndexT> diff_parm_selected_counts;
         vector<cuda_tool::DeviceTripletMatrix<Float, 3, 1>> classified_pGpP;
 
 
@@ -191,21 +197,13 @@ class GlobalDiffContactManager : public SimSystem
         template <typename T>
         void loose_resize(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
         {
-            if(size > buffer.capacity())
-            {
-                buffer.reserve(size * reserve_ratio);
-            }
-            buffer.resize(size);
+            buffer.resize_discard(size);
         }
 
         template <int M, int N>
         void loose_resize_entries(cuda_tool::DeviceTripletMatrix<Float, M, N>& m, SizeT size)
         {
-            if(size > m.triplet_capacity())
-            {
-                m.reserve_triplets(size * reserve_ratio);
-            }
-            m.resize_triplets(size);
+            m.resize_triplets_discard(size);
         }
     };
 

@@ -6,6 +6,7 @@
 #include <utils/distance.h>
 #include <utils/distance/distance_flagged.h>
 #include <utils/friction_utils.h>
+#include <utils/sym_pow.h>
 
 namespace uipc::backend::cuda
 {

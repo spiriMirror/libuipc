@@ -56,13 +56,15 @@ class LinearFusedPCG : public IterativeSolver
     virtual void  do_build(BuildInfo& info) override;
     virtual void  do_solve(GlobalLinearSystem::SolvingInfo& info) override;
     virtual SizeT do_pending_iter_count() override;
+    virtual Float do_pending_initial_rz() override;
 
   private:
     using DeviceDenseVector = cuda_tool::DeviceDenseVector<Float>;
 
     SizeT fused_pcg(cuda_tool::DenseVectorView<Float>  x,
                     cuda_tool::CDenseVectorView<Float> b,
-                    SizeT                              max_iter);
+                    SizeT                              max_iter,
+                    bool stop_on_nonpositive_rz0 = false);
     void  check_init_rz_nan_inf(Float rz);
     void  check_iter_rz_nan_inf(Float rz, SizeT k);
 
@@ -147,8 +149,13 @@ class LinearFusedPCG : public IterativeSolver
     // m_while_out of the last while-loop solve, copied behind the graph
     // launch; read only when the iteration count is asked for.
     cuda_tool::PinnedHostBuffer<IndexT> m_while_result;
-    SizeT                               m_while_result_max_iter = 0;
-    bool                                m_while_result_pending  = false;
+    cuda_tool::DeviceVar<Float>         m_while_rz0;
+    cuda_tool::PinnedHostBuffer<Float>  m_while_rz0_result;
+    SizeT                               m_while_result_max_iter         = 0;
+    bool                                m_while_result_pending          = false;
+    bool                                m_while_stop_on_nonpositive_rz0 = false;
+    Float                               m_last_initial_rz               = 0;
+    bool                                m_last_initial_rz_valid         = false;
     GraphBufferKey                      m_while_ptrs{};
     SizeT                               m_while_n                 = 0;
     SizeT                               m_while_max_iter          = 0;
@@ -156,10 +163,12 @@ class LinearFusedPCG : public IterativeSolver
     Float                               m_while_tolerance         = 0;
     bool while_key_matches(cuda_tool::DenseVectorView<Float>  x,
                            cuda_tool::CDenseVectorView<Float> b,
-                           SizeT                              max_iter) const;
+                           SizeT                              max_iter,
+                           bool stop_on_nonpositive_rz0) const;
     void rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                        cuda_tool::CDenseVectorView<Float> b,
-                       SizeT                              max_iter);
+                       SizeT                              max_iter,
+                       bool stop_on_nonpositive_rz0);
     void destroy_while();
 };
 }  // namespace uipc::backend::cuda

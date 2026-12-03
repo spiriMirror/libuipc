@@ -70,4 +70,21 @@ TEST_CASE("cuda_tool CUB linear reductions", "[cuda][cuda_tool][linear_system]")
         CHECK(std::isnan(context.norm(not_a_number)));
     }
 }
+
+TEST_CASE("cuda_tool DeviceTripletMatrix values_buffer returns reference and DeviceDenseMatrix clear resets shape",
+          "[cuda][cuda_tool][linear_system]")
+{
+    uipc::backend::cuda_tool::DeviceTripletMatrix<double, 3> triplets;
+    triplets.resize_discard(2, 2, 3);
+    auto& values_ref = triplets.values_buffer();
+    REQUIRE(values_ref.data() == triplets.values().data());
+    REQUIRE(&values_ref == &triplets.values_buffer());
+
+    uipc::backend::cuda_tool::DeviceDenseMatrix<double> dense(4, 5);
+    REQUIRE(dense.row() == 4);
+    REQUIRE(dense.col() == 5);
+    dense.clear();
+    REQUIRE(dense.row() == 0);
+    REQUIRE(dense.col() == 0);
+}
 }  // namespace

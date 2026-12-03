@@ -1,5 +1,6 @@
 #pragma once
 #include <type_define.h>
+#include <utils/sym_pow.h>
 
 namespace uipc::backend::cuda
 {

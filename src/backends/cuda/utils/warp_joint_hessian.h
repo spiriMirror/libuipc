@@ -198,4 +198,43 @@ UIPC_DEVICE void warp_write_half_block2(const TripletView& T,
         }
     }
 }
+
+// Warp-cooperative writer for a general (possibly non-symmetric, distinct
+// row/col body pairs) 24x24 cross-joint block H between l_indices and
+// r_indices. Writes all 4 (12x12) blocks at triplets I..I+3, keeping every
+// emitted triplet in the global upper triangle: blocks with row <= col carry
+// H(ii, jj), while blocks with row > col emit a zero 12x12 at (col, row) so
+// symmetric (i, j) + (j, i) pairs sum cleanly without dropping shared-link
+// diagonals or emitting lower-triangle triplets.
+template <typename TripletView>
+UIPC_DEVICE void warp_write_full_block2_upper(const TripletView& T,
+                                              int                I,
+                                              const Vector2i&    l_indices,
+                                              const Vector2i&    r_indices,
+                                              const Float*       H,
+                                              int                lane)
+{
+    const int2 off = T.submatrix_offset();
+#pragma unroll
+    for(int t = 0; t < 4; ++t)
+    {
+        const int  ii    = t / 2;
+        const int  jj    = t % 2;
+        const int  row_g = off.x + l_indices(ii);
+        const int  col_g = off.y + r_indices(jj);
+        const bool upper = row_g <= col_g;
+        if(lane == 0)
+        {
+            T.row_indices()(I + t) = upper ? row_g : col_g;
+            T.col_indices()(I + t) = upper ? col_g : row_g;
+        }
+        Float* value = T.values()(I + t).data();
+        for(int e = lane; e < 144; e += 32)
+        {
+            const int row = e % 12;
+            const int col = e / 12;
+            value[e] = upper ? H[(12 * ii + row) + 24 * (12 * jj + col)] : Float(0);
+        }
+    }
+}
 }  // namespace uipc::backend::cuda

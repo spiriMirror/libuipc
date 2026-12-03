@@ -33,12 +33,12 @@ UIPC_GENERIC void edge_edge_cross_norm2_gradient(const Eigen::Vector<T, 3>& ea0,
                                                  const Eigen::Vector<T, 3>& eb1,
                                                  Eigen::Vector<T, 12>& grad);
 
-template <typename T>
+template <typename T, typename Hessian = Eigen::Matrix<T, 12, 12>>
 UIPC_GENERIC void edge_edge_cross_norm2_hessian(const Eigen::Vector<T, 3>& ea0,
                                                 const Eigen::Vector<T, 3>& ea1,
                                                 const Eigen::Vector<T, 3>& eb0,
                                                 const Eigen::Vector<T, 3>& eb1,
-                                                Eigen::Matrix<T, 12, 12>& Hessian);
+                                                Hessian& HessianOut);
 
 template <typename T>
 UIPC_GENERIC void edge_edge_mollifier(const Eigen::Vector<T, 3>& ea0,
