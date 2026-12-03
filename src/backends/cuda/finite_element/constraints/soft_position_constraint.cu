@@ -29,6 +29,8 @@
 #include <diff_sim/global_diff_sim_manager.h>
 #include <animator/global_animator.h>
 #include <uipc/builtin/attribute_name.h>
+#include <cmath>
+#include <set>
 
 namespace uipc::backend::cuda
 {
@@ -322,6 +324,7 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
         m_fem       = &require<FiniteElementMethod>();
         auto& diff  = require<GlobalDiffSimManager>();
         diff.on_initialize(this, [this] { init_bindings(); });
+        diff.on_parm_validate(this, [this](const auto&) { validate_strengths(); });
         diff.on_adjoint_product(this,
                                 [this](const auto& info) { accumulate(info); });
     }
@@ -329,7 +332,8 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
     void init_bindings()
     {
         vector<Vector4i> bindings;
-        const auto       scene = world().scene();
+        m_strength_parameters.clear();
+        const auto scene = world().scene();
         for(const auto& slot : scene.geometries())
         {
             const auto* sc = slot->geometry().as<geometry::SimplicialComplex>();
@@ -353,10 +357,29 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
                 if(targets)
                     ids.head<3>() = targets->view()[i];
                 if(strengths)
+                {
                     ids(3) = strengths->view()[i];
+                    if(ids(3) >= 0)
+                        m_strength_parameters.insert(ids(3));
+                }
             }
         }
+        validate_strengths();
         m_bindings.copy_from(bindings);
+    }
+
+    void validate_strengths()
+    {
+        if(m_strength_parameters.empty())
+            return;
+        const auto values = world().scene().diff_sim().parameters().view();
+        for(IndexT index : m_strength_parameters)
+        {
+            UIPC_ASSERT_THROW(index >= 0 && static_cast<SizeT>(index) < values.size(),
+                              "FEM soft position strength parameter index out of range");
+            UIPC_ASSERT_THROW(std::isfinite(values[index]) && values[index] >= 0,
+                              "Differentiable FEM soft position strengths must be finite and nonnegative");
+        }
     }
 
     void accumulate(const GlobalDiffSimManager::AdjointProductInfo& info)
@@ -434,6 +457,7 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
     FEMDiffSimManager*                m_rest      = nullptr;
     FiniteElementMethod*              m_fem       = nullptr;
     cuda_tool::DeviceBuffer<Vector4i> m_bindings;
+    std::set<IndexT>                  m_strength_parameters;
     FrameHistory<IndexT>              m_vertices;
     FrameHistory<Vector3>             m_targets;
     FrameHistory<Float>               m_strengths;

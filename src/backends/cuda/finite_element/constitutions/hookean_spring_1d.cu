@@ -34,6 +34,7 @@
 #include <utils/codim_thickness.h>
 #include <utils/matrix_assembler.h>
 #include <numbers>
+#include <cmath>
 #include <utils/make_spd.h>
 
 namespace uipc::backend::cuda
@@ -425,6 +426,21 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
                               for(const auto& indices : attr->view())
                                   has_rest |= indices.maxCoeff() >= 0;
                       });
+        validate_kappas();
+    }
+
+    void validate_kappas()
+    {
+        const auto p = world().scene().diff_sim().parameters().view();
+        for(auto index : h_diff_parm_indices)
+            UIPC_ASSERT_THROW(index >= 0 && index < p.size()
+                                  && std::isfinite(p[index]) && p[index] >= 0,
+                              "Hookean spring stiffness must be finite and nonnegative");
+    }
+
+    virtual void do_validate(DiffParmUpdateInfo&) override
+    {
+        validate_kappas();
     }
 
     virtual void do_update(DiffParmUpdateInfo& info) override

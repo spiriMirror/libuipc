@@ -61,6 +61,11 @@ void SimEngine::build_systems()
     m_system_collection.build_systems();
 }
 
+void SimEngine::destroy_systems() noexcept
+{
+    m_system_collection.clear();
+}
+
 void SimEngine::dump_system_info() const
 {
     namespace fs = std::filesystem;

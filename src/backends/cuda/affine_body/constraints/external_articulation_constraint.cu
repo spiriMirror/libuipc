@@ -38,6 +38,7 @@
 #include <utils/matrix_assembler.h>
 #include <utils/matrix_unpacker.h>
 #include <time_integrator/time_integrator.h>
+#include <diff_sim/global_diff_sim_manager.h>
 #include <kernel_cout.h>
 
 // Ref: libuipc/scripts/symbol_calculation/external_articulation_constraint.ipynb
@@ -600,8 +601,11 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
     // G^theta for each joint, intermediate variable for gradient and hessian computation
     cuda_tool::DeviceBuffer<Float> joint_id_to_G_theta;
 
+    GlobalDiffSimManager* m_diff_sim_manager = nullptr;
+
     void do_build(BuildInfo& info) override
     {
+        m_diff_sim_manager = find<GlobalDiffSimManager>();
         on_write_scene([this]() { write_scene(); });
     }
 
@@ -838,6 +842,12 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
         auto geo_slots = scene.geometries();
 
         auto art_count = info.anim_inter_geo_infos().size();
+        if(art_count > 0 && m_diff_sim_manager)
+        {
+            throw SimEngineException(
+                "Differentiation with ExternalArticulationConstraint is not implemented; "
+                "its per-frame articulation state lacks an adjoint replayer.");
+        }
 
         h_art_id_to_joint_offsets_counts.resize(art_count);
         h_art_id_to_joint_joint_offsets_counts.resize(art_count);

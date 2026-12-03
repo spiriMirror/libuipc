@@ -109,6 +109,9 @@ SimEngine::SimEngine(EngineCreateInfo* info)
 SimEngine::~SimEngine()
 {
     cuda_tool::wait_device();
+    // Destroy all SimSystems (and their FrameHistory/device buffers) before
+    // trimming the pool so freed allocations are released back to CUDA.
+    destroy_systems();
     cuda_tool::trim_device_buffer_pool();
 
     // remove the sync callback

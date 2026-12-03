@@ -171,3 +171,43 @@ def test_valid_default_rest_copy_does_not_duplicate_an_error(tmp_path):
     assert world.is_valid()
     world.advance()
     assert world.is_valid() and engine.frame_stats()["converged"]
+
+
+def test_external_articulation_constraint_rejected_under_diff_sim(tmp_path):
+    from uipc.constitution import AffineBodyRevoluteJoint, ExternalArticulationConstraint
+    from uipc.geometry import label_surface, label_triangle_orient
+
+    scene = make_scene(enable=True)
+    left = make_mesh(solid=True)
+    right = make_mesh(solid=True)
+    for mesh in (left, right):
+        label_surface(mesh)
+        label_triangle_orient(mesh)
+        AffineBodyConstitution().apply_to(mesh, 1e6, 1000.)
+    left_slot, _ = scene.objects().create("left").geometries().create(left)
+    right_slot, _ = scene.objects().create("right").geometries().create(right)
+
+    joint_mesh = AffineBodyRevoluteJoint().create_geometry(
+        np.array([[0., 0., 0.]], dtype=np.float64),
+        np.array([[0., 0., 1.]], dtype=np.float64),
+        [left_slot],
+        np.array([0], dtype=np.int32),
+        [right_slot],
+        np.array([0], dtype=np.int32),
+        np.array([100.], dtype=np.float64),
+    )
+    joint_slot, _ = scene.objects().create("joint").geometries().create(joint_mesh)
+
+    art_geo = ExternalArticulationConstraint().create_geometry(
+        [joint_slot], np.array([0], dtype=np.int32)
+    )
+    view(art_geo["joint_joint"].find("mass"))[:] = 64.0
+    art_obj = scene.objects().create("articulation")
+    art_obj.geometries().create(art_geo)
+    scene.animator().insert(art_obj, lambda info: None)
+
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert not world.is_valid()
+    assert "ExternalArticulationConstraint" in str(engine.status().to_json())

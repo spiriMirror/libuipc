@@ -20,6 +20,7 @@ class SimSystemCollection
 
     void create(U<ISimSystem> system);
     void build_systems();
+    void clear() noexcept;
 
     class QueryOptions
     {

@@ -205,7 +205,8 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                                              cuda_tool::VarView<IndexT> state_out,
                                              int max_iter_minus_1,
                                              cudaGraphConditionalHandle handle,
-                                             cudaStream_t               stream);
+                                             cudaStream_t               stream,
+                                             bool stop_on_nonfinite_rz = false);
 #endif
 
 void launch_fused_pcg_abd_update_apply_dot(cuda_tool::CBufferView<Matrix12x12> diag_inv,

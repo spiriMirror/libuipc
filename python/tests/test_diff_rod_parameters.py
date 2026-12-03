@@ -105,3 +105,58 @@ def test_rod_parameters(tmp_path, mode, fixed_mass):
         fd = (plus - minus) / (2. * h)
         assert abs(fd) > 1e-8, (mode, fd)
         assert gradient == pytest.approx(fd, abs=1e-9, rel=3e-5)
+
+
+def test_hookean_spring_negative_kappa_rejected_and_rolled_back(tmp_path):
+    from uipc import Exception as UIPCException
+
+    def build_scene(kappa_value):
+        cfg = Scene.default_config()
+        cfg["contact"]["enable"] = False
+        cfg["dt"] = 0.03
+        cfg["gravity"] = [[0.], [-3.], [0.]]
+        cfg["newton"]["semi_implicit"]["enable"] = 0
+        cfg["newton"]["velocity_tol"] = 1e-9
+        cfg["newton"]["velocity_tol_relative"] = 0.
+        cfg["linear_system"]["tol_rate"] = 1e-12
+        scene = Scene(cfg)
+        parameter = DiffSimParameter(scene, 1)
+        with torch.no_grad():
+            parameter.U().fill_(kappa_value)
+        parameter.sync()
+        mesh = linemesh(
+            np.array([[0., 0., 0.], [0.94, 0.31, 0.07], [2.0, 0., 0.]]),
+            np.array([[0, 1], [1, 2]], dtype=np.int32),
+        )
+        label_surface(mesh)
+        HookeanSpring().apply_to(mesh, 150., 20., 0.15)
+        view(mesh.vertices().find(builtin.is_fixed)).reshape(-1)[:] = [1, 0, 1]
+        rest = mesh.copy()
+        mesh.edges().create("diff/kappa", 0)
+        slot, _ = scene.objects().create("rod").geometries().create(mesh, rest)
+        return scene, parameter, slot
+
+    bad_scene, _, _ = build_scene(-10.0)
+    bad_world = World(Engine("cuda", str(tmp_path / "init_fail")))
+    with pytest.raises(UIPCException, match="nonnegative"):
+        bad_world.init(bad_scene)
+
+    scene, parameter, slot = build_scene(150.0)
+    engine = Engine("cuda", str(tmp_path / "rollback"))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    offset = int(np.asarray(view(slot.geometry().meta().find(builtin.dof_offset))).item())
+    module = DiffSimModule(
+        world, 1, parameter,
+        lambda _: torch.tensor([offset + 4], dtype=torch.int32),
+    )
+    with torch.no_grad():
+        parameter.U().fill_(-10.0)
+    with pytest.raises(UIPCException, match="nonnegative"):
+        parameter.sync()
+    assert float(view(scene.diff_sim().parameters())[0]) == pytest.approx(150.0)
+    with torch.no_grad():
+        parameter.U().fill_(150.0)
+    module().sum().backward()
+    assert torch.isfinite(parameter.U().grad).all()

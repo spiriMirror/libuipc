@@ -60,6 +60,7 @@ class DiffSimParameter(torch.nn.Module):
         physical = self.physical_values()
         parms.resize(physical.numel())
         uipc.view(parms)[:] = _native_values(physical).numpy()
+        self._record_synced(self._U, physical)
 
     def U(self) -> torch.Tensor:
         return self._U
@@ -73,9 +74,14 @@ class DiffSimParameter(torch.nn.Module):
             raise TypeError("The physical parameter map must return a floating-point tensor")
         return values.to(dtype=torch.float64).reshape(-1).contiguous()
 
+    def _record_synced(self, U: torch.Tensor, physical: torch.Tensor) -> None:
+        self._synced_U = U.detach().clone()
+        self._synced_P = physical.detach().clone()
+
     def sync(self) -> torch.Tensor:
         physical = self.physical_values()
         self._apply_physical(physical, self._update_parm_feature)
+        self._record_synced(self._U, physical)
         return physical
 
     def _apply_physical(self, physical: torch.Tensor, update) -> None:
@@ -157,7 +163,9 @@ class DiffSimModule(torch.nn.Module):
             raise ValueError("The world is missing differentiable simulation features")
         if not world.dump():
             raise RuntimeError("Could not save the initial simulation checkpoint")
-        parm._apply_physical(parm.physical_values(), update)
+        physical = parm.physical_values()
+        parm._apply_physical(physical, update)
+        parm._record_synced(parm.U(), physical)
         parm._world = world
         parm._update_parm_feature = update
 
@@ -212,25 +220,32 @@ class DiffSimLR(LRScheduler):
         self._learning_rate_feature = self._world.features().find(LearningRateFeature)
         if self._learning_rate_feature is None:
             raise ValueError("The world has no differentiable learning-rate feature")
-        self._old_U = module._parm.U().detach().clone()
-        self._old_P = module._parm.physical_values().detach().clone()
+        self._old_U = module._parm._synced_U.detach().clone()
+        self._old_P = module._parm._synced_P.detach().clone()
         super().__init__(optimizer, last_epoch)
         self._hook = optimizer.register_step_post_hook(self.step_post_hook)
+
+    def close(self) -> None:
+        if self._hook is not None:
+            self._hook.remove()
+            self._hook = None
 
     def step_post_hook(self, optimizer: Optimizer, args, kwargs) -> None:
         with torch.no_grad():
             parm = self._module._parm
             proposal = parm.U().detach().clone()
+            base_U = parm._synced_U.detach().clone()
+            base_P = parm._synced_P.detach().clone()
             # A post-step hook sees the optimizer's proposed design. Restore U
             # first so a failed recovery or baseline update also rolls it back.
-            parm.U().copy_(self._old_U)
+            parm.U().copy_(base_U)
             self._module._recover_initial()
-            parm._apply_physical(self._old_P, parm._update_parm_feature)
+            parm._apply_physical(base_P, parm._update_parm_feature)
             alpha = 1.0
             last_error = None
             try:
                 for _ in range(32):
-                    parm.U().copy_(self._old_U + alpha * (proposal - self._old_U))
+                    parm.U().copy_(base_U + alpha * (proposal - base_U))
                     try:
                         physical = parm.physical_values()
                         candidate = _native_values(physical)
@@ -244,14 +259,18 @@ class DiffSimLR(LRScheduler):
                         raise RuntimeError(f"Invalid native feasibility fraction: {rate}")
                     if rate >= 1 - 1e-12:
                         parm._apply_physical(physical, parm._update_parm_feature)
-                        self._old_U = parm.U().detach().clone()
-                        self._old_P = physical.detach().clone()
+                        parm._record_synced(parm.U(), physical)
+                        self._old_U = parm._synced_U.detach().clone()
+                        self._old_P = parm._synced_P.detach().clone()
                         return
                     alpha *= max(0.1, min(0.8, 0.9 * rate))
                 raise RuntimeError("No feasible mapped parameter update was found") from last_error
             except Exception:
-                parm.U().copy_(self._old_U)
-                parm._apply_physical(self._old_P, parm._update_parm_feature)
+                parm.U().copy_(base_U)
+                parm._apply_physical(base_P, parm._update_parm_feature)
+                parm._record_synced(base_U, base_P)
+                self._old_U = parm._synced_U.detach().clone()
+                self._old_P = parm._synced_P.detach().clone()
                 raise
 
     def get_lr(self):

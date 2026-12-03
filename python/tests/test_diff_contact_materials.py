@@ -145,3 +145,56 @@ def test_heterogeneous_pt_parameters_match_fd(tmp_path, initial_only):
         assert abs(g[axis]) > 1e-8
         for h in (1e-4, 3e-5):
             assert g[axis] == pytest.approx(fd(p, objective, axis, h), abs=3e-9, rel=3e-4)
+
+
+@pytest.mark.cuda
+def test_negative_friction_rate_rejected_and_rolled_back(tmp_path):
+    from uipc import Engine, World
+
+    # Negative initial friction_rate must be rejected at world initialization.
+    bad_cfg = config(.01)
+    bad_cfg["diff_sim"]["enable"] = 1
+    bad_scene = Scene(bad_cfg)
+    bad_scene.contact_tabular().default_model(-.1, 1e5)
+    mesh = pointcloud(np.array([[0., .004, 0.]]))
+    label_surface(mesh)
+    Particle().apply_to(mesh, 1000., .001)
+    obj = bad_scene.objects().create("particle")
+    obj.geometries().create(mesh)
+    obj.geometries().create(ground(0.))
+    bad_world = World(Engine("cuda", str(tmp_path / "init_fail")))
+    with pytest.raises(UIPCException, match="friction rate"):
+        bad_world.init(bad_scene)
+
+    # Negative update on diff/friction_rate must fail and roll back cleanly.
+    cfg = config(.01)
+    cfg["gravity"] = [[0.], [-9.8], [0.]]
+    scene = Scene(cfg)
+    table = scene.contact_tabular()
+    table.default_model(.2, 1e5)
+    p = DiffSimParameter(scene, 1)
+    with torch.no_grad():
+        p.U().fill_(.2)
+    p.sync()
+    table.contact_models().create("diff/friction_rate", 0)
+    mesh = pointcloud(np.array([[0., .004, 0.]]))
+    label_surface(mesh)
+    Particle().apply_to(mesh, 1000., .001)
+    mesh.vertices().create("mass", 1.)
+    view(mesh.vertices().find(builtin.velocity)).reshape(3)[:] = [.5, -.1, 0.]
+    obj = scene.objects().create("particle and plane")
+    slot, _ = obj.geometries().create(mesh)
+    obj.geometries().create(ground(0.))
+    engine, world, module = start(
+        tmp_path / "rollback", scene, p, 1,
+        lambda _: torch.arange(index(slot), index(slot) + 3, dtype=torch.int32),
+    )
+    with torch.no_grad():
+        p.U().fill_(-.1)
+    with pytest.raises(UIPCException, match="friction rate"):
+        p.sync()
+    assert float(view(scene.diff_sim().parameters())[0]) == pytest.approx(.2)
+    with torch.no_grad():
+        p.U().fill_(.2)
+    module().sum().backward()
+    assert torch.isfinite(p.U().grad).all()

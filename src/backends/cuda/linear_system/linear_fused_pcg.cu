@@ -195,11 +195,14 @@ namespace
         cuda_tool::Dense<IndexT>   state_out;
         int                        max_iter;
         cudaGraphConditionalHandle handle;
+        bool                       stop_on_nonfinite_rz;
 
         // whether the solve goes on after this iteration, without the side
         // effects of operator(): every block can ask
         __device__ bool running(Float rz_new) const
         {
+            if(!::isfinite(rz_new))
+                return false;
             const int k = (int)(*iter_cur) + 1;
             return !(::abs(rz_new) <= *rz_tol) && k < max_iter;
         }
@@ -207,9 +210,20 @@ namespace
         // the publisher's decision
         __device__ IndexT operator()(Float rz_new) const
         {
-            UIPC_KERNEL_ASSERT(::isfinite(rz_new), "FusedPCG Iter: r^T*z = %e is not finite", rz_new);
+            const int k = (int)(*iter_cur) + 1;
+            if(!::isfinite(rz_new))
+            {
+                if(!stop_on_nonfinite_rz)
+                {
+                    UIPC_KERNEL_ASSERT(false, "FusedPCG Iter: r^T*z = %e is not finite", rz_new);
+                }
+                *iter_next = k;
+                *iter_out  = k;
+                cudaGraphSetConditional(handle, 0u);
+                *state_out = FusedPcgStopped;
+                return FusedPcgStopped;
+            }
             const bool converged = ::abs(rz_new) <= *rz_tol;
-            const int  k         = (int)(*iter_cur) + 1;
             *iter_next           = k;
             *iter_out            = k;
             const bool keep      = !converged && (k < max_iter);
@@ -775,7 +789,8 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                                              cuda_tool::VarView<IndexT> state_out,
                                              int max_iter,
                                              cudaGraphConditionalHandle handle,
-                                             cudaStream_t               stream)
+                                             cudaStream_t               stream,
+                                             bool stop_on_nonfinite_rz)
 {
     const int n = (int)p.size();
     const int grid_size =
@@ -796,7 +811,8 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                               iter_out.viewer(),
                               state_out.viewer(),
                               max_iter,
-                              handle},
+                              handle,
+                              stop_on_nonfinite_rz},
         n);
 }
 #endif
@@ -1085,7 +1101,8 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                     cuda_tool::VarView<IndexT>{m_while_out.data() + 1},
                     (int)max_iter,
                     handle,
-                    stream);
+                    stream,
+                    stop_on_nonpositive_rz0);
             }
         });
 

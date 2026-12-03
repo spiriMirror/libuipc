@@ -876,7 +876,7 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
     SizeT lagged_candidates_version = ~0ull;
     SizeT lagged_tabular_version    = ~0ull;
 
-    bool update_lagged(const BaseInfo& info)
+    bool update_lagged(const BaseInfo& info, cudaStream_t stream)
     {
         auto candidates_version = info.friction_candidates_version();
         auto tabular_version    = info.contact_tabular_version();
@@ -887,14 +887,14 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
         const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
                             + info.friction_PEs().size() + info.friction_PPs().size();
         if(total > lagged.capacity())
-            lagged.reserve_discard(static_cast<SizeT>(total * 1.5) + 64);
-        lagged.resize_discard(total);
+            lagged.reserve_discard(static_cast<SizeT>(total * 1.5) + 64, stream);
+        lagged.resize_discard(total, stream);
         return true;
     }
 
     virtual void do_compute_energy(EnergyInfo& info) override
     {
-        bool update = update_lagged(info);
+        bool update = update_lagged(info, info.stream());
         launch_ipc_simplex_frictional_contact_energy(IPCSimplexFrictionalContactEnergyLaunchInfo{
             .contact_tabular     = info.contact_tabular(),
             .contact_element_ids = info.contact_element_ids(),
@@ -920,7 +920,7 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
 
     virtual void do_assemble(ContactInfo& info) override
     {
-        bool update = update_lagged(info);
+        bool update = update_lagged(info, info.stream());
         launch_ipc_simplex_frictional_contact_assembly(IPCSimplexFrictionalContactAssemblyLaunchInfo{
             .contact_tabular     = info.contact_tabular(),
             .contact_element_ids = info.contact_element_ids(),
