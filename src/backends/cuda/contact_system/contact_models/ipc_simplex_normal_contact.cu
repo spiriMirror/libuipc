@@ -290,6 +290,230 @@ namespace
 
 namespace
 {
+    // Single fused zero-spill projected assembly kernel covering PT, EE, PE, PP:
+    // - PT dim==4 & warp-uniform unmollified EE dim==4: exact 5D subspace EVD.
+    // - Mollified / mixed-warp EE: direct-to-H9 analytical barrier + mollifier
+    //   with streaming 9D EVD lift (zero 12x12 HessD[144] / h9_buf[81] local stack).
+    // - PE (and PT dim==3): exact 3D+1D subspace EVD.
+    // - PP (and PT/PE dim==2): exact 0D closed-form PSD.
+    // All four types overlap in one launch with 9x9 shared memory (20.7 KB/CTA).
+    __global__ void do_assemble_projected_kernel(
+        cuda_tool::CDense2D<ContactCoeff>      table,
+        cuda_tool::CBufferView<IndexT>         contact_ids,
+        cuda_tool::CBufferView<Vector3>        Ps,
+        cuda_tool::CBufferView<Vector3>        rest_Ps,
+        cuda_tool::CBufferView<Float>          thicknesses,
+        cuda_tool::CBufferView<Float>          d_hats,
+        Float                                  dt,
+        cuda_tool::CBufferView<Vector4i>       PTs,
+        cuda_tool::DoubletVectorView<Float, 3> PT_Gs,
+        cuda_tool::TripletMatrixView<Float, 3> PT_Hs,
+        cuda_tool::CBufferView<Vector4i>       EEs,
+        cuda_tool::DoubletVectorView<Float, 3> EE_Gs,
+        cuda_tool::TripletMatrixView<Float, 3> EE_Hs,
+        cuda_tool::CBufferView<Vector3i>       PEs,
+        cuda_tool::DoubletVectorView<Float, 3> PE_Gs,
+        cuda_tool::TripletMatrixView<Float, 3> PE_Hs,
+        cuda_tool::CBufferView<Vector2i>       PPs,
+        cuda_tool::DoubletVectorView<Float, 3> PP_Gs,
+        cuda_tool::TripletMatrixView<Float, 3> PP_Hs,
+        IndexT                                 pt_end,
+        IndexT                                 ee_offset,
+        IndexT                                 ee_end,
+        IndexT                                 pe_offset,
+        IndexT                                 pe_end,
+        IndexT                                 pp_offset,
+        int                                    n)
+    {
+        const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx >= n)
+            return;
+
+        constexpr int SharedLanePitch = IPCSimplexNormalContactFullHessianBlockSize;
+        __shared__ Float shared_h[9 * 9 * SharedLanePitch];
+
+        using namespace sym::codim_ipc_simplex_contact;
+
+        if(idx < pt_end)  // PT
+        {
+            const int      i    = idx;
+            const Vector4i PT   = PTs(i);
+            const Vector4i cids = {contact_ids(PT[0]),
+                                   contact_ids(PT[1]),
+                                   contact_ids(PT[2]),
+                                   contact_ids(PT[3])};
+            const Float    kt2  = PT_kappa(table, cids) * dt * dt;
+
+            const auto& P  = Ps(PT[0]);
+            const auto& T0 = Ps(PT[1]);
+            const auto& T1 = Ps(PT[2]);
+            const auto& T2 = Ps(PT[3]);
+
+            const Float thickness = PT_thickness(thicknesses(PT(0)),
+                                                 thicknesses(PT(1)),
+                                                 thicknesses(PT(2)),
+                                                 thicknesses(PT(3)));
+            const Float d_hat =
+                PT_d_hat(d_hats(PT(0)), d_hats(PT(1)), d_hats(PT(2)), d_hats(PT(3)));
+            const Vector4i flag = distance::point_triangle_distance_flag(P, T0, T1, T2);
+            const IndexT g_off = i * 4;
+            const IndexT h_off = i * SimplexNormalContact::PTHalfHessianSize;
+            const IndexT dim   = distance::detail::active_count(flag);
+
+            if(dim == 4)
+            {
+                FixedBankSoAMap<5, SharedLanePitch> M5(shared_h + threadIdx.x);
+                if(!PT_EE_5d_barrier_gradient_hessian_psd_write<false, SharedLanePitch>(
+                       PT, P, T0, T1, T2, kt2, d_hat, thickness, M5, PT_Gs, g_off, PT_Hs, h_off))
+                    write_zero_contact_gradient_hessian<4>(PT, PT_Gs, g_off, PT_Hs, h_off);
+            }
+            else if(dim == 3)
+            {
+                const Vector3  verts[4] = {P, T0, T1, T2};
+                const Vector3i offs     = distance::detail::pe_from_pt(flag);
+                FixedBankSoAMap<3, SharedLanePitch> M3(shared_h + threadIdx.x);
+                if(!PE_3d_barrier_gradient_hessian_psd_write<SharedLanePitch, 4>(
+                       PT, offs, verts[offs(0)], verts[offs(1)], verts[offs(2)], kt2, d_hat, thickness, M3, PT_Gs, g_off, PT_Hs, h_off))
+                    write_zero_contact_gradient_hessian<4>(PT, PT_Gs, g_off, PT_Hs, h_off);
+            }
+            else
+            {
+                const Vector3  verts[4] = {P, T0, T1, T2};
+                const Vector2i offs     = distance::detail::pp_from_pt(flag);
+                PP_embedded_barrier_gradient_hessian_psd_write<4>(
+                    PT, offs, verts[offs(0)], verts[offs(1)], kt2, d_hat, thickness, PT_Gs, g_off, PT_Hs, h_off);
+            }
+        }
+        else if(idx < ee_offset)
+        {
+            return;
+        }
+        else if(idx < ee_end)  // EE
+        {
+            const int      i    = idx - ee_offset;
+            const Vector4i EE   = EEs(i);
+            const Vector4i cids = {contact_ids(EE[0]),
+                                   contact_ids(EE[1]),
+                                   contact_ids(EE[2]),
+                                   contact_ids(EE[3])};
+            const Float    kt2  = EE_kappa(table, cids) * dt * dt;
+
+            const auto& E0     = Ps(EE[0]);
+            const auto& E1     = Ps(EE[1]);
+            const auto& E2     = Ps(EE[2]);
+            const auto& E3     = Ps(EE[3]);
+            const auto& t0_Ea0 = rest_Ps(EE[0]);
+            const auto& t0_Ea1 = rest_Ps(EE[1]);
+            const auto& t0_Eb0 = rest_Ps(EE[2]);
+            const auto& t0_Eb1 = rest_Ps(EE[3]);
+
+            const Float thickness = EE_thickness(thicknesses(EE(0)),
+                                                 thicknesses(EE(1)),
+                                                 thicknesses(EE(2)),
+                                                 thicknesses(EE(3)));
+            const Float d_hat =
+                EE_d_hat(d_hats(EE(0)), d_hats(EE(1)), d_hats(EE(2)), d_hats(EE(3)));
+            const Vector4i flag = distance::edge_edge_distance_flag(E0, E1, E2, E3);
+
+            Float eps_x;
+            distance::edge_edge_mollifier_threshold(
+                t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
+            const Float EECrossSqNorm = (E1 - E0).cross(E3 - E2).squaredNorm();
+
+            const IndexT   g_off = i * 4;
+            const IndexT   h_off = i * SimplexNormalContact::EEHalfHessianSize;
+            const IndexT   dim   = distance::detail::active_count(flag);
+            const bool     fast_5d_ok  = (EECrossSqNorm >= eps_x) && (dim == 4);
+            const unsigned active_mask = __activemask();
+
+            if(__all_sync(active_mask, fast_5d_ok))
+            {
+                FixedBankSoAMap<5, SharedLanePitch> M5(shared_h + threadIdx.x);
+                if(!PT_EE_5d_barrier_gradient_hessian_psd_write<true, SharedLanePitch>(
+                       EE, E0, E1, E2, E3, kt2, d_hat, thickness, M5, EE_Gs, g_off, EE_Hs, h_off))
+                    write_zero_contact_gradient_hessian<4>(EE, EE_Gs, g_off, EE_Hs, h_off);
+            }
+            else
+            {
+                FixedBankSoAMap<9, SharedLanePitch> H9(shared_h + threadIdx.x);
+                mollified_EE_barrier_gradient_hessian_9d_direct_write<SharedLanePitch>(
+                    EE, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3, H9, EE_Gs, g_off, EE_Hs, h_off);
+            }
+        }
+        else if(idx < pe_offset)
+        {
+            return;
+        }
+        else if(idx < pe_end)  // PE
+        {
+            const int      i    = idx - pe_offset;
+            const Vector3i PE   = PEs(i);
+            const Vector3i cids = {
+                contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
+            const Float kt2 = PE_kappa(table, cids) * dt * dt;
+
+            const auto& P  = Ps(PE[0]);
+            const auto& E0 = Ps(PE[1]);
+            const auto& E1 = Ps(PE[2]);
+
+            const Float thickness =
+                PE_thickness(thicknesses(PE(0)), thicknesses(PE(1)), thicknesses(PE(2)));
+            const Float d_hat = PE_d_hat(d_hats(PE(0)), d_hats(PE(1)), d_hats(PE(2)));
+            const Vector3i flag = distance::point_edge_distance_flag(P, E0, E1);
+            const IndexT   g_off = i * 3;
+            const IndexT   h_off = i * SimplexNormalContact::PEHalfHessianSize;
+            const IndexT   dim   = distance::detail::active_count(flag);
+
+            if(dim == 3)
+            {
+                FixedBankSoAMap<3, SharedLanePitch> M3(shared_h + threadIdx.x);
+                if(!PE_3d_barrier_gradient_hessian_psd_write<SharedLanePitch, 3>(
+                       PE, Vector3i{0, 1, 2}, P, E0, E1, kt2, d_hat, thickness, M3, PE_Gs, g_off, PE_Hs, h_off))
+                    write_zero_contact_gradient_hessian<3>(PE, PE_Gs, g_off, PE_Hs, h_off);
+            }
+            else
+            {
+                const Vector3  verts[3] = {P, E0, E1};
+                const Vector2i offs     = distance::detail::pp_from_pe(flag);
+                PP_embedded_barrier_gradient_hessian_psd_write<3>(
+                    PE, offs, verts[offs(0)], verts[offs(1)], kt2, d_hat, thickness, PE_Gs, g_off, PE_Hs, h_off);
+            }
+        }
+        else if(idx < pp_offset)
+        {
+            return;
+        }
+        else  // PP
+        {
+            const int       i    = idx - pp_offset;
+            const Vector2i& PP   = PPs(i);
+            const Vector2i  cids = {contact_ids(PP[0]), contact_ids(PP[1])};
+            const Float     kt2  = PP_kappa(table, cids) * dt * dt;
+
+            const auto& P0 = Ps(PP[0]);
+            const auto& P1 = Ps(PP[1]);
+
+            const Float thickness =
+                PP_thickness(thicknesses(PP(0)), thicknesses(PP(1)));
+            const Float d_hat = PP_d_hat(d_hats(PP(0)), d_hats(PP(1)));
+
+            Vector3   G0;
+            Matrix3x3 M_psd;
+            PP_barrier_gradient_hessian_psd_direct(G0, M_psd, kt2, d_hat, thickness, P0, P1);
+            PP_Gs(i * 2 + 0).write(PP(0), G0);
+            PP_Gs(i * 2 + 1).write(PP(1), -G0);
+            const IndexT h_off = i * SimplexNormalContact::PPHalfHessianSize;
+            const IndexT i0    = PP(0);
+            const IndexT i1    = PP(1);
+            PP_Hs(h_off + 0).write(i0, i0, M_psd);
+            if(i0 <= i1)
+                PP_Hs(h_off + 1).write(i0, i1, -M_psd);
+            else
+                PP_Hs(h_off + 1).write(i1, i0, -M_psd);
+            PP_Hs(h_off + 2).write(i1, i1, M_psd);
+        }
+    }
+
     template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void do_assemble_kernel(cuda_tool::CDense2D<ContactCoeff> table,
                                        cuda_tool::CBufferView<IndexT> contact_ids,
@@ -323,13 +547,9 @@ namespace
             return;
 
         constexpr int SharedLanePitch = IPCSimplexNormalContactFullHessianBlockSize;
-        // Projected assembly runs EVD directly in the 9x9 translation-free
-        // subspace (20.7 KB vs 36.9 KB -> 2x occupancy per SM).
-        __shared__ Float shared_h[GradientOnly ? 1 : (ProjectHessian ? 9 * 9 * SharedLanePitch : 12 * 12 * SharedLanePitch)];
-        // Reuse one per-thread scratch across the mutually exclusive PT/EE/PE/PP
-        // branches so nvcc does not keep four separate HessD/H9 stack frames.
-        Float hess_d_buf[GradientOnly ? 1 : 144];
-        Float h9_buf[GradientOnly ? 1 : 81];
+        __shared__ Float shared_h[GradientOnly ? 1 : 12 * 12 * SharedLanePitch];
+        Float            hess_d_buf[GradientOnly ? 1 : 144];
+        Float            h9_buf[GradientOnly ? 1 : 81];
 
         using namespace sym::codim_ipc_simplex_contact;
 
@@ -365,29 +585,14 @@ namespace
             }
             else
             {
-                Eigen::Map<Matrix12x12> HessD(hess_d_buf);
-                if constexpr(ProjectHessian)
-                {
-                    FixedBankSoAMap<9, SharedLanePitch> H9(shared_h + threadIdx.x);
-                    Float scale = Float(1);
-                    PT_barrier_gradient_hessian_9d_with_scratch<SharedLanePitch>(
-                        G, H9, scale, HessD, h9_buf, flag, kt2, d_hat, thickness, P, T0, T1, T2);
-                    DoubletVectorAssembler DVA{PT_Gs};
-                    DVA.segment<4>(i * 4).write(PT, G);
-                    project_four_vertex_9d_fixed_bank_and_write<SharedLanePitch>(
-                        H9, scale, h9_buf, PT, PT_Hs, i * SimplexNormalContact::PTHalfHessianSize);
-                }
-                else
-                {
-                    FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                    PT_barrier_gradient_hessian_with_scratch(
-                        G, H, HessD, h9_buf, flag, kt2, d_hat, thickness, P, T0, T1, T2);
-                    DoubletVectorAssembler DVA{PT_Gs};
-                    DVA.segment<4>(i * 4).write(PT, G);
-                    TripletMatrixAssembler TMA{PT_Hs};
-                    TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
-                        .write_expression(PT, H);
-                }
+                Eigen::Map<Matrix12x12>              HessD(hess_d_buf);
+                FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
+                PT_barrier_gradient_hessian_with_scratch(
+                    G, H, HessD, h9_buf, flag, kt2, d_hat, thickness, P, T0, T1, T2);
+                DoubletVectorAssembler DVA{PT_Gs};
+                DVA.segment<4>(i * 4).write(PT, G);
+                TripletMatrixAssembler TMA{PT_Hs};
+                TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize).write_expression(PT, H);
             }
         }
         else if(idx < ee_offset)
@@ -431,29 +636,14 @@ namespace
             }
             else
             {
-                Eigen::Map<Matrix12x12> HessD(hess_d_buf);
-                if constexpr(ProjectHessian)
-                {
-                    FixedBankSoAMap<9, SharedLanePitch> H9(shared_h + threadIdx.x);
-                    Float scale = Float(1);
-                    mollified_EE_barrier_gradient_hessian_9d_with_scratch<SharedLanePitch>(
-                        G, H9, scale, HessD, h9_buf, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
-                    DoubletVectorAssembler DVA{EE_Gs};
-                    DVA.segment<4>(i * 4).write(EE, G);
-                    project_four_vertex_9d_fixed_bank_and_write<SharedLanePitch>(
-                        H9, scale, h9_buf, EE, EE_Hs, i * SimplexNormalContact::EEHalfHessianSize);
-                }
-                else
-                {
-                    FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                    mollified_EE_barrier_gradient_hessian_with_scratch(
-                        G, H, HessD, h9_buf, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
-                    DoubletVectorAssembler DVA{EE_Gs};
-                    DVA.segment<4>(i * 4).write(EE, G);
-                    TripletMatrixAssembler TMA{EE_Hs};
-                    TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
-                        .write_expression(EE, H);
-                }
+                Eigen::Map<Matrix12x12>              HessD(hess_d_buf);
+                FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
+                mollified_EE_barrier_gradient_hessian_with_scratch(
+                    G, H, HessD, h9_buf, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
+                DoubletVectorAssembler DVA{EE_Gs};
+                DVA.segment<4>(i * 4).write(EE, G);
+                TripletMatrixAssembler TMA{EE_Hs};
+                TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize).write_expression(EE, H);
             }
         }
         else if(idx < pe_offset)
@@ -485,29 +675,14 @@ namespace
             }
             else
             {
-                Eigen::Map<Matrix9x9> HessD(hess_d_buf);
-                if constexpr(ProjectHessian)
-                {
-                    FixedBankSoAMap<6, SharedLanePitch> H6(shared_h + threadIdx.x);
-                    Float scale = Float(1);
-                    PE_barrier_gradient_hessian_6d_with_scratch<SharedLanePitch>(
-                        G, H6, scale, HessD, flag, kt2, d_hat, thickness, P, E0, E1);
-                    DoubletVectorAssembler DVA{PE_Gs};
-                    DVA.segment<3>(i * 3).write(PE, G);
-                    project_three_vertex_6d_fixed_bank_and_write<SharedLanePitch>(
-                        H6, scale, h9_buf, PE, PE_Hs, i * SimplexNormalContact::PEHalfHessianSize);
-                }
-                else
-                {
-                    FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
-                    PE_barrier_gradient_hessian_with_scratch(
-                        G, H, HessD, flag, kt2, d_hat, thickness, P, E0, E1);
-                    DoubletVectorAssembler DVA{PE_Gs};
-                    DVA.segment<3>(i * 3).write(PE, G);
-                    TripletMatrixAssembler TMA{PE_Hs};
-                    TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
-                        .write_expression(PE, H);
-                }
+                Eigen::Map<Matrix9x9>               HessD(hess_d_buf);
+                FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
+                PE_barrier_gradient_hessian_with_scratch(
+                    G, H, HessD, flag, kt2, d_hat, thickness, P, E0, E1);
+                DoubletVectorAssembler DVA{PE_Gs};
+                DVA.segment<3>(i * 3).write(PE, G);
+                TripletMatrixAssembler TMA{PE_Hs};
+                TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize).write_expression(PE, H);
             }
         }
         else if(idx < pp_offset)
@@ -537,36 +712,14 @@ namespace
             }
             else
             {
-                if constexpr(ProjectHessian)
-                {
-                    Vector3   G0;
-                    Matrix3x3 M_psd;
-                    PP_barrier_gradient_hessian_psd_direct(
-                        G0, M_psd, kt2, d_hat, thickness, P0, P1);
-                    PP_Gs(i * 2 + 0).write(PP(0), G0);
-                    PP_Gs(i * 2 + 1).write(PP(1), -G0);
-                    const IndexT h_off = i * SimplexNormalContact::PPHalfHessianSize;
-                    const IndexT i0 = PP(0);
-                    const IndexT i1 = PP(1);
-                    PP_Hs(h_off + 0).write(i0, i0, M_psd);
-                    if(i0 <= i1)
-                        PP_Hs(h_off + 1).write(i0, i1, -M_psd);
-                    else
-                        PP_Hs(h_off + 1).write(i1, i0, -M_psd);
-                    PP_Hs(h_off + 2).write(i1, i1, M_psd);
-                }
-                else
-                {
-                    FixedBankSoAMap<6, SharedLanePitch> H(shared_h + threadIdx.x);
-                    Eigen::Map<Matrix6x6> HessD(hess_d_buf);
-                    PP_barrier_gradient_hessian_with_scratch(
-                        G, H, HessD, flag, kt2, d_hat, thickness, P0, P1);
-                    DoubletVectorAssembler DVA{PP_Gs};
-                    DVA.segment<2>(i * 2).write(PP, G);
-                    TripletMatrixAssembler TMA{PP_Hs};
-                    TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
-                        .write_expression(PP, H);
-                }
+                FixedBankSoAMap<6, SharedLanePitch> H(shared_h + threadIdx.x);
+                Eigen::Map<Matrix6x6>               HessD(hess_d_buf);
+                PP_barrier_gradient_hessian_with_scratch(
+                    G, H, HessD, flag, kt2, d_hat, thickness, P0, P1);
+                DoubletVectorAssembler DVA{PP_Gs};
+                DVA.segment<2>(i * 2).write(PP, G);
+                TripletMatrixAssembler TMA{PP_Hs};
+                TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize).write_expression(PP, H);
             }
         }
     }
@@ -1005,7 +1158,44 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
             pe_count);
     }
     else if(info.project_hessian)
-        launch.operator()<false, true>();
+    {
+        const IndexT pt_end      = pt_count;
+        const IndexT ee_offset   = padded_layout.ee_offset;
+        const IndexT ee_end      = ee_offset + ee_count;
+        const IndexT pe_offset   = padded_layout.pe_offset;
+        const IndexT pe_end      = pe_offset + pe_count;
+        const IndexT pp_offset   = padded_layout.pp_offset;
+        const int    launch_size = padded_layout.padded_total;
+        const int    grid_size   = launch_size / FullHessianBlockSize
+                              + (launch_size % FullHessianBlockSize != 0);
+        do_assemble_projected_kernel<<<grid_size, FullHessianBlockSize, 0, info.stream>>>(
+            info.contact_tabular.viewer(),
+            info.contact_element_ids.viewer(),
+            info.positions.viewer(),
+            info.rest_positions.viewer(),
+            info.thicknesses.viewer(),
+            info.d_hats.viewer(),
+            info.dt,
+            info.PTs.viewer(),
+            info.PT_gradients.viewer(),
+            info.PT_hessians.viewer(),
+            info.EEs.viewer(),
+            info.EE_gradients.viewer(),
+            info.EE_hessians.viewer(),
+            info.PEs.viewer(),
+            info.PE_gradients.viewer(),
+            info.PE_hessians.viewer(),
+            info.PPs.viewer(),
+            info.PP_gradients.viewer(),
+            info.PP_hessians.viewer(),
+            pt_end,
+            ee_offset,
+            ee_end,
+            pe_offset,
+            pe_end,
+            pp_offset,
+            launch_size);
+    }
     else
         launch.operator()<false, false>();
 }

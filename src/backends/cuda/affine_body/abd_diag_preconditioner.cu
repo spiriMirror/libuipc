@@ -243,7 +243,7 @@ void launch_fused_pcg_abd_update_apply_dot(cuda_tool::CBufferView<Matrix12x12> d
                 x.size(),
                 diag_inv.size());
 
-    const int grid_size = (int)diag_inv.size();
+    const int grid_size = ((int)diag_inv.size() + FusedPcgBlock12PerBlock - 1) / FusedPcgBlock12PerBlock;
     if(grid_size > 0)
     {
         abd_diag_preconditioner_fused_pcg_kernel<<<grid_size, FusedPcgBlockDiagThreads, 0, stream>>>(

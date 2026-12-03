@@ -280,52 +280,45 @@ __noinline__
     T q10 = T(0), q11 = T(1), q12 = T(0);
     T q20 = T(0), q21 = T(0), q22 = T(1);
 
-    constexpr T tol      = (sizeof(T) == 4) ? T(1e-7) : T(1e-16);
-    constexpr T stop_sq  = (sizeof(T) == 4) ? T(1e-13) : T(1e-30);
-    constexpr T big_diff = (sizeof(T) == 4) ? T(1e4) : T(1e8);
+    constexpr T tol     = (sizeof(T) == 4) ? T(1e-7) : T(1e-16);
+    constexpr T stop_sq = (sizeof(T) == 4) ? T(1e-13) : T(1e-30);
 
     auto jacobi_rot =
         [&](T& app, T& aqq, T& apq, T& apr, T& aqr, T& q0p, T& q1p, T& q2p, T& q0q, T& q1q, T& q2q)
     {
-        const T abs_pq = fabs(apq);
-        if(abs_pq <= tol)
+        if(fabs(apq) <= tol)
             return;
-        const T diff = aqq - app;
-        T       t;
-        if(fabs(diff) > big_diff * abs_pq)
-        {
-            t = apq / diff;
-        }
-        else
-        {
-            const T tau = diff / (T(2) * apq);
-            t           = T(1) / (fabs(tau) + sqrt(T(1) + tau * tau));
-            if(tau < T(0))
-                t = -t;
-        }
-        const T c = T(1) / sqrt(T(1) + t * t);
+        const T td    = T(0.5) * (aqq - app);
+        const T h     = sqrt(fma(td, td, apq * apq));
+        const T denom = td >= T(0) ? (td + h) : (td - h);
+        const T t     = apq / denom;
+#ifdef __CUDA_ARCH__
+        const T c = rsqrt(fma(t, t, T(1)));
+#else
+        const T c = T(1) / sqrt(fma(t, t, T(1)));
+#endif
         const T s = t * c;
-        app -= t * apq;
-        aqq += t * apq;
-        apq = T(0);
+        app       = fma(-t, apq, app);
+        aqq       = fma(t, apq, aqq);
+        apq       = T(0);
 
-        const T napr = c * apr - s * aqr;
-        const T naqr = s * apr + c * aqr;
+        const T napr = fma(c, apr, -s * aqr);
+        const T naqr = fma(s, apr, c * aqr);
         apr          = napr;
         aqr          = naqr;
 
-        const T n0p = c * q0p - s * q0q;
-        const T n0q = s * q0p + c * q0q;
+        const T n0p = fma(c, q0p, -s * q0q);
+        const T n0q = fma(s, q0p, c * q0q);
         q0p         = n0p;
         q0q         = n0q;
 
-        const T n1p = c * q1p - s * q1q;
-        const T n1q = s * q1p + c * q1q;
+        const T n1p = fma(c, q1p, -s * q1q);
+        const T n1q = fma(s, q1p, c * q1q);
         q1p         = n1p;
         q1q         = n1q;
 
-        const T n2p = c * q2p - s * q2q;
-        const T n2q = s * q2p + c * q2q;
+        const T n2p = fma(c, q2p, -s * q2q);
+        const T n2q = fma(s, q2p, c * q2q);
         q2p         = n2p;
         q2q         = n2q;
     };
@@ -352,6 +345,341 @@ __noinline__
     P12        = w0 * q10 * q20 + w1 * q11 * q21 + w2 * q12 * q22;
 }
 
+// Compact out-of-line exact one-sided Hestenes Jacobi 3x3 signed SVD fallback
+// (<100 registers, compatible with __launch_bounds__(480, 1) <=128 reg budget)
+// for ill-conditioned, singular, or extreme-scale F. Guarantees det(U)=det(V)=+1
+// and full machine-precision reconstruction F = U * diag(S) * V^T.
+template <typename T>
+#if defined(__CUDACC__)
+__noinline__
+#endif
+    __host__ __device__ void
+    snk1_svd_3x3_fallback(const Eigen::Matrix<T, 3, 3>& F,
+                          Eigen::Matrix<T, 3, 1>&       S,
+                          Eigen::Matrix<T, 3, 3>&       U,
+                          Eigen::Matrix<T, 3, 3>&       V)
+{
+    T scale = T(0);
+#pragma unroll 1
+    for(int c = 0; c < 3; ++c)
+#pragma unroll 1
+        for(int r = 0; r < 3; ++r)
+            scale = fmax(scale, fabs(F(r, c)));
+
+    if(!isfinite(scale) || scale == T(0))
+    {
+        S.setZero();
+        U.setIdentity();
+        V.setIdentity();
+        return;
+    }
+
+    const T inv_s = T(1) / scale;
+    // Use U as working W = (F / scale) * V in-place to minimize live registers.
+#pragma unroll 1
+    for(int c = 0; c < 3; ++c)
+    {
+#pragma unroll 1
+        for(int r = 0; r < 3; ++r)
+        {
+            U(r, c) = F(r, c) * inv_s;
+            V(r, c) = (r == c) ? T(1) : T(0);
+        }
+    }
+
+    constexpr T eps = (sizeof(T) == 4) ? T(1e-7) : T(1e-16);
+#pragma unroll 1
+    for(int sweep = 0; sweep < 15; ++sweep)
+    {
+        bool changed = false;
+#pragma unroll 1
+        for(int pair = 0; pair < 3; ++pair)
+        {
+            const int p = (pair == 2) ? 1 : 0;
+            const int q = (pair == 0) ? 1 : 2;
+            const T   app =
+                fma(U(0, p), U(0, p), fma(U(1, p), U(1, p), U(2, p) * U(2, p)));
+            const T aqq =
+                fma(U(0, q), U(0, q), fma(U(1, q), U(1, q), U(2, q) * U(2, q)));
+            const T apq =
+                fma(U(0, p), U(0, q), fma(U(1, p), U(1, q), U(2, p) * U(2, q)));
+            if(fabs(apq) <= eps * sqrt(app * aqq))
+                continue;
+            changed       = true;
+            const T td    = T(0.5) * (aqq - app);
+            const T h     = sqrt(fma(td, td, apq * apq));
+            const T denom = td >= T(0) ? (td + h) : (td - h);
+            const T t     = apq / denom;
+#ifdef __CUDA_ARCH__
+            const T c = rsqrt(fma(t, t, T(1)));
+#else
+            const T c = T(1) / sqrt(fma(t, t, T(1)));
+#endif
+            const T s = t * c;
+#pragma unroll 1
+            for(int r = 0; r < 3; ++r)
+            {
+                const T wp = U(r, p);
+                const T wq = U(r, q);
+                U(r, p)    = fma(c, wp, -s * wq);
+                U(r, q)    = fma(s, wp, c * wq);
+                const T vp = V(r, p);
+                const T vq = V(r, q);
+                V(r, p)    = fma(c, vp, -s * vq);
+                V(r, q)    = fma(s, vp, c * vq);
+            }
+        }
+        if(!changed)
+            break;
+    }
+
+    // Sort columns in-place by descending norm while keeping det(V) = +1.
+    T   norms[3] = {U.col(0).norm(), U.col(1).norm(), U.col(2).norm()};
+    int swaps    = 0;
+#pragma unroll 1
+    for(int step = 0; step < 3; ++step)
+    {
+        const int i = (step == 1) ? 1 : 0;
+        const int j = i + 1;
+        if(norms[i] < norms[j])
+        {
+            const T tn = norms[i];
+            norms[i]   = norms[j];
+            norms[j]   = tn;
+#pragma unroll 1
+            for(int r = 0; r < 3; ++r)
+            {
+                const T tu = U(r, i);
+                U(r, i)    = U(r, j);
+                U(r, j)    = tu;
+                const T tv = V(r, i);
+                V(r, i)    = V(r, j);
+                V(r, j)    = tv;
+            }
+            swaps ^= 1;
+        }
+    }
+    if(swaps)
+    {
+        U.col(2) = -U.col(2);
+        V.col(2) = -V.col(2);
+    }
+
+    const T                s0 = norms[0];
+    const T                s1 = norms[1];
+    Eigen::Matrix<T, 3, 1> u0 =
+        (s0 > T(0)) ? (U.col(0) / s0) : Eigen::Matrix<T, 3, 1>(T(1), T(0), T(0));
+    Eigen::Matrix<T, 3, 1> u1;
+    T                      n1 = T(0);
+    if(s1 > T(1e-14) * s0)
+    {
+        const Eigen::Matrix<T, 3, 1> o1 = U.col(1) - U.col(1).dot(u0) * u0;
+        n1                              = o1.norm();
+        if(n1 > T(0))
+            u1 = o1 / n1;
+    }
+    if(n1 == T(0))
+    {
+        const T                ax = fabs(u0(0));
+        const T                ay = fabs(u0(1));
+        const T                az = fabs(u0(2));
+        Eigen::Matrix<T, 3, 1> axis(T(0), T(0), T(0));
+        if(ax <= ay && ax <= az)
+            axis(0) = T(1);
+        else if(ay <= az)
+            axis(1) = T(1);
+        else
+            axis(2) = T(1);
+        u1 = u0.cross(axis);
+        u1 /= u1.norm();
+    }
+    const Eigen::Matrix<T, 3, 1> u2 = u0.cross(u1);
+    const T                      s2 = u2.dot(U.col(2));
+
+    U.col(0) = u0;
+    U.col(1) = u1;
+    U.col(2) = u2;
+    S(0)     = s0 * scale;
+    S(1)     = s1 * scale;
+    S(2)     = s2 * scale;
+}
+
+// Exact-verified fast 3x3 signed SVD via symmetric Jacobi on C = F^T * F
+// followed by W = F * V, sigma_k = ||W.col(k)||, u_k = W.col(k) / sigma_k.
+// Guarantees det(U) = det(V) = +1, ||U^T U - I||_max <= 1e-13, and exact
+// F = U * diag(S) * V^T; falls back to snk1_svd_3x3_fallback for ill-conditioned,
+// near-singular, or extreme-scale deformation gradients.
+template <typename T>
+__host__ __device__ inline void snk1_fast_svd_3x3(const Eigen::Matrix<T, 3, 3>& F,
+                                                  Eigen::Matrix<T, 3, 1>& S,
+                                                  Eigen::Matrix<T, 3, 3>& U,
+                                                  Eigen::Matrix<T, 3, 3>& V)
+{
+    // Form upper triangle of symmetric C = F^T * F (18 FMAs).
+    const T c00 = fma(F(0, 0), F(0, 0), fma(F(1, 0), F(1, 0), F(2, 0) * F(2, 0)));
+    const T c11 = fma(F(0, 1), F(0, 1), fma(F(1, 1), F(1, 1), F(2, 1) * F(2, 1)));
+    const T c22 = fma(F(0, 2), F(0, 2), fma(F(1, 2), F(1, 2), F(2, 2) * F(2, 2)));
+    const T c01 = fma(F(0, 0), F(0, 1), fma(F(1, 0), F(1, 1), F(2, 0) * F(2, 1)));
+    const T c02 = fma(F(0, 0), F(0, 2), fma(F(1, 0), F(1, 2), F(2, 0) * F(2, 2)));
+    const T c12 = fma(F(0, 1), F(0, 2), fma(F(1, 1), F(1, 2), F(2, 1) * F(2, 2)));
+
+    const T scale =
+        fmax(fmax(c00, fmax(c11, c22)), fmax(fabs(c01), fmax(fabs(c02), fabs(c12))));
+    constexpr T min_scale = (sizeof(T) == 4) ? T(1e-20) : T(1e-180);
+    constexpr T max_scale = (sizeof(T) == 4) ? T(1e20) : T(1e180);
+    if(!(scale > min_scale && scale < max_scale))
+    {
+        snk1_svd_3x3_fallback(F, S, U, V);
+        return;
+    }
+
+    const T inv_s = T(1) / scale;
+    T       a00   = c00 * inv_s;
+    T       a11   = c11 * inv_s;
+    T       a22   = c22 * inv_s;
+    T       a01   = c01 * inv_s;
+    T       a02   = c02 * inv_s;
+    T       a12   = c12 * inv_s;
+
+    T v00 = T(1), v01 = T(0), v02 = T(0);
+    T v10 = T(0), v11 = T(1), v12 = T(0);
+    T v20 = T(0), v21 = T(0), v22 = T(1);
+
+    constexpr T tol     = (sizeof(T) == 4) ? T(1e-7) : T(1e-16);
+    constexpr T stop_sq = (sizeof(T) == 4) ? T(1e-13) : T(1e-30);
+    constexpr T conv_sq = (sizeof(T) == 4) ? T(1e-10) : T(1e-26);
+
+    auto jacobi_rot =
+        [&](T& app, T& aqq, T& apq, T& apr, T& aqr, T& q0p, T& q1p, T& q2p, T& q0q, T& q1q, T& q2q)
+    {
+        if(fabs(apq) <= tol)
+            return;
+        const T td    = T(0.5) * (aqq - app);
+        const T h     = sqrt(fma(td, td, apq * apq));
+        const T denom = td >= T(0) ? (td + h) : (td - h);
+        const T t     = apq / denom;
+#ifdef __CUDA_ARCH__
+        const T c = rsqrt(fma(t, t, T(1)));
+#else
+        const T c = T(1) / sqrt(fma(t, t, T(1)));
+#endif
+        const T s = t * c;
+        app       = fma(-t, apq, app);
+        aqq       = fma(t, apq, aqq);
+        apq       = T(0);
+
+        const T napr = fma(c, apr, -s * aqr);
+        const T naqr = fma(s, apr, c * aqr);
+        apr          = napr;
+        aqr          = naqr;
+
+        const T n0p = fma(c, q0p, -s * q0q);
+        const T n0q = fma(s, q0p, c * q0q);
+        q0p         = n0p;
+        q0q         = n0q;
+
+        const T n1p = fma(c, q1p, -s * q1q);
+        const T n1q = fma(s, q1p, c * q1q);
+        q1p         = n1p;
+        q1q         = n1q;
+
+        const T n2p = fma(c, q2p, -s * q2q);
+        const T n2q = fma(s, q2p, c * q2q);
+        q2p         = n2p;
+        q2q         = n2q;
+    };
+
+#pragma unroll 1
+    for(int sweep = 0; sweep < 5; ++sweep)
+    {
+        if(fma(a01, a01, fma(a02, a02, a12 * a12)) <= stop_sq)
+            break;
+        jacobi_rot(a00, a11, a01, a02, a12, v00, v10, v20, v01, v11, v21);
+        jacobi_rot(a00, a22, a02, a01, a12, v00, v10, v20, v02, v12, v22);
+        jacobi_rot(a11, a22, a12, a01, a02, v01, v11, v21, v02, v12, v22);
+    }
+
+    if(fma(a01, a01, fma(a02, a02, a12 * a12)) > conv_sq)
+    {
+        snk1_svd_3x3_fallback(F, S, U, V);
+        return;
+    }
+
+    V(0, 0) = v00;
+    V(1, 0) = v10;
+    V(2, 0) = v20;
+    V(0, 1) = v01;
+    V(1, 1) = v11;
+    V(2, 1) = v21;
+    V(0, 2) = v02;
+    V(1, 2) = v12;
+    V(2, 2) = v22;
+
+    // W = F * V
+    const Eigen::Matrix<T, 3, 1> w0(fma(F(0, 0), v00, fma(F(0, 1), v10, F(0, 2) * v20)),
+                                    fma(F(1, 0), v00, fma(F(1, 1), v10, F(1, 2) * v20)),
+                                    fma(F(2, 0), v00, fma(F(2, 1), v10, F(2, 2) * v20)));
+    const Eigen::Matrix<T, 3, 1> w1(fma(F(0, 0), v01, fma(F(0, 1), v11, F(0, 2) * v21)),
+                                    fma(F(1, 0), v01, fma(F(1, 1), v11, F(1, 2) * v21)),
+                                    fma(F(2, 0), v01, fma(F(2, 1), v11, F(2, 2) * v21)));
+    const Eigen::Matrix<T, 3, 1> w2(fma(F(0, 0), v02, fma(F(0, 1), v12, F(0, 2) * v22)),
+                                    fma(F(1, 0), v02, fma(F(1, 1), v12, F(1, 2) * v22)),
+                                    fma(F(2, 0), v02, fma(F(2, 1), v12, F(2, 2) * v22)));
+
+    const T n0   = w0.squaredNorm();
+    const T n1   = w1.squaredNorm();
+    const T n2   = w2.squaredNorm();
+    const T nmax = fmax(n0, fmax(n1, n2));
+    const T nmin = fmin(n0, fmin(n1, n2));
+    if(!(nmin > T(1e-6) * nmax))
+    {
+        snk1_svd_3x3_fallback(F, S, U, V);
+        return;
+    }
+
+#ifdef __CUDA_ARCH__
+    const T inv0 = rsqrt(n0);
+    const T inv1 = rsqrt(n1);
+    const T inv2 = rsqrt(n2);
+#else
+    const T inv0 = T(1) / sqrt(n0);
+    const T inv1 = T(1) / sqrt(n1);
+    const T inv2 = T(1) / sqrt(n2);
+#endif
+    const Eigen::Matrix<T, 3, 1> u0 = w0 * inv0;
+    const Eigen::Matrix<T, 3, 1> u1 = w1 * inv1;
+    const Eigen::Matrix<T, 3, 1> u2 = w2 * inv2;
+
+    const T max_orth = fmax(fabs(u0.dot(u1)), fmax(fabs(u0.dot(u2)), fabs(u1.dot(u2))));
+    constexpr T orth_tol = (sizeof(T) == 4) ? T(1e-5) : T(1e-13);
+    if(!(max_orth <= orth_tol))
+    {
+        snk1_svd_3x3_fallback(F, S, U, V);
+        return;
+    }
+
+    S(0)     = n0 * inv0;
+    S(1)     = n1 * inv1;
+    S(2)     = n2 * inv2;
+    U.col(0) = u0;
+    U.col(1) = u1;
+    U.col(2) = u2;
+
+    // Enforce det(U) = +1 (V is already in SO(3)); flip the smallest singular
+    // value/column to match signed-SVD convention on inverted tetrahedra.
+    const T detU = u0.cross(u1).dot(u2);
+    if(detU < T(0))
+    {
+        int min_idx = 0;
+        if(S(1) < S(min_idx))
+            min_idx = 1;
+        if(S(2) < S(min_idx))
+            min_idx = 2;
+        S(min_idx)     = -S(min_idx);
+        U.col(min_idx) = -U.col(min_idx);
+    }
+}
+
 template <typename T, typename WriteBlock>
 __host__ __device__ void project_tet_hessian_spd(const T& mu,
                                                  const T& lambda,
@@ -374,7 +702,7 @@ __host__ __device__ void project_tet_hessian_spd(const T& mu,
 
     Eigen::Matrix<T, 3, 3> U, V;
     Eigen::Matrix<T, 3, 1> S;
-    math::qr_svd(F, S, U, V);
+    snk1_fast_svd_3x3(F, S, U, V);
 
     // Twist and flip eigenvalues clamped to >= 0, scaled by Vdt2
     const T evScale = lambda * (J - T(1)) - mu;

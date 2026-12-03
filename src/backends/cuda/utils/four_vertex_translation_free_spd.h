@@ -529,6 +529,120 @@ UIPC_DEVICE inline bool project_four_vertex_9d_fixed_bank_and_write(
 }
 
 /**
+ * Zero-scratch streaming variant of project_four_vertex_9d_fixed_bank_and_write:
+ * solves 9D unsorted EVD in H9, writes triplet (row, col) indices once, then
+ * streams the 6 upper-triangle (r, c) axis pairs in 9 registers directly into
+ * Hs.values() without any 81-double local-memory p9_scratch buffer.
+ */
+template <int LanePitch, typename TripletView>
+UIPC_DEVICE inline bool project_four_vertex_9d_fixed_bank_and_write_direct(
+    FixedBankSoAMap<9, LanePitch>& H9, Float scale, const Vector4i& stencil, TripletView& Hs, IndexT h_offset)
+{
+    using namespace four_vertex_translation_free_spd_detail;
+
+    Vector9    evals;
+    const bool ok = selfadjoint_evd_fixed_bank_shared<9, false>(H9, evals);
+
+    const int2 sub_off  = Hs.submatrix_offset();
+    auto       row_view = Hs.row_indices();
+    auto       col_view = Hs.col_indices();
+    auto       val_view = Hs.values();
+    {
+        int slot = 0;
+#pragma unroll
+        for(int a = 0; a < 4; ++a)
+        {
+#pragma unroll
+            for(int b = a; b < 4; ++b)
+            {
+                const IndexT ia           = stencil(a);
+                const IndexT ib           = stencil(b);
+                row_view(h_offset + slot) = sub_off.x + (ia <= ib ? ia : ib);
+                col_view(h_offset + slot) = sub_off.y + (ia <= ib ? ib : ia);
+                ++slot;
+            }
+        }
+    }
+
+    for(int r = 0; r < 3; ++r)
+    {
+        for(int c = r; c < 3; ++c)
+        {
+            Float p[3][3];
+            for(int q = 0; q < 3; ++q)
+            {
+                const int p_start = (r == c) ? q : 0;
+                for(int pi = p_start; pi < 3; ++pi)
+                {
+                    Float acc = Float(0);
+#pragma unroll
+                    for(int k = 0; k < 9; ++k)
+                    {
+                        const Float wv = evals(k) * H9(3 * q + c, k);
+                        acc            = fma(H9(3 * pi + r, k), wv, acc);
+                    }
+                    p[pi][q] = acc;
+                    if(r == c && pi != q)
+                        p[q][pi] = acc;
+                }
+            }
+
+            // Apply 0.5 at each Hadamard contraction stage and multiply by `scale`
+            // last so finite large outputs (up to ~1.2e308) cannot overflow.
+            Float w[4][3];
+#pragma unroll
+            for(int q = 0; q < 3; ++q)
+            {
+                Float w0, w1, w2, w3;
+                relative_to_four(p[0][q], p[1][q], p[2][q], w0, w1, w2, w3);
+                w[0][q] = Float(0.5) * w0;
+                w[1][q] = Float(0.5) * w1;
+                w[2][q] = Float(0.5) * w2;
+                w[3][q] = Float(0.5) * w3;
+            }
+
+            Float h[4][4];
+#pragma unroll
+            for(int a = 0; a < 4; ++a)
+            {
+                Float h0, h1, h2, h3;
+                relative_to_four(w[a][0], w[a][1], w[a][2], h0, h1, h2, h3);
+                h[a][0] = (Float(0.5) * h0) * scale;
+                h[a][1] = (Float(0.5) * h1) * scale;
+                h[a][2] = (Float(0.5) * h2) * scale;
+                h[a][3] = (Float(0.5) * h3) * scale;
+            }
+
+            int slot = 0;
+#pragma unroll
+            for(int a = 0; a < 4; ++a)
+            {
+#pragma unroll
+                for(int b = a; b < 4; ++b)
+                {
+                    const bool swap_ab = stencil(a) > stencil(b);
+                    Matrix3x3& M       = val_view(h_offset + slot);
+                    if(!swap_ab)
+                    {
+                        M(r, c) = h[a][b];
+                        if(r < c)
+                            M(c, r) = h[b][a];
+                    }
+                    else
+                    {
+                        M(r, c) = h[b][a];
+                        if(r < c)
+                            M(c, r) = h[a][b];
+                    }
+                    ++slot;
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+/**
  * Compact 6x6 workspace path for three-vertex (9D) translation-free Hessians
  * via the orthonormal Helmert basis, overflow-guarded and lifting in 126 FMAs.
  */

@@ -233,7 +233,8 @@ namespace
         cuda_tool::Dense<Float>               rz_new,
         cuda_tool::CDense<IndexT>             converged)
     {
-        const int body_blocks = (int)block12.diag_inv.size();
+        const int body_blocks =
+            ((int)block12.diag_inv.size() + FusedPcgBlock12PerBlock - 1) / FusedPcgBlock12PerBlock;
         if((int)blockIdx.x < body_blocks)
             fused_pcg_block12_update_apply_dot(blockIdx.x,
                                                block12.diag_inv,
@@ -328,9 +329,11 @@ void launch_fused_pcg_block_diag_update_apply_dot(
                 block12.diag_inv.size(),
                 block3.diag_inv.size());
 
+    const int body_blocks =
+        (int)((block12.diag_inv.size() + FusedPcgBlock12PerBlock - 1) / FusedPcgBlock12PerBlock);
     const int vertex_blocks =
         (int)((block3.diag_inv.size() + FusedPcgBlockDiagThreads - 1) / FusedPcgBlockDiagThreads);
-    const int grid_size = (int)block12.diag_inv.size() + vertex_blocks;
+    const int grid_size = body_blocks + vertex_blocks;
     if(grid_size > 0)
     {
         fused_pcg_block_diag_update_apply_dot_kernel<<<grid_size, FusedPcgBlockDiagThreads, 0, stream>>>(

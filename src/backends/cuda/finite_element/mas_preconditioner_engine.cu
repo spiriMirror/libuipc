@@ -1233,15 +1233,13 @@ namespace
         }
     }
 
-    // The restriction launches 64-thread blocks (four BANKSIZE groups; its
-    // shared arrays are indexed by the thread, so any multiple of BANKSIZE
-    // up to DEFAULT_BLOCKSIZE works): the fine nodes then fill four times as
-    // many blocks, spread over the SMs instead of 8 warps sharing an SM's
-    // FP64 units. The coarse levels' float atomics then
-    // arrive in another order (each node gets the same addends).
-    constexpr int MAS_RESTRICT_BLOCKSIZE = 64;
+    // 128-thread blocks (eight 16-node banks per CTA): maximizes SM occupancy
+    // on 170-SM GPUs while reducing coarse-level (l >= 2) residuals across all
+    // 8 banks in shared memory / warp shuffles before global atomicAdd.
+    constexpr int MAS_RESTRICT_BLOCKSIZE = 128;
     static_assert(MAS_RESTRICT_BLOCKSIZE % BANKSIZE == 0
                   && MAS_RESTRICT_BLOCKSIZE <= DEFAULT_BLOCKSIZE);
+    static_assert(MAS_RESTRICT_BLOCKSIZE / BANKSIZE <= 32);
 
     template <bool UpdateXR>
     __global__ void MASPreconditionerEngine_build_multi_level_R_kernel(
@@ -1331,22 +1329,20 @@ namespace
 
         constexpr int MAS_RESTRICT_WARPNUM = MAS_RESTRICT_BLOCKSIZE / BANKSIZE;
         __shared__ float sum_residual_s[MAS_RESTRICT_BLOCKSIZE * 3];
-        __shared__ int   prefix_sum_raw[MAS_RESTRICT_WARPNUM];
+        __shared__ int   s_coarse_node[MAS_RESTRICT_WARPNUM];
+        __shared__ float s_coarse_r[MAS_RESTRICT_WARPNUM * 3];
         auto             sum_residual = make_dense_1d(sum_residual_s);
-        auto             prefix_sum_v = make_dense_1d(prefix_sum_raw);
-
-        if(lane_id == 0)
-            prefix_sum_v(local_warp_id) = in_range ? prefix_orig(global_warp) : 0;
 
         const unsigned int group_mask = mas_logical_group_mask();
-        sum_residual(threadIdx.x)     = 0;
-        sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE)     = 0;
-        sum_residual(threadIdx.x + 2 * MAS_RESTRICT_BLOCKSIZE) = 0;
-        __syncwarp(group_mask);
+        int                p_orig     = 0;
+        if(lane_id == 0)
+        {
+            p_orig = in_range ? prefix_orig(global_warp) : 0;
+            s_coarse_node[local_warp_id] = -1;
+        }
+        p_orig = __shfl_sync(group_mask, p_orig, 0, BANKSIZE);
 
-        unsigned int connect_msk = is_valid ? fine_conn(idx) : 0U;
-
-        if(prefix_sum_v(local_warp_id) == 1)
+        if(p_orig == 1)
         {
 #pragma unroll
             for(int offset = BANKSIZE / 2; offset > 0; offset >>= 1)
@@ -1358,35 +1354,32 @@ namespace
 
             if(lane_id == 0 && is_valid)
             {
-                int cur = idx;
-                for(int l = 0; l < level_num - 1; l++)
+                const int cur_l1 = going_next(idx);
+                UIPC_KERNEL_ASSERT(cur_l1 >= level_size(1).y
+                                       && cur_l1 < level_size(2).y,
+                                   "build_R: cur=%d not in level 1 [%d, %d)",
+                                   cur_l1,
+                                   level_size(1).y,
+                                   level_size(2).y);
+                multi_lr(cur_l1) = r;
+                if(level_num > 2)
                 {
-                    cur = going_next(cur);
-
-                    UIPC_KERNEL_ASSERT(cur >= level_size(l + 1).y
-                                           && cur < level_size(l + 2).y,
-                                       "build_R: cur=%d not in level %d [%d, %d)",
-                                       cur,
-                                       l + 1,
-                                       level_size(l + 1).y,
-                                       level_size(l + 2).y);
-
-                    if(l == 0)
-                    {
-                        multi_lr(cur) = r;
-                    }
-                    else
-                    {
-                        atomicAdd(&(multi_lr(cur)[0]), r[0]);
-                        atomicAdd(&(multi_lr(cur)[1]), r[1]);
-                        atomicAdd(&(multi_lr(cur)[2]), r[2]);
-                    }
+                    s_coarse_node[local_warp_id] = going_next(cur_l1);
+                    s_coarse_r[local_warp_id]    = r[0];
+                    s_coarse_r[local_warp_id + MAS_RESTRICT_WARPNUM]     = r[1];
+                    s_coarse_r[local_warp_id + 2 * MAS_RESTRICT_WARPNUM] = r[2];
                 }
             }
         }
         else
         {
-            int elected_lane = is_valid ? __ffs(connect_msk) - 1 : 0;
+            sum_residual(threadIdx.x)                              = 0;
+            sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE)     = 0;
+            sum_residual(threadIdx.x + 2 * MAS_RESTRICT_BLOCKSIZE) = 0;
+            __syncwarp(group_mask);
+
+            unsigned int connect_msk  = is_valid ? fine_conn(idx) : 0U;
+            int          elected_lane = is_valid ? __ffs(connect_msk) - 1 : 0;
 
             if(is_valid)
             {
@@ -1411,7 +1404,6 @@ namespace
                 for(int l = 0; l < level_num - 1; l++)
                 {
                     cur = going_next(cur);
-
                     UIPC_KERNEL_ASSERT(cur >= level_size(l + 1).y
                                            && cur < level_size(l + 2).y,
                                        "build_R: cur=%d not in level %d [%d, %d)",
@@ -1419,7 +1411,6 @@ namespace
                                        l + 1,
                                        level_size(l + 1).y,
                                        level_size(l + 2).y);
-
                     if(l == 0)
                     {
                         multi_lr(cur) = comp_r;
@@ -1430,6 +1421,99 @@ namespace
                         atomicAdd(&(multi_lr(cur)[1]), comp_r[1]);
                         atomicAdd(&(multi_lr(cur)[2]), comp_r[2]);
                     }
+                }
+            }
+        }
+
+        if(level_num <= 2)
+            return;
+
+        // Reduce the CTA's single-component L1 bank residuals bottom-up across
+        // levels 2 .. level_num-1 inside warp 0 before emitting global atomics.
+        __syncthreads();
+
+        constexpr unsigned int coarse_mask = (1u << MAS_RESTRICT_WARPNUM) - 1u;
+        if(threadIdx.x < MAS_RESTRICT_WARPNUM)
+        {
+            const int lane = static_cast<int>(threadIdx.x);
+            int       cur  = s_coarse_node[lane];
+            float     rx   = (cur >= 0) ? s_coarse_r[lane] : 0.0f;
+            float ry = (cur >= 0) ? s_coarse_r[lane + MAS_RESTRICT_WARPNUM] : 0.0f;
+            float rz = (cur >= 0) ? s_coarse_r[lane + 2 * MAS_RESTRICT_WARPNUM] : 0.0f;
+
+            for(int l = 1; l < level_num - 1; ++l)
+            {
+                const unsigned int eq = __match_any_sync(coarse_mask, cur);
+                if(eq == coarse_mask && cur >= 0)
+                {
+                    // All banks in this CTA share the exact same coarse node:
+                    // reduce in registers and let lane 0 finish all upper levels.
+#pragma unroll
+                    for(int offset = MAS_RESTRICT_WARPNUM / 2; offset > 0; offset >>= 1)
+                    {
+                        rx += __shfl_down_sync(coarse_mask, rx, offset, MAS_RESTRICT_WARPNUM);
+                        ry += __shfl_down_sync(coarse_mask, ry, offset, MAS_RESTRICT_WARPNUM);
+                        rz += __shfl_down_sync(coarse_mask, rz, offset, MAS_RESTRICT_WARPNUM);
+                    }
+                    if(lane == 0)
+                    {
+                        for(int ul = l; ul < level_num - 1; ++ul)
+                        {
+                            UIPC_KERNEL_ASSERT(cur >= level_size(ul + 1).y
+                                                   && cur < level_size(ul + 2).y,
+                                               "build_R: cur=%d not in level %d [%d, %d)",
+                                               cur,
+                                               ul + 1,
+                                               level_size(ul + 1).y,
+                                               level_size(ul + 2).y);
+                            atomicAdd(&(multi_lr(cur)[0]), rx);
+                            atomicAdd(&(multi_lr(cur)[1]), ry);
+                            atomicAdd(&(multi_lr(cur)[2]), rz);
+                            if(ul + 1 < level_num - 1)
+                                cur = going_next(cur);
+                        }
+                    }
+                    break;
+                }
+
+                s_coarse_r[lane]                            = 0.0f;
+                s_coarse_r[lane + MAS_RESTRICT_WARPNUM]     = 0.0f;
+                s_coarse_r[lane + 2 * MAS_RESTRICT_WARPNUM] = 0.0f;
+                __syncwarp(coarse_mask);
+
+                const int leader = (cur >= 0) ? (__ffs(eq) - 1) : -1;
+                if(cur >= 0)
+                {
+                    atomicAdd(&s_coarse_r[leader], rx);
+                    atomicAdd(&s_coarse_r[leader + MAS_RESTRICT_WARPNUM], ry);
+                    atomicAdd(&s_coarse_r[leader + 2 * MAS_RESTRICT_WARPNUM], rz);
+                }
+                __syncwarp(coarse_mask);
+
+                if(cur >= 0 && lane == leader)
+                {
+                    rx = s_coarse_r[lane];
+                    ry = s_coarse_r[lane + MAS_RESTRICT_WARPNUM];
+                    rz = s_coarse_r[lane + 2 * MAS_RESTRICT_WARPNUM];
+                    UIPC_KERNEL_ASSERT(cur >= level_size(l + 1).y
+                                           && cur < level_size(l + 2).y,
+                                       "build_R: cur=%d not in level %d [%d, %d)",
+                                       cur,
+                                       l + 1,
+                                       level_size(l + 1).y,
+                                       level_size(l + 2).y);
+                    atomicAdd(&(multi_lr(cur)[0]), rx);
+                    atomicAdd(&(multi_lr(cur)[1]), ry);
+                    atomicAdd(&(multi_lr(cur)[2]), rz);
+                    if(l + 1 < level_num - 1)
+                        cur = going_next(cur);
+                }
+                else
+                {
+                    cur = -1;
+                    rx  = 0.0f;
+                    ry  = 0.0f;
+                    rz  = 0.0f;
                 }
             }
         }

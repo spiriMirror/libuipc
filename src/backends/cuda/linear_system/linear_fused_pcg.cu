@@ -599,12 +599,23 @@ void LinearFusedPCG::do_solve(GlobalLinearSystem::SolvingInfo& info)
     }
 }
 
+LinearFusedPCG::~LinearFusedPCG()
+{
+    if(m_while_done_event)
+    {
+        cudaEventDestroy(m_while_done_event);
+        m_while_done_event = nullptr;
+    }
+}
+
 SizeT LinearFusedPCG::do_pending_iter_count()
 {
     UIPC_ASSERT(m_while_result_pending, "LinearFusedPCG: no while-loop solve result is pending");
     m_while_result_pending = false;
-    // returns at once when the solve and the copies behind it are done
-    CUDA_TOOL_CHECK(cudaStreamSynchronize(m_while.launch_stream()));
+    // Wait only for the PCG graph and its two tiny DtoH copies to finish,
+    // never stalling on subsequent work enqueued on the default stream.
+    if(m_while_done_event)
+        CUDA_TOOL_CHECK(cudaEventSynchronize(m_while_done_event));
     IndexT iters = m_while_result[0];
     if(iters <= 0)
         return 0;
@@ -614,7 +625,8 @@ SizeT LinearFusedPCG::do_pending_iter_count()
 
 Float LinearFusedPCG::do_pending_initial_rz()
 {
-    CUDA_TOOL_CHECK(cudaStreamSynchronize(m_while.launch_stream()));
+    if(m_while_done_event)
+        CUDA_TOOL_CHECK(cudaEventSynchronize(m_while_done_event));
     return m_while_rz0_result[0];
 }
 
@@ -1169,17 +1181,19 @@ SizeT LinearFusedPCG::fused_pcg(cuda_tool::DenseVectorView<Float>  x,
 
         if(m_while.ready())
         {
-            // One launch for the whole solve; zero D2H/H2D inside the loop.
-            // The host does not wait for it: work on the legacy stream that
-            // consumes x waits for the graph's blocking stream by itself, and
-            // the iteration count, state, and initial rz0 are copied to pinned
-            // memory behind the graph for do_pending_iter_count() / do_pending_initial_rz().
-            CUDA_TOOL_CHECK(m_while.launch());
-            auto stream = m_while.launch_stream();
+            // Launch directly on the legacy default stream (nullptr) so work
+            // before and after PCG avoids cross-stream transition fences while
+            // keeping the host asynchronous; a lightweight event tracks the
+            // two tiny DtoH copies for do_pending_iter_count() / do_pending_initial_rz().
+            if(!m_while_done_event)
+                CUDA_TOOL_CHECK(cudaEventCreateWithFlags(&m_while_done_event,
+                                                         cudaEventDisableTiming));
+            CUDA_TOOL_CHECK(m_while.launch(nullptr));
             m_while_result.resize_discard(2);
-            m_while_result.copy_from(0, {m_while_out.data(), 2}, stream);
+            m_while_result.copy_from(0, {m_while_out.data(), 2}, nullptr);
             m_while_rz0_result.resize_discard(1);
-            m_while_rz0_result.copy_from(0, {m_while_rz0.data(), 1}, stream);
+            m_while_rz0_result.copy_from(0, {m_while_rz0.data(), 1}, nullptr);
+            CUDA_TOOL_CHECK(cudaEventRecord(m_while_done_event, nullptr));
             m_while_result_max_iter = max_iter;
             m_while_result_pending  = true;
             return 0;

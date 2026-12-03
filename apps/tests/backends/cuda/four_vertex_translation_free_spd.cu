@@ -1221,3 +1221,584 @@ TEST_CASE("compact 9D/6D SPD helpers and direct PP PSD match full EVD including 
         }
     }
 }
+
+namespace
+{
+template <int Verts>
+struct DenseDoubletSink
+{
+    Float* g;
+
+    struct SlotWriter
+    {
+        Float*           g;
+        UIPC_DEVICE void write(IndexT v, const Vector3& val) const
+        {
+            g[3 * v + 0] = val(0);
+            g[3 * v + 1] = val(1);
+            g[3 * v + 2] = val(2);
+        }
+    };
+
+    UIPC_DEVICE SlotWriter operator()(IndexT) const { return SlotWriter{g}; }
+};
+
+__global__ void eval_5d_pt_ee_and_3d_pe_direct_vs_ref_kernel(Float* g_pt_d,
+                                                             Float* g_pt_r,
+                                                             Float* h_pt_d,
+                                                             Float* h_pt_r,
+                                                             Float* g_ee_d,
+                                                             Float* g_ee_r,
+                                                             Float* h_ee_d,
+                                                             Float* h_ee_r,
+                                                             Float* g_pe_d,
+                                                             Float* g_pe_r,
+                                                             Float* h_pe_d,
+                                                             Float* h_pe_r,
+                                                             Float* h_9d_direct,
+                                                             int*   zero_evd_ok)
+{
+    using namespace sym::codim_ipc_simplex_contact;
+    __shared__ Float shared_h[9 * 9 * LanePitch];
+    const int        idx = int(blockIdx.x * blockDim.x + threadIdx.x);
+    if(idx >= 4)
+        return;
+
+    const Float kappas[4]      = {0.25, 4.0, 1e6, 10.0};
+    const Float d_hats[4]      = {5.0, 2.0, 0.5, 0.05};  // case 3 is inactive
+    const Float thicknesses[4] = {0.0, 0.03, 0.01, 0.0};
+    const Float kappa          = kappas[idx];
+    const Float d_hat          = d_hats[idx];
+    const Float thickness      = thicknesses[idx];
+
+    // 1) PT dim == 4 with permuted stencil on odd lanes
+    {
+        const Vector3 P{0.12, -0.08, 0.09};
+        const Vector3 T0{-1.1, -0.9, 0.01};
+        const Vector3 T1{1.2, -0.8, -0.02};
+        const Vector3 T2{0.05, 1.3, 0.03};
+        const Vector4i stencil = (idx & 1) ? Vector4i{3, 1, 0, 2} : Vector4i{0, 1, 2, 3};
+        const Vector3 X_ref[4] = {P, T0, T1, T2};
+
+        FixedBankSoAMap<5, LanePitch> M5(shared_h + threadIdx.x);
+        DenseDoubletSink<4>           gs{g_pt_d + idx * 12};
+        DenseBlockTripletSink<4>      hs{h_pt_d + idx * 144};
+        PT_EE_5d_barrier_gradient_hessian_psd_write<false, LanePitch>(
+            stencil, P, T0, T1, T2, kappa, d_hat, thickness, M5, gs, 0, hs, 0);
+
+        Vector12    G_r;
+        Matrix12x12 H_r;
+        PT_barrier_gradient_hessian(
+            G_r, H_r, Vector4i{1, 1, 1, 1}, kappa, d_hat, thickness, P, T0, T1, T2);
+        uipc::backend::cuda::make_spd(H_r);
+        for(int a = 0; a < 4; ++a)
+        {
+            const int va = stencil(a);
+            for(int i = 0; i < 3; ++i)
+                g_pt_r[idx * 12 + 3 * va + i] = G_r(3 * a + i);
+            for(int b = 0; b < 4; ++b)
+            {
+                const int vb = stencil(b);
+                for(int c = 0; c < 3; ++c)
+                    for(int r = 0; r < 3; ++r)
+                        h_pt_r[idx * 144 + (3 * va + r) + (3 * vb + c) * 12] =
+                            H_r(3 * a + r, 3 * b + c);
+            }
+        }
+        (void)X_ref;
+    }
+
+    // 2) Unmollified EE dim == 4 with permuted stencil on odd lanes
+    {
+        const Vector3 E0{-1.0, 0.1, 0.08};
+        const Vector3 E1{1.1, -0.05, 0.11};
+        const Vector3 E2{0.05, -1.2, -0.02};
+        const Vector3 E3{-0.1, 1.0, 0.01};
+        const Vector4i stencil = (idx & 1) ? Vector4i{2, 0, 3, 1} : Vector4i{0, 1, 2, 3};
+
+        FixedBankSoAMap<5, LanePitch> M5(shared_h + threadIdx.x);
+        DenseDoubletSink<4>           gs{g_ee_d + idx * 12};
+        DenseBlockTripletSink<4>      hs{h_ee_d + idx * 144};
+        PT_EE_5d_barrier_gradient_hessian_psd_write<true, LanePitch>(
+            stencil, E0, E1, E2, E3, kappa, d_hat, thickness, M5, gs, 0, hs, 0);
+
+        Vector12    G_r;
+        Matrix12x12 H_r;
+        mollified_EE_barrier_gradient_hessian(
+            G_r, H_r, Vector4i{1, 1, 1, 1}, kappa, d_hat, thickness, E0, E1, E2, E3, E0, E1, E2, E3);
+        uipc::backend::cuda::make_spd(H_r);
+        for(int a = 0; a < 4; ++a)
+        {
+            const int va = stencil(a);
+            for(int i = 0; i < 3; ++i)
+                g_ee_r[idx * 12 + 3 * va + i] = G_r(3 * a + i);
+            for(int b = 0; b < 4; ++b)
+            {
+                const int vb = stencil(b);
+                for(int c = 0; c < 3; ++c)
+                    for(int r = 0; r < 3; ++r)
+                        h_ee_r[idx * 144 + (3 * va + r) + (3 * vb + c) * 12] =
+                            H_r(3 * a + r, 3 * b + c);
+            }
+        }
+    }
+
+    // 3) PE dim == 3 with permuted stencil on odd lanes
+    {
+        const Vector3 P{0.15, 0.06, 0.07};
+        const Vector3 E0{-1.0, -0.02, 0.01};
+        const Vector3 E1{1.2, 0.04, -0.03};
+        const Vector3i stencil = (idx & 1) ? Vector3i{2, 0, 1} : Vector3i{0, 1, 2};
+
+        FixedBankSoAMap<3, LanePitch> M3(shared_h + threadIdx.x);
+        DenseDoubletSink<3>           gs{g_pe_d + idx * 9};
+        DenseBlockTripletSink<3>      hs{h_pe_d + idx * 81};
+        PE_3d_barrier_gradient_hessian_psd_write<LanePitch, 3>(
+            stencil, Vector3i{0, 1, 2}, P, E0, E1, kappa, d_hat, thickness, M3, gs, 0, hs, 0);
+
+        Vector9   G_r;
+        Matrix9x9 H_r;
+        PE_barrier_gradient_hessian(
+            G_r, H_r, Vector3i{1, 1, 1}, kappa, d_hat, thickness, P, E0, E1);
+        uipc::backend::cuda::make_spd(H_r);
+        for(int a = 0; a < 3; ++a)
+        {
+            const int va = stencil(a);
+            for(int i = 0; i < 3; ++i)
+                g_pe_r[idx * 9 + 3 * va + i] = G_r(3 * a + i);
+            for(int b = 0; b < 3; ++b)
+            {
+                const int vb = stencil(b);
+                for(int c = 0; c < 3; ++c)
+                    for(int r = 0; r < 3; ++r)
+                        h_pe_r[idx * 81 + (3 * va + r) + (3 * vb + c) * 9] =
+                            H_r(3 * a + r, 3 * b + c);
+            }
+        }
+    }
+
+    // 4) Zero-matrix fast-exit in selfadjoint_evd_fixed_bank_shared<9, false>
+    if(idx == 0)
+    {
+        FixedBankSoAMap<9, LanePitch> Z9(shared_h + threadIdx.x);
+        for(int c = 0; c < 9; ++c)
+            for(int r = 0; r < 9; ++r)
+                Z9(r, c) = Float(0);
+        Vector9    ev;
+        const bool ok   = selfadjoint_evd_fixed_bank_shared<9, false>(Z9, ev);
+        bool       good = ok;
+        for(int i = 0; i < 9; ++i)
+            good = good && (ev(i) == Float(0));
+        for(int c = 0; c < 9; ++c)
+            for(int r = 0; r < 9; ++r)
+                good = good && (Z9(r, c) == ((r == c) ? Float(1) : Float(0)));
+        *zero_evd_ok = good ? 1 : 0;
+    }
+    (void)h_9d_direct;
+}
+}  // namespace
+
+TEST_CASE("exact 5D PT/EE and 3D+1D PE barrier PSD helpers match full EVD",
+          "[cuda][contact][normal][translation_free_evd]")
+{
+    constexpr int           Count = 4;
+    DeviceAllocation<Float> g_pt_d(Count * 12), g_pt_r(Count * 12);
+    DeviceAllocation<Float> h_pt_d(Count * 144), h_pt_r(Count * 144);
+    DeviceAllocation<Float> g_ee_d(Count * 12), g_ee_r(Count * 12);
+    DeviceAllocation<Float> h_ee_d(Count * 144), h_ee_r(Count * 144);
+    DeviceAllocation<Float> g_pe_d(Count * 9), g_pe_r(Count * 9);
+    DeviceAllocation<Float> h_pe_d(Count * 81), h_pe_r(Count * 81);
+    DeviceAllocation<int>   zero_evd_ok_d(1);
+
+    eval_5d_pt_ee_and_3d_pe_direct_vs_ref_kernel<<<1, BlockSize>>>(g_pt_d.data(),
+                                                                   g_pt_r.data(),
+                                                                   h_pt_d.data(),
+                                                                   h_pt_r.data(),
+                                                                   g_ee_d.data(),
+                                                                   g_ee_r.data(),
+                                                                   h_ee_d.data(),
+                                                                   h_ee_r.data(),
+                                                                   g_pe_d.data(),
+                                                                   g_pe_r.data(),
+                                                                   h_pe_d.data(),
+                                                                   h_pe_r.data(),
+                                                                   nullptr,
+                                                                   zero_evd_ok_d.data());
+    CUDA_TOOL_CHECK(cudaGetLastError());
+    CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+    auto check_pair = [&](const char*                    label,
+                          const DeviceAllocation<Float>& d_dev,
+                          const DeviceAllocation<Float>& r_dev,
+                          int                            stride,
+                          Float                          rel_tol)
+    {
+        std::vector<Float> d(Count * stride), r(Count * stride);
+        CUDA_TOOL_CHECK(cudaMemcpy(d.data(), d_dev.data(), d.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(r.data(), r_dev.data(), r.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+        for(int idx = 0; idx < Count; ++idx)
+        {
+            Float max_err = 0.0, scale = 0.0;
+            for(int i = 0; i < stride; ++i)
+            {
+                REQUIRE(std::isfinite(d[idx * stride + i]));
+                max_err = std::max(max_err,
+                                   std::abs(d[idx * stride + i] - r[idx * stride + i]));
+                scale   = std::max(scale, std::abs(r[idx * stride + i]));
+            }
+            INFO(label << " case=" << idx << " max_err=" << max_err << " scale=" << scale);
+            REQUIRE(max_err <= rel_tol * (1.0 + scale));
+        }
+    };
+
+    check_pair("PT_5d_G", g_pt_d, g_pt_r, 12, 1e-12);
+    check_pair("PT_5d_H", h_pt_d, h_pt_r, 144, 1e-10);
+    check_pair("EE_5d_G", g_ee_d, g_ee_r, 12, 1e-12);
+    check_pair("EE_5d_H", h_ee_d, h_ee_r, 144, 1e-10);
+    check_pair("PE_3d_G", g_pe_d, g_pe_r, 9, 1e-12);
+    check_pair("PE_3d_H", h_pe_d, h_pe_r, 81, 1e-10);
+
+    int zero_evd_ok = 0;
+    CUDA_TOOL_CHECK(cudaMemcpy(&zero_evd_ok, zero_evd_ok_d.data(), sizeof(int), cudaMemcpyDeviceToHost));
+    REQUIRE(zero_evd_ok == 1);
+}
+
+namespace
+{
+struct DirectTripletBufferSink
+{
+    IndexT*    rows;
+    IndexT*    cols;
+    Matrix3x3* vals;
+
+    struct IntArray
+    {
+        IndexT*             ptr;
+        UIPC_DEVICE IndexT& operator()(IndexT i) const { return ptr[i]; }
+    };
+    struct ValArray
+    {
+        Matrix3x3*             ptr;
+        UIPC_DEVICE Matrix3x3& operator()(IndexT i) const { return ptr[i]; }
+    };
+    struct SlotWriter
+    {
+        IndexT*          rows;
+        IndexT*          cols;
+        Matrix3x3*       vals;
+        IndexT           slot;
+        UIPC_DEVICE void write(IndexT r, IndexT c, const Matrix3x3& m) const
+        {
+            rows[slot] = r;
+            cols[slot] = c;
+            vals[slot] = m;
+        }
+    };
+
+    UIPC_DEVICE int2       submatrix_offset() const { return make_int2(0, 0); }
+    UIPC_DEVICE IntArray   row_indices() const { return IntArray{rows}; }
+    UIPC_DEVICE IntArray   col_indices() const { return IntArray{cols}; }
+    UIPC_DEVICE ValArray   values() const { return ValArray{vals}; }
+    UIPC_DEVICE SlotWriter operator()(IndexT s) const
+    {
+        return SlotWriter{rows, cols, vals, s};
+    }
+};
+
+struct MollifiedEEDirectCase
+{
+    Vector3  E0, E1, E2, E3;
+    Vector3  t0_E0, t0_E1, t0_E2, t0_E3;
+    Vector4i stencil;
+    Float    kappa;
+    Float    d_hat;
+    Float    thickness;
+};
+
+__global__ void eval_mollified_ee_9d_direct_vs_ref_kernel(const MollifiedEEDirectCase* cases,
+                                                          int        count,
+                                                          Float*     g_direct,
+                                                          Float*     g_ref,
+                                                          Float*     h_direct,
+                                                          Float*     h_ref,
+                                                          IndexT*    tri_rows,
+                                                          IndexT*    tri_cols,
+                                                          Matrix3x3* tri_vals)
+{
+    using namespace sym::codim_ipc_simplex_contact;
+    __shared__ Float shared_h[9 * 9 * LanePitch];
+    const int        idx = int(blockIdx.x * blockDim.x + threadIdx.x);
+    if(idx >= count)
+        return;
+
+    const MollifiedEEDirectCase tc = cases[idx];
+    const Vector4i flag = distance::edge_edge_distance_flag(tc.E0, tc.E1, tc.E2, tc.E3);
+
+    FixedBankSoAMap<9, LanePitch> H9(shared_h + threadIdx.x);
+    DenseDoubletSink<4>           gs{g_direct + idx * 12};
+    DirectTripletBufferSink hs{tri_rows + idx * 10, tri_cols + idx * 10, tri_vals + idx * 10};
+    mollified_EE_barrier_gradient_hessian_9d_direct_write<LanePitch>(tc.stencil,
+                                                                     flag,
+                                                                     tc.kappa,
+                                                                     tc.d_hat,
+                                                                     tc.thickness,
+                                                                     tc.t0_E0,
+                                                                     tc.t0_E1,
+                                                                     tc.t0_E2,
+                                                                     tc.t0_E3,
+                                                                     tc.E0,
+                                                                     tc.E1,
+                                                                     tc.E2,
+                                                                     tc.E3,
+                                                                     H9,
+                                                                     gs,
+                                                                     0,
+                                                                     hs,
+                                                                     0);
+
+    // Reconstruct dense 12x12 from triplet slots to verify indices + blocks.
+    Float* hd = h_direct + idx * 144;
+    for(int i = 0; i < 144; ++i)
+        hd[i] = Float(0);
+    for(int s = 0; s < 10; ++s)
+    {
+        const IndexT     vr = tri_rows[idx * 10 + s];
+        const IndexT     vc = tri_cols[idx * 10 + s];
+        const Matrix3x3& B  = tri_vals[idx * 10 + s];
+        for(int c = 0; c < 3; ++c)
+            for(int r = 0; r < 3; ++r)
+            {
+                hd[(3 * vr + r) + (3 * vc + c) * 12] = B(r, c);
+                if(vr != vc)
+                    hd[(3 * vc + c) + (3 * vr + r) * 12] = B(r, c);
+            }
+    }
+
+    // Reference: original mollified_EE_barrier_gradient_hessian + make_spd (for finite cases)
+    if(tc.kappa < Float(1e100))
+    {
+        Vector12    G_r;
+        Matrix12x12 H_r;
+        mollified_EE_barrier_gradient_hessian(G_r,
+                                              H_r,
+                                              flag,
+                                              tc.kappa,
+                                              tc.d_hat,
+                                              tc.thickness,
+                                              tc.t0_E0,
+                                              tc.t0_E1,
+                                              tc.t0_E2,
+                                              tc.t0_E3,
+                                              tc.E0,
+                                              tc.E1,
+                                              tc.E2,
+                                              tc.E3);
+        uipc::backend::cuda::make_spd(H_r);
+        for(int a = 0; a < 4; ++a)
+        {
+            const int va = tc.stencil(a);
+            for(int i = 0; i < 3; ++i)
+                g_ref[idx * 12 + 3 * va + i] = G_r(3 * a + i);
+            for(int b = 0; b < 4; ++b)
+            {
+                const int vb = tc.stencil(b);
+                for(int c = 0; c < 3; ++c)
+                    for(int r = 0; r < 3; ++r)
+                        h_ref[idx * 144 + (3 * va + r) + (3 * vb + c) * 12] =
+                            H_r(3 * a + r, 3 * b + c);
+            }
+        }
+    }
+}
+}  // namespace
+
+TEST_CASE("direct-to-H9 mollified EE 9D barrier PSD matches full EVD across dim 2/3/4",
+          "[cuda][contact][normal][translation_free_evd]")
+{
+    std::vector<MollifiedEEDirectCase> cases;
+    // 0: dim == 4, mollified (nearly parallel skew edges), identity stencil
+    cases.push_back({Vector3{-1.0, 0.0, 0.05},
+                     Vector3{1.0, 0.02, 0.05},
+                     Vector3{-0.9, 0.01, -0.04},
+                     Vector3{1.1, 0.01, -0.04},
+                     Vector3{-1.0, 0.0, 0.0},
+                     Vector3{1.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{0, 1, 2, 3},
+                     10.0,
+                     1.0,
+                     0.01});
+    // 1: dim == 4, mollified, permuted stencil
+    cases.push_back({Vector3{-1.0, 0.0, 0.05},
+                     Vector3{1.0, 0.015, 0.055},
+                     Vector3{-0.8, 0.008, -0.04},
+                     Vector3{1.2, 0.012, -0.035},
+                     Vector3{-1.0, 0.0, 0.0},
+                     Vector3{1.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{3, 1, 0, 2},
+                     25.0,
+                     1.5,
+                     0.02});
+    // 2: dim == 4, unmollified (orthogonal skew edges), permuted stencil
+    cases.push_back({Vector3{-1.0, 0.1, 0.08},
+                     Vector3{1.1, -0.05, 0.11},
+                     Vector3{0.05, -1.2, -0.02},
+                     Vector3{-0.1, 1.0, 0.01},
+                     Vector3{-1.0, 0.1, 0.08},
+                     Vector3{1.1, -0.05, 0.11},
+                     Vector3{0.05, -1.2, -0.02},
+                     Vector3{-0.1, 1.0, 0.01},
+                     Vector4i{2, 0, 3, 1},
+                     4.0,
+                     2.0,
+                     0.03});
+    // 3: dim == 3 (PE active), mollified (nearly parallel overlapping edges)
+    cases.push_back({Vector3{0.0, 0.0, 0.06},
+                     Vector3{2.0, 0.01, 0.06},
+                     Vector3{-1.0, 0.005, -0.04},
+                     Vector3{1.0, 0.005, -0.04},
+                     Vector3{0.0, 0.0, 0.0},
+                     Vector3{2.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{1, 3, 2, 0},
+                     8.0,
+                     1.2,
+                     0.01});
+    // 4: dim == 3 (PE active), unmollified
+    cases.push_back({Vector3{0.5, 0.05, 0.07},
+                     Vector3{2.5, 0.08, 0.09},
+                     Vector3{0.0, -1.0, -0.03},
+                     Vector3{0.0, 1.0, -0.01},
+                     Vector3{0.5, 0.05, 0.07},
+                     Vector3{2.5, 0.08, 0.09},
+                     Vector3{0.0, -1.0, -0.03},
+                     Vector3{0.0, 1.0, -0.01},
+                     Vector4i{0, 2, 1, 3},
+                     5.0,
+                     2.0,
+                     0.0});
+    // 5: dim == 2 (PP active), mollified (collinear nearly parallel separated edges)
+    cases.push_back({Vector3{0.05, 0.0, 0.02},
+                     Vector3{2.05, 0.01, 0.02},
+                     Vector3{-2.0, 0.005, -0.02},
+                     Vector3{-0.05, 0.005, -0.02},
+                     Vector3{0.0, 0.0, 0.0},
+                     Vector3{2.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{3, 2, 1, 0},
+                     12.0,
+                     1.0,
+                     0.0});
+    // 6: dim == 2 (PP active), unmollified
+    cases.push_back({Vector3{0.08, 0.0, 0.03},
+                     Vector3{2.0, 0.1, 0.04},
+                     Vector3{-0.05, -2.0, -0.02},
+                     Vector3{-0.04, -0.02, -0.01},
+                     Vector3{0.08, 0.0, 0.03},
+                     Vector3{2.0, 0.1, 0.04},
+                     Vector3{-0.05, -2.0, -0.02},
+                     Vector3{-0.04, -0.02, -0.01},
+                     Vector4i{2, 3, 0, 1},
+                     6.0,
+                     1.5,
+                     0.01});
+    // 7: inactive barrier (D >= d_hat^2)
+    cases.push_back({Vector3{-1.0, 0.0, 0.5},
+                     Vector3{1.0, 0.02, 0.5},
+                     Vector3{-0.9, 0.01, -0.5},
+                     Vector3{1.1, 0.01, -0.5},
+                     Vector3{-1.0, 0.0, 0.0},
+                     Vector3{1.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{0, 1, 2, 3},
+                     10.0,
+                     0.2,
+                     0.0});
+    // 8: extreme scale overflow guard (kappa = 1e150)
+    cases.push_back({Vector3{-1.0, 0.0, 0.05},
+                     Vector3{1.0, 0.02, 0.05},
+                     Vector3{-0.9, 0.01, -0.04},
+                     Vector3{1.1, 0.01, -0.04},
+                     Vector3{-1.0, 0.0, 0.0},
+                     Vector3{1.0, 0.0, 0.0},
+                     Vector3{0.0, -1.0, 0.0},
+                     Vector3{0.0, 1.0, 0.0},
+                     Vector4i{3, 1, 0, 2},
+                     1e150,
+                     1.0,
+                     0.01});
+
+    const int Count = static_cast<int>(cases.size());
+    DeviceAllocation<MollifiedEEDirectCase> cases_d(Count);
+    CUDA_TOOL_CHECK(cudaMemcpy(cases_d.data(),
+                               cases.data(),
+                               cases.size() * sizeof(MollifiedEEDirectCase),
+                               cudaMemcpyHostToDevice));
+    DeviceAllocation<Float>     g_d(Count * 12), g_r(Count * 12);
+    DeviceAllocation<Float>     h_d(Count * 144), h_r(Count * 144);
+    DeviceAllocation<IndexT>    tri_r(Count * 10), tri_c(Count * 10);
+    DeviceAllocation<Matrix3x3> tri_v(Count * 10);
+
+    eval_mollified_ee_9d_direct_vs_ref_kernel<<<(Count + BlockSize - 1) / BlockSize, BlockSize>>>(
+        cases_d.data(),
+        Count,
+        g_d.data(),
+        g_r.data(),
+        h_d.data(),
+        h_r.data(),
+        tri_r.data(),
+        tri_c.data(),
+        tri_v.data());
+    CUDA_TOOL_CHECK(cudaGetLastError());
+    CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+
+    std::vector<Float> gd(Count * 12), gr(Count * 12), hd(Count * 144), hr(Count * 144);
+    CUDA_TOOL_CHECK(cudaMemcpy(gd.data(), g_d.data(), gd.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+    CUDA_TOOL_CHECK(cudaMemcpy(gr.data(), g_r.data(), gr.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+    CUDA_TOOL_CHECK(cudaMemcpy(hd.data(), h_d.data(), hd.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+    CUDA_TOOL_CHECK(cudaMemcpy(hr.data(), h_r.data(), hr.size() * sizeof(Float), cudaMemcpyDeviceToHost));
+
+    for(int c = 0; c < Count; ++c)
+    {
+        for(int i = 0; i < 12; ++i)
+            REQUIRE(std::isfinite(gd[c * 12 + i]));
+        for(int i = 0; i < 144; ++i)
+            REQUIRE(std::isfinite(hd[c * 144 + i]));
+
+        if(cases[c].kappa < Float(1e100))
+        {
+            Float g_err = 0.0, g_scale = 0.0;
+            for(int i = 0; i < 12; ++i)
+            {
+                g_err = std::max(g_err, std::abs(gd[c * 12 + i] - gr[c * 12 + i]));
+                g_scale = std::max(g_scale, std::abs(gr[c * 12 + i]));
+            }
+            Float h_err = 0.0, h_scale = 0.0;
+            for(int i = 0; i < 144; ++i)
+            {
+                h_err = std::max(h_err, std::abs(hd[c * 144 + i] - hr[c * 144 + i]));
+                h_scale = std::max(h_scale, std::abs(hr[c * 144 + i]));
+            }
+            INFO("mollified_ee_9d_direct case="
+                 << c << " g_err=" << g_err << " g_scale=" << g_scale
+                 << " h_err=" << h_err << " h_scale=" << h_scale);
+            REQUIRE(g_err <= 1e-12 * (1.0 + g_scale));
+            REQUIRE(h_err <= 1e-9 * (1.0 + h_scale));
+        }
+        else
+        {
+            // Extreme scale: verify translation-free residual is tiny and norm is positive finite.
+            Float max_val = 0.0;
+            for(int i = 0; i < 144; ++i)
+                max_val = std::max(max_val, std::abs(hd[c * 144 + i]));
+            REQUIRE(max_val > 1e140);
+            REQUIRE(max_translation_residual(hd.data() + c * 144) <= 1e-10 * max_val);
+        }
+    }
+}

@@ -768,17 +768,35 @@ void AffineBodyDynamics::Impl::write_scene(WorldVisitor& world)
     span qs = h_body_id_to_q;
 
     // 2) transfer from affine_body_dynamics qs to transforms
-    for_each(
-        geo_slots,
-        [](geometry::SimplicialComplex& sc) { return view(sc.transforms()); },
-        [&](const ForEachInfo& I, Matrix4x4& trans)
+    // Cache each geometry's non-destroyable transform slot pointer (revalidated
+    // against the Geometry* address) to avoid per-frame RTTI casts and string-map
+    // lookups across thousands of rigid-body geometries while preserving exact
+    // view(slot) rw_access / copy-on-write semantics.
+    if(cached_transform_slots.size() != geo_infos.size())
+        cached_transform_slots.assign(geo_infos.size(), CachedTransformSlot{});
+
+    SizeT bodyI = 0;
+    for(SizeT idx = 0; idx < geo_infos.size(); ++idx)
+    {
+        const auto& geo_info = geo_infos[idx];
+        auto&       geo      = geo_slots[geo_info.geo_slot_index]->geometry();
+        auto&       cached   = cached_transform_slots[idx];
+        if(cached.geo != &geo)
         {
-            auto bodyI = I.global_index();
-
-            Vector12& q = h_body_id_to_q[bodyI];
-
-            trans = q_to_transform(q);
-        });
+            auto* sc = geo.as<geometry::SimplicialComplex>();
+            UIPC_ASSERT(sc,
+                        "Geometry({}) is not a simplicial complex, why can it happen?",
+                        geo.type());
+            cached.geo  = &geo;
+            cached.slot = &sc->transforms();
+        }
+        auto attr_view = view(*cached.slot);
+        for(Matrix4x4& trans : attr_view)
+        {
+            trans = q_to_transform(qs[bodyI]);
+            ++bodyI;
+        }
+    }
 }
 
 IndexT AffineBodyDynamics::Impl::dof_offset(SizeT frame) const

@@ -51,6 +51,7 @@ class LinearFusedPCG : public IterativeSolver
 {
   public:
     using IterativeSolver::IterativeSolver;
+    ~LinearFusedPCG() override;
 
   protected:
     virtual void  do_build(BuildInfo& info) override;
@@ -138,6 +139,7 @@ class LinearFusedPCG : public IterativeSolver
 
     // --- full-GPU while-loop graph (CUDA >= 12.4) ---
     cuda_tool::GraphWhile m_while;
+    cudaEvent_t           m_while_done_event = nullptr;
     // {iteration count, solve state} of the last while-loop iteration, side
     // by side so that one copy behind the graph launch reads both
     cuda_tool::DeviceBuffer<IndexT> m_while_out{IndexT{0}, IndexT{0}};

@@ -520,6 +520,15 @@ class GraphWhile
         return err == cudaSuccess ? cudaGraphLaunch(m_exec, m_launch_stream) : err;
     }
 
+    // Enqueue the graph directly on `stream` (e.g. legacy default stream nullptr)
+    // to avoid cross-stream transition fences when surrounding work runs on `stream`.
+    cudaError_t launch(cudaStream_t stream)
+    {
+        if(!ready())
+            return cudaErrorInvalidResourceHandle;
+        return cudaGraphLaunch(m_exec, stream);
+    }
+
     // Stream of launch() (null before the first launch).
     cudaStream_t launch_stream() const { return m_launch_stream; }
 
