@@ -153,34 +153,47 @@ UIPC_DEVICE int warp_make_spd(
     constexpr Float Tol = 2e-15;  // on off-diagonal entries, relative to the Frobenius norm
 
     // symmetric input from the lower triangle, kept in P; V = I
+    // Keep lane-local entries in registers to avoid re-reading P from shared
+    // memory while checking finiteness, max_abs, and Frobenius pre-scaling.
+    Float val[PerLane];
+    Float max_abs = 0;
+    bool  bad     = false;
 #pragma unroll
     for(int k = 0; k < PerLane; ++k)
     {
         const int e = lane + 32 * k;
         if(e < NN)
         {
-            const int i = e % N;
-            const int j = e / N;
-            P[e]        = i >= j ? A[e] : A[j + i * N];
+            const int   i = e % N;
+            const int   j = e / N;
+            const Float v = i >= j ? A[e] : A[j + i * N];
+            P[e]          = v;
+            val[k]        = v;
+            bad           = bad || !isfinite(v);
+            max_abs       = fmax(max_abs, fabs(v));
         }
     }
     __syncwarp();
 
-    // Pre-scale by an exact power of two from max(|P[e]|) before squaring so
-    // the Frobenius norm cannot overflow above sqrt(DBL_MAX) (~1.34e154) or
-    // underflow below ~1e-154.
-    Float max_abs = 0;
-#pragma unroll
-    for(int k = 0; k < PerLane; ++k)
-    {
-        const int e = lane + 32 * k;
-        if(e < NN)
-            max_abs = fmax(max_abs, fabs(P[e]));
-    }
+    if(__any_sync(0xffffffffu, bad))
+        return 0;
+
 #pragma unroll
     for(int off = 16; off > 0; off >>= 1)
         max_abs = fmax(max_abs, __shfl_xor_sync(0xffffffffu, max_abs, off));
-    const int pre_exp = (max_abs > 0 && isfinite(max_abs)) ? ilogb(max_abs) : 0;
+    if(max_abs == 0)
+        return 0;
+
+    // Pre-scale by an exact power of two from max_abs so squaring for the
+    // Frobenius norm can neither overflow (> ~1.34e154) nor underflow
+    // (< ~1.49e-154). For normal |pre_exp| <= 500, construct 2^-pre_exp
+    // directly (1 DMUL, bitwise identical to scalbn), matching jacobi_rotation.
+    const int biased_max = static_cast<int>((__double_as_longlong(max_abs) >> 52) & 0x7ff);
+    const int pre_exp = biased_max != 0 ? (biased_max - 1023) : ilogb(max_abs);
+    const bool fast_pre = (biased_max != 0 && pre_exp >= -500 && pre_exp <= 500);
+    const Float inv_pre =
+        fast_pre ? __longlong_as_double(static_cast<long long>(1023 - pre_exp) << 52) :
+                   Float(1);
 
     // scale by a power of two (exact) to a Frobenius norm in [1, 2)
     Float local = 0;
@@ -190,7 +203,8 @@ UIPC_DEVICE int warp_make_spd(
         const int e = lane + 32 * k;
         if(e < NN)
         {
-            const Float s = scalbn(P[e], -pre_exp);
+            const Float s = fast_pre ? (val[k] * inv_pre) : scalbn(val[k], -pre_exp);
+            val[k] = s;
             local += s * s;
         }
     }
@@ -198,16 +212,21 @@ UIPC_DEVICE int warp_make_spd(
     for(int off = 16; off > 0; off >>= 1)
         local += __shfl_xor_sync(0xffffffffu, local, off);
     const Float scaled_norm = sqrt(local);
-    const int   delta_exp   = local > 0 ? ilogb(scaled_norm) : 0;
-    const int   exponent    = pre_exp + delta_exp;
-    const Float tol         = Tol * scalbn(scaled_norm, -delta_exp);
+    // scaled_norm is in [1, 2 * N), so delta_exp >= 0 is small (0..4 for N <= 12)
+    // and scaling val[k] by 2^-delta_exp is always a single exact DMUL.
+    const int delta_exp =
+        static_cast<int>((__double_as_longlong(scaled_norm) >> 52) & 0x7ff) - 1023;
+    const int   exponent = pre_exp + delta_exp;
+    const Float inv_delta =
+        __longlong_as_double(static_cast<long long>(1023 - delta_exp) << 52);
+    const Float tol = Tol * (scaled_norm * inv_delta);
 #pragma unroll
     for(int k = 0; k < PerLane; ++k)
     {
         const int e = lane + 32 * k;
         if(e < NN)
         {
-            A[e] = scalbn(P[e], -exponent);
+            A[e] = val[k] * inv_delta;
             V[e] = (e % N == e / N) ? Float(1) : Float(0);
         }
     }
@@ -320,8 +339,13 @@ UIPC_DEVICE int warp_make_spd(
     if(negative == 0)
         return sweeps;
 
-        // P = V max(L, 0) V^T, or A - V min(L, 0) V^T; each pair (i <= j) by one
-        // lane, mirrored
+    // P = V max(L, 0) V^T, or A - V min(L, 0) V^T; each pair (i <= j) by one
+    // lane, mirrored
+    const bool  fast_rescale = (exponent >= -1022 && exponent <= 1023);
+    const Float rescale =
+        fast_rescale ?
+            __longlong_as_double(static_cast<long long>(1023 + exponent) << 52) :
+            Float(1);
 #pragma unroll
     for(int k = 0; k < PerLane; ++k)
     {
@@ -341,10 +365,10 @@ UIPC_DEVICE int warp_make_spd(
                                                (lambda > 0 ? lambda : Float(0));
                     p = fma(V[i + m * N] * w, V[j + m * N], p);
                 }
-                const Float value =
-                    subtract ? P[e] - scalbn(p, exponent) : scalbn(p, exponent);
-                P[e]         = value;
-                P[j + i * N] = value;
+                const Float scaled_p = fast_rescale ? (p * rescale) : scalbn(p, exponent);
+                const Float value = subtract ? P[e] - scaled_p : scaled_p;
+                P[e]              = value;
+                P[j + i * N]      = value;
             }
         }
     }

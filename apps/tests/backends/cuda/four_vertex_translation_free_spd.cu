@@ -752,3 +752,82 @@ TEST_CASE("warp_make_spd and warp translation-free PSD stay finite and PSD at ex
         REQUIRE(max_rel_err <= 1e-11 * ref_max);
     }
 }
+
+namespace
+{
+__global__ void warp_make_spd_12_direct_kernel(const Float* in, Float* out, int* sweeps_out)
+{
+    __shared__ Float A[12 * 12], A2[12 * 12], V[12 * 12], V2[12 * 12];
+    __shared__ Float rot[warp_spd_rot_size<12>];
+    __shared__ int   part[12];
+    __shared__ Float P[12 * 12];
+    const int        lane = threadIdx.x;
+    for(int e = lane; e < 144; e += 32)
+        A[e] = in[e];
+    __syncwarp();
+    const int sweeps = warp_make_spd<12>(A, A2, V, V2, rot, part, P, lane);
+    for(int e = lane; e < 144; e += 32)
+        out[e] = P[e];
+    if(lane == 0)
+        *sweeps_out = sweeps;
+}
+}  // namespace
+
+TEST_CASE("warp_make_spd handles zero, subnormal, NaN, and Inf inputs cleanly", "[cuda][spd][warp_spd]")
+{
+    constexpr int           Entries = 144;
+    DeviceAllocation<Float> in_d(Entries), out_d(Entries);
+    DeviceAllocation<int>   sweeps_d(1);
+    std::vector<Float>      in(Entries, 0.0), out(Entries, 0.0);
+    int                     sweeps = -1;
+
+    auto run_case = [&]()
+    {
+        CUDA_TOOL_CHECK(cudaMemcpy(in_d.data(), in.data(), Entries * sizeof(Float), cudaMemcpyHostToDevice));
+        warp_make_spd_12_direct_kernel<<<1, 32>>>(
+            in_d.data(), out_d.data(), sweeps_d.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        CUDA_TOOL_CHECK(cudaDeviceSynchronize());
+        CUDA_TOOL_CHECK(cudaMemcpy(out.data(), out_d.data(), Entries * sizeof(Float), cudaMemcpyDeviceToHost));
+        CUDA_TOOL_CHECK(cudaMemcpy(&sweeps, sweeps_d.data(), sizeof(int), cudaMemcpyDeviceToHost));
+    };
+
+    // 1) Zero matrix exits immediately with 0 sweeps and zero output.
+    std::fill(in.begin(), in.end(), 0.0);
+    run_case();
+    REQUIRE(sweeps == 0);
+    for(Float v : out)
+        REQUIRE(v == 0.0);
+
+    // 2) Subnormal diagonal indefinite matrix projects negative entry to 0 and keeps positive.
+    const Float sub = 1e-312;
+    std::fill(in.begin(), in.end(), 0.0);
+    in[0]          = sub;
+    in[1 + 1 * 12] = -sub;
+    in[1 + 0 * 12] = 0.25 * sub;
+    in[0 + 1 * 12] = 0.25 * sub;
+    run_case();
+    REQUIRE(sweeps > 0);
+    REQUIRE(std::isfinite(out[0]));
+    REQUIRE(out[0] > sub);
+    REQUIRE(out[1 + 1 * 12] >= 0.0);
+    REQUIRE(out[1 + 0 * 12] == out[0 + 1 * 12]);
+
+    // 3) Matrix containing NaN exits in 0 sweeps while preserving NaN.
+    std::fill(in.begin(), in.end(), 0.0);
+    in[0]          = 1.0;
+    in[5 + 3 * 12] = std::numeric_limits<Float>::quiet_NaN();
+    run_case();
+    REQUIRE(sweeps == 0);
+    REQUIRE(std::isnan(out[5 + 3 * 12]));
+    REQUIRE(std::isnan(out[3 + 5 * 12]));
+
+    // 4) Matrix containing +Inf exits in 0 sweeps while preserving +Inf and finite entries.
+    std::fill(in.begin(), in.end(), 0.0);
+    in[0]          = 2.0;
+    in[4 + 4 * 12] = std::numeric_limits<Float>::infinity();
+    run_case();
+    REQUIRE(sweeps == 0);
+    REQUIRE(out[0] == 2.0);
+    REQUIRE(std::isinf(out[4 + 4 * 12]));
+}
