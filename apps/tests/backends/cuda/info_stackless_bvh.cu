@@ -1587,6 +1587,37 @@ struct SelectiveLeafPred
     }
 };
 
+// Runs a Self query through launch_detect and its retry. queries_per_warp < 0
+// selects the per-lane reference traversal.
+std::vector<Vector2i> self_query_pairs(InfoStacklessBVH&                bvh,
+                                       cuda_tool::CBuffer2DView<IndexT> cmts,
+                                       int    queries_per_warp,
+                                       size_t initial_capacity,
+                                       bool&  retried)
+{
+    bvh.config().warp_cooperative_query = queries_per_warp >= 0;
+    bvh.config().queries_per_warp       = std::max(queries_per_warp, 0);
+    InfoStacklessBVH::QueryBuffer qbuffer;
+    qbuffer.m_pairs.release();
+    qbuffer.reserve(initial_capacity);
+    auto launch = [&]()
+    {
+        bvh.launch_detect(
+            cmts, RefitNodePred{cmts.viewer()}, SelectiveLeafPred{cmts.viewer()}, qbuffer);
+    };
+    launch();
+    int count = qbuffer.m_cpNum;
+    retried   = bvh.prepare_query_result(qbuffer, count);
+    if(retried)
+        launch();
+    bvh.config() = InfoStacklessBVH::Config{};
+
+    std::vector<Vector2i> pairs(qbuffer.size());
+    if(!pairs.empty())
+        qbuffer.view().copy_to(pairs.data());
+    return pairs;
+}
+
 // Runs an Other query through launch_query and its retry. queries_per_warp
 // < 0 selects the per-lane reference traversal.
 std::vector<Vector2i> other_query_pairs(InfoStacklessBVH&           bvh,
@@ -1729,6 +1760,39 @@ void run_warp_cooperative_query_cases()
                                                     queries_per_warp,
                                                     capacity,
                                                     retried);
+                    CHECK(retried == retried_lane);
+                    check_cp_exact(shared, per_lane);
+                }
+            }
+
+            // Brute force Self query over the same node and leaf predicates.
+            std::vector<Vector2i> expected_self;
+            for(IndexT i = 0; i < static_cast<IndexT>(tree_count); ++i)
+                for(IndexT j = i + 1; j < static_cast<IndexT>(tree_count); ++j)
+                {
+                    if(!tree_aabbs[i].intersects(tree_aabbs[j]))
+                        continue;
+                    if(tree_bids[i] == tree_bids[j]
+                       || !allow_contact(cmts, cid_count, tree_cids[i], tree_cids[j]))
+                        continue;
+                    if(((i * 7 + j * 13) % 5) == 0)
+                        expected_self.emplace_back(i, j);
+                }
+
+            for(size_t capacity : {size_t{1}, size_t{1} << 20})
+            {
+                bool retried_lane = false;
+                auto per_lane =
+                    self_query_pairs(bvh, d_cmts.view(), -1, capacity, retried_lane);
+                CAPTURE(capacity, expected_self.size());
+                CHECK(retried_lane == (expected_self.size() > capacity));
+                check_cp_exact(per_lane, expected_self);
+                for(int queries_per_warp : {0, 1, 2, 5, 32})
+                {
+                    CAPTURE(queries_per_warp);
+                    bool retried = false;
+                    auto shared  = self_query_pairs(
+                        bvh, d_cmts.view(), queries_per_warp, capacity, retried);
                     CHECK(retried == retried_lane);
                     check_cp_exact(shared, per_lane);
                 }
