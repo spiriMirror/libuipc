@@ -106,13 +106,17 @@ namespace sym::codim_ipc_contact
 
                 Float relDXNorm = std::sqrt(sq_norm);
 
-                // only need to project the inner 2x2 matrix to SPD
-                H2x2 = tan_rel_x * (f2_term_val / relDXNorm) * tan_rel_x.transpose();
-                H2x2.diagonal().array() += f1_div_rel_dx_norm_val;
+                // Analytic eigensystem of f1 * I + (f2 / ||u||) * u * u^T:
+                // eigenvalues are f1 (perp to u) and f1 + f2 * ||u|| (along u).
+                const Float lam_perp =
+                    f1_div_rel_dx_norm_val > 0.0 ? f1_div_rel_dx_norm_val : 0.0;
+                const Float lam_par_raw = f1_div_rel_dx_norm_val + f2_term_val * relDXNorm;
+                const Float lam_par = lam_par_raw > 0.0 ? lam_par_raw : 0.0;
 
-                make_spd(H2x2);
-
-                H2x2 *= mu * lambda;
+                const Float scale = mu * lambda;
+                const Float coeff = scale * ((lam_par - lam_perp) / sq_norm);
+                H2x2              = tan_rel_x * coeff * tan_rel_x.transpose();
+                H2x2.diagonal().array() += scale * lam_perp;
             }
         }
     }

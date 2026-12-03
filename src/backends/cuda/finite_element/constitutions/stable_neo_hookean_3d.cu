@@ -146,13 +146,32 @@ namespace
         if(gradient_only)
             return;
 
-        // analytically SPD-projected 9x9 energy Hessian (Stiff SNK1);
-        // scaling by the positive Vdt2 commutes with the projection
-        Matrix9x9 ddEddF;
         if constexpr(ProjectHessian)
-            SNH::ddEddF_spd(ddEddF, mu, lambda, F);
-        else
-            ddEddF = tet_diff::exact_hessian(F, mu, lambda);
+        {
+            // Analytically SPD-projected tet Hessian blocks computed directly in
+            // SVD space (avoids materializing 9x9 Q and ddEddF tensors and cuts
+            // the 10-block contraction via translation invariance).
+            SNH::project_spd_tet_hessian_blocks(
+                mu,
+                lambda,
+                Vdt2,
+                F,
+                Dm_inv,
+                [&](int i, int j, const Matrix3x3& H)
+                {
+                    const int slot  = I * HalfHessianSize + i * (7 - i) / 2 + j;
+                    const IndexT vi = tet(i);
+                    const IndexT vj = tet(j);
+                    if(vi <= vj)
+                        H3x3s(slot).write(vi, vj, H);
+                    else
+                        H3x3s(slot).write(vj, vi, H.transpose());
+                });
+            return;
+        }
+
+        // Exact unprojected Hessian path (used for backward differentiation).
+        Matrix9x9 ddEddF = tet_diff::exact_hessian(F, mu, lambda);
         ddEddF *= Vdt2;
 
         // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
@@ -377,7 +396,8 @@ class StableNeoHookean3D final : public FEM3DConstitution
         int  n = (int)info.indices().size();
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
+            constexpr int BlockSize = 128;
+            k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream()>>>(
                 mus.cview(),
                 lambdas.cview(),
                 info.energies(),

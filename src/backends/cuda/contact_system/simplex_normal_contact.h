@@ -186,14 +186,14 @@ class SimplexNormalContact : public ContactReporter
         S<const geometry::AttributeSlot<Float>> dt_attr;
         cuda_tool::DeviceVar<IndexT>            selected_count;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
         template <typename T>
         void loose_resize(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
         {
             if(size > buffer.capacity())
             {
-                buffer.reserve(size * reserve_ratio);
+                buffer.reserve(static_cast<SizeT>(size * reserve_ratio) + 64);
             }
             buffer.resize(size);
         }

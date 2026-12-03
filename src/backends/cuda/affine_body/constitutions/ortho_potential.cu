@@ -35,6 +35,7 @@
 #include <affine_body/constitutions/shape_stiffness_adjoint.h>
 #include <utils/make_spd.h>
 #include <sim_engine.h>
+#include <cuda_tool/eigen/svd.h>
 #include <utils/fixed_bank_soa_evd.h>
 
 
@@ -74,6 +75,110 @@ namespace
         shape_energies(i) = E * Vdt2;
     }
 
+    // Exact closed-form PSD-projected 9x9 Hessian of E(A) = kappa * ||A A^T - I||_F^2
+    // via 3x3 SVD A = U * diag(S) * V^T (row-major vec(A) = q[3..11]):
+    //   scale modes (u_i v_i^T):               lam = kappa * (12*s_i^2 - 4)
+    //   flip  modes (u_i v_j^T + u_j v_i^T)/s2: lam = 4*kappa * (s_i^2 + s_i*s_j + s_j^2 - 1)
+    //   twist modes (u_i v_j^T - u_j v_i^T)/s2: lam = 4*kappa * (s_i^2 - s_i*s_j + s_j^2 - 1)
+    // Valid for arbitrary (including signed/singular) singular values; needs zero
+    // shared memory and zero 9x9 EVD.
+    inline __device__ void ortho_potential_hessian_psd_svd(Matrix9x9& H9,
+                                                           Float      kappa,
+                                                           const Vector12& q,
+                                                           Float           Vdt2)
+    {
+        Matrix3x3 A;
+        A(0, 0) = q(3);
+        A(0, 1) = q(4);
+        A(0, 2) = q(5);
+        A(1, 0) = q(6);
+        A(1, 1) = q(7);
+        A(1, 2) = q(8);
+        A(2, 0) = q(9);
+        A(2, 1) = q(10);
+        A(2, 2) = q(11);
+
+        Matrix3x3 U, V;
+        Vector3   S;
+        cuda_tool::eigen::svd(A, U, S, V);
+
+        H9.setZero();
+        auto add_mode = [&](Float weight, const Float(&e)[9])
+        {
+#pragma unroll
+            for(int r = 0; r < 9; ++r)
+            {
+                const Float wr = weight * e[r];
+#pragma unroll
+                for(int c = r; c < 9; ++c)
+                    H9(r, c) = fma(wr, e[c], H9(r, c));
+            }
+        };
+
+#pragma unroll
+        for(int i = 0; i < 3; ++i)
+        {
+            const Float lam = kappa * (Float(12) * S(i) * S(i) - Float(4));
+            if(lam > Float(0))
+            {
+                Float e[9];
+#pragma unroll
+                for(int r = 0; r < 3; ++r)
+#pragma unroll
+                    for(int c = 0; c < 3; ++c)
+                        e[3 * r + c] = U(r, i) * V(c, i);
+                add_mode(lam * Vdt2, e);
+            }
+        }
+
+        constexpr int pair_i[3] = {0, 0, 1};
+        constexpr int pair_j[3] = {1, 2, 2};
+#pragma unroll
+        for(int p = 0; p < 3; ++p)
+        {
+            const int   i         = pair_i[p];
+            const int   j         = pair_j[p];
+            const Float base      = S(i) * S(i) + S(j) * S(j) - Float(1);
+            const Float cross     = S(i) * S(j);
+            const Float lam_flip  = Float(4) * kappa * (base + cross);
+            const Float lam_twist = Float(4) * kappa * (base - cross);
+            if(lam_flip > Float(0) || lam_twist > Float(0))
+            {
+                Float uv_ij[9], uv_ji[9];
+#pragma unroll
+                for(int r = 0; r < 3; ++r)
+#pragma unroll
+                    for(int c = 0; c < 3; ++c)
+                    {
+                        uv_ij[3 * r + c] = U(r, i) * V(c, j);
+                        uv_ji[3 * r + c] = U(r, j) * V(c, i);
+                    }
+                if(lam_flip > Float(0))
+                {
+                    Float e[9];
+#pragma unroll
+                    for(int k = 0; k < 9; ++k)
+                        e[k] = uv_ij[k] + uv_ji[k];
+                    add_mode(Float(0.5) * lam_flip * Vdt2, e);
+                }
+                if(lam_twist > Float(0))
+                {
+                    Float e[9];
+#pragma unroll
+                    for(int k = 0; k < 9; ++k)
+                        e[k] = uv_ij[k] - uv_ji[k];
+                    add_mode(Float(0.5) * lam_twist * Vdt2, e);
+                }
+            }
+        }
+
+#pragma unroll
+        for(int r = 0; r < 9; ++r)
+#pragma unroll
+            for(int c = r + 1; c < 9; ++c)
+                H9(c, r) = H9(r, c);
+    }
+
     template <bool GradientOnly, bool ProjectHessian = true>
     __global__ void ortho_potential_compute_gradient_hessian_kernel(
         cuda_tool::CBufferView<Vector12>   qs,
@@ -102,25 +207,19 @@ namespace
 
         if constexpr(!GradientOnly)
         {
-            // one slot of the pitch per thread of the block
-            constexpr int SharedLanePitch = 16;
-            UIPC_KERNEL_ASSERT(blockDim.x <= SharedLanePitch,
-                               "ortho potential Hessian: %d threads per block, at most %d",
-                               (int)blockDim.x,
-                               SharedLanePitch);
-            __shared__ Float shared_h[9 * 9 * SharedLanePitch];
-
-            FixedBankSoAMap<9, SharedLanePitch> H9x9(shared_h + threadIdx.x);
-            AOP::ddEddq(H9x9, kappa, q);
-
-            Matrix12x12 H              = Matrix12x12::Zero();
-            auto        H9x9_projected = H.block<9, 9>(3, 3);
+            Matrix12x12 H = Matrix12x12::Zero();
+            Matrix9x9   H9;
             if constexpr(ProjectHessian)
-                make_spd_fixed_bank_shared_upper_fma<9>(H9x9, H9x9_projected);
+            {
+                ortho_potential_hessian_psd_svd(H9, kappa, q, Vdt2);
+            }
             else
-                H9x9_projected = H9x9;
-            H9x9_projected *= Vdt2;
-            body_hessian(i) = H;
+            {
+                AOP::ddEddq(H9, kappa, q);
+                H9 *= Vdt2;
+            }
+            H.block<9, 9>(3, 3) = H9;
+            body_hessian(i)     = H;
         }
     }
 }  // namespace
@@ -140,16 +239,15 @@ void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessian
     if(gradient_only)
     {
         auto k = ortho_potential_compute_gradient_hessian_kernel<true>;
-        k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream>>>(
+        k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
     }
     else
     {
-        constexpr int BlockSize = 16;
-        auto          k         = info.project_hessian ?
-                                      ortho_potential_compute_gradient_hessian_kernel<false, true> :
-                                      ortho_potential_compute_gradient_hessian_kernel<false, false>;
-        k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
+        auto k = info.project_hessian ?
+                     ortho_potential_compute_gradient_hessian_kernel<false, true> :
+                     ortho_potential_compute_gradient_hessian_kernel<false, false>;
+        k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
     }
 }

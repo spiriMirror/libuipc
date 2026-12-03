@@ -521,7 +521,7 @@ class GlobalLinearSystem : public SimSystem
         void prepare_preconditioners();
         bool preconditioners_prepared = false;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
         std::vector<LinearSubsytemInfo> subsystem_infos;
 

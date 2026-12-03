@@ -142,7 +142,7 @@ class VertexHalfPlaneTrajectoryFilter : public TrajectoryFilter
         cuda_tool::DeviceBuffer<Vector2i> friction_PHs;
         cuda_tool::DeviceBuffer<Vector2i> recovered_PHs;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
         BufferDump dump_PHs;
 
@@ -151,7 +151,7 @@ class VertexHalfPlaneTrajectoryFilter : public TrajectoryFilter
         {
             if(size > buffer.capacity())
             {
-                buffer.reserve_discard(size * reserve_ratio);
+                buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
             }
             buffer.resize_discard(size);
         }

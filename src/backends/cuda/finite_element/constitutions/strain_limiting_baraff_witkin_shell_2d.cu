@@ -124,59 +124,153 @@ namespace
         int I = blockIdx.x * blockDim.x + threadIdx.x;
         if(I >= n)
             return;
-        Vector9  X;
-        Vector3i idx = indices(I);
-        for(int i = 0; i < 3; ++i)
-            X.segment<3>(3 * i) = xs(idx(i));
+        const Vector3i idx = indices(I);
+        const Vector3  x0  = xs(idx(0));
+        const Vector3  x1  = xs(idx(1));
+        const Vector3  x2  = xs(idx(2));
 
         const Matrix2x2& IB = IBs(I);
 
-        Float lambda      = lambdas(I);
-        Float mu          = mus(I);
-        Float strain_rate = strainRates(I);
-        Float rest_area   = rest_areas(I);
+        const Float stretchA    = lambdas(I);
+        const Float stretchB    = stretch_bs(I);
+        const Float shearS      = mus(I);
+        const Float strain_rate = strainRates(I);
+        const Float Vdt2        = rest_areas(I) * dt * dt;
 
-        Matrix<Float, 3, 2> Ds =
-            BWS::Ds3x2(X.segment<3>(0), X.segment<3>(3), X.segment<3>(6));
-        Matrix<Float, 3, 2> F = Ds * IB;
+        const Vector3 e1 = x1 - x0;
+        const Vector3 e2 = x2 - x0;
+        const Float   d0 = IB(0, 0);
+        const Float   d1 = IB(1, 0);
+        const Float   d2 = IB(0, 1);
+        const Float   d3 = IB(1, 1);
+        const Vector3 fu = d0 * e1 + d1 * e2;
+        const Vector3 fv = d2 * e1 + d3 * e2;
 
-        Vector2 anisotropic_a = Vector2(1, 0);
-        Vector2 anisotropic_b = Vector2(0, 1);
+        const Float bu[3] = {-(d0 + d1), d0, d1};
+        const Float bv[3] = {-(d2 + d3), d2, d3};
 
-        auto dFdx = BWS::dFdX(IB);
+        const Float fu_sq = fu.squaredNorm();
+        const Float fv_sq = fv.squaredNorm();
+        const Float I5u   = fu_sq > Float(1e-12) ? fu_sq : Float(1e-12);
+        const Float I5v   = fv_sq > Float(1e-12) ? fv_sq : Float(1e-12);
+        const Float sqrtU = sqrt(I5u);
+        const Float sqrtV = sqrt(I5v);
+        const Float invU  = Float(1) / sqrtU;
+        const Float invV  = Float(1) / sqrtV;
+        const Float I6    = fu.dot(fv);
 
-        // Membrane element weight is the triangle AREA (not volume): the
-        // stiffness attributes carry their own thickness conventions
-        // (stretch uses full thickness 2r; shear is thickness-independent).
-        Float V = rest_area;
+        Float ucoeff = Float(1) - invU;
+        if(I5u > Float(1))
+            ucoeff += Float(1.5) * strain_rate * (sqrtU + invU - Float(2));
+        Float vcoeff = Float(1) - invV;
+        if(I5v > Float(1))
+            vcoeff += Float(1.5) * strain_rate * (sqrtV + invV - Float(2));
 
-        Float Vdt2 = V * dt * dt;
+        const Float shear2I6 = Float(2) * shearS * I6;
+        const Vector3 dEdF_u = Vdt2 * (Float(2) * stretchA * ucoeff * fu + shear2I6 * fv);
+        const Vector3 dEdF_v = Vdt2 * (Float(2) * stretchB * vcoeff * fv + shear2I6 * fu);
 
-        Matrix<Float, 3, 2> dEdF;
-        BWS::dEdF(dEdF, F, anisotropic_a, anisotropic_b, lambda, stretch_bs(I), mu, strain_rate);
-
-        auto VecdEdF = BWS::flatten(dEdF);
-
-        Vector9 G = dFdx.transpose() * VecdEdF;
-
-        G *= Vdt2;
         DoubletVectorAssembler DVA{G3s};
-        DVA.segment<StencilSize>(I * StencilSize).write(idx, G);
+#pragma unroll
+        for(int a = 0; a < 3; ++a)
+            DVA(I * StencilSize + a).write(idx(a), bu[a] * dEdF_u + bv[a] * dEdF_v);
 
         if(gradient_only)
             return;
 
-        Matrix6x6 ddEddF;
         if constexpr(ProjectHessian)
-            BWS::ddEddF(ddEddF, F, anisotropic_a, anisotropic_b, lambda, stretch_bs(I), mu, strain_rate);
-        else
-            ddEddF = shell_diff::bw_exact_stress_hessian(
-                F, Vector4{lambda, mu, stretch_bs(I), strain_rate});
+        {
+            // Exploit the Kronecker structure dF/dX = [bu; bv] (x) I3 and the
+            // rank-structured 3x3 blocks of ddEddF to avoid materializing
+            // Matrix<6,9>, four Matrix6x6s, and Matrix9x9.
+            const Float c0 = (sqrtU > Float(1)) ?
+                                 ((sqrtU - Float(1))
+                                  * (Float(3) * sqrtU * strain_rate
+                                     - Float(3) * strain_rate + Float(2)))
+                                     * invU :
+                                 Float(0);
+            const Float c1 = (sqrtV > Float(1)) ?
+                                 ((sqrtV - Float(1))
+                                  * (Float(3) * sqrtV * strain_rate
+                                     - Float(3) * strain_rate + Float(2)))
+                                     * invV :
+                                 Float(0);
 
+            const Float uCoeff =
+                (sqrtU > Float(1)) ?
+                    (Float(3) * I5u * strain_rate - Float(3) * strain_rate + Float(2)) * invU :
+                    Float(2);
+            const Float vCoeff =
+                (sqrtV > Float(1)) ?
+                    (Float(3) * I5v * strain_rate - Float(3) * strain_rate + Float(2)) * invV :
+                    Float(2);
+
+            const Vector3 fu_hat = fu.normalized();
+            const Vector3 fv_hat = fv.normalized();
+
+            const Float signI6 = (I6 >= Float(0)) ? Float(1) : Float(-1);
+            const Float I2     = fu_sq + fv_sq;
+            const Float lambda0 =
+                Float(0.5) * (I2 + sqrt(I2 * I2 + Float(12) * I6 * I6));
+            Vector3 q0u = I6 * fu + lambda0 * fv;
+            Vector3 q0v = I6 * fv + lambda0 * fu;
+            const Float inv_q = Float(1) / sqrt(q0u.squaredNorm() + q0v.squaredNorm());
+            q0u *= inv_q;
+            q0v *= inv_q;
+
+            const Vector3 tv       = Float(0.5) * (q0u + signI6 * q0v);
+            const Float   normTq   = Float(2) * tv.squaredNorm();
+            const Float   sh_scale = Float(2) * Vdt2 * shearS;
+            const Float   alpha    = fabs(I6) * sh_scale;
+            const Float   beta     = lambda0 * sh_scale;
+            const Float   gamma    = alpha / normTq;
+
+            const Matrix3x3 ttT = tv * tv.transpose();
+            const Float     stA = Vdt2 * stretchA;
+            const Float     stB = Vdt2 * stretchB;
+
+            Matrix3x3 A00 = (stA * uCoeff) * (fu_hat * fu_hat.transpose())
+                            - gamma * ttT + beta * (q0u * q0u.transpose());
+            A00.diagonal().array() += stA * c0 + Float(0.5) * alpha;
+
+            Matrix3x3 A11 = (stB * vCoeff) * (fv_hat * fv_hat.transpose())
+                            - gamma * ttT + beta * (q0v * q0v.transpose());
+            A11.diagonal().array() += stB * c1 + Float(0.5) * alpha;
+
+            Matrix3x3 A01 = -(signI6 * gamma) * ttT + beta * (q0u * q0v.transpose());
+            A01.diagonal().array() += Float(0.5) * signI6 * alpha;
+
+            const Matrix3x3 A01T = A01.transpose();
+
+            SizeT slot = I * half_hessian_size;
+#pragma unroll
+            for(int a = 0; a < 3; ++a)
+            {
+#pragma unroll
+                for(int b = a; b < 3; ++b)
+                {
+                    const Matrix3x3 Hab =
+                        (bu[a] * bu[b]) * A00 + (bv[a] * bv[b]) * A11
+                        + (bu[a] * bv[b]) * A01 + (bv[a] * bu[b]) * A01T;
+                    const IndexT va = idx(a);
+                    const IndexT vb = idx(b);
+                    if(va <= vb)
+                        H3x3s(slot++).write(va, vb, Hab);
+                    else
+                        H3x3s(slot++).write(vb, va, Hab.transpose());
+                }
+            }
+            return;
+        }
+
+        Matrix<Float, 3, 2> F;
+        F.col(0)         = fu;
+        F.col(1)         = fv;
+        auto      dFdx   = BWS::dFdX(IB);
+        Matrix6x6 ddEddF = shell_diff::bw_exact_stress_hessian(
+            F, Vector4{stretchA, shearS, stretchB, strain_rate});
         ddEddF *= Vdt2;
-
-        Matrix9x9 H = dFdx.transpose() * ddEddF * dFdx;
-
+        Matrix9x9              H = dFdx.transpose() * ddEddF * dFdx;
         TripletMatrixAssembler TMA{H3x3s};
         TMA.half_block<StencilSize>(I * half_hessian_size).write(idx, H);
     }
@@ -310,7 +404,7 @@ class StrainLimitingBaraffWitkinShell2D final : public Codim2DConstitution
         int  n = (int)info.indices().size();
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
+            k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 mus.cview(),
                 lambdas.cview(),
                 stretch_bs.cview(),
@@ -335,7 +429,8 @@ class StrainLimitingBaraffWitkinShell2D final : public Codim2DConstitution
         int n = (int)info.indices().size();
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
+            constexpr int BlockSize = 64;
+            k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream()>>>(
                 mus.cview(),
                 lambdas.cview(),
                 stretch_bs.cview(),

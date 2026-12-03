@@ -131,7 +131,7 @@ class GlobalActiveSetManager final : public SimSystem
         void loose_resize(cuda_tool::DeviceBuffer<U>& buf, size_t new_size)
         {
             if(buf.capacity() < new_size)
-                buf.reserve_discard(new_size * m_reserve_ratio);
+                buf.reserve_discard(static_cast<size_t>(new_size * m_reserve_ratio) + 64);
             buf.resize_discard(new_size);
         }
 

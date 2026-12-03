@@ -202,4 +202,390 @@ UIPC_GENERIC void dihedral_angle_hessian(const Eigen::Matrix<T, 3, 1>& v0,
 {
     detail::dihedral_angle_hessian(v0, v1, v2, v3, Hess);
 }
+
+// Fused dihedral angle, gradient, and Hessian combination written directly into
+// a caller-provided 12x12 workspace H (e.g. FixedBankSoAMap in shared memory):
+//   H = w_gg * (dtheta * dtheta^T) + w_h * d2theta
+// Avoids recomputing edge vectors/normals, avoids 6 separate compute_m_hat
+// normalizations (using exact orthogonal cross products), and avoids stack
+// allocation of 20 temporary 3x3 matrices and a 12x12 ddthetaddx matrix.
+template <typename T, typename Hessian, typename ScalarDerivFn>
+UIPC_GENERIC void dihedral_angle_fused_energy_derivatives(
+    const Eigen::Matrix<T, 3, 1>& v2,  // input: V0
+    const Eigen::Matrix<T, 3, 1>& v0,  // input: V1
+    const Eigen::Matrix<T, 3, 1>& v1,  // input: V2
+    const Eigen::Matrix<T, 3, 1>& v3,  // input: V3
+    Eigen::Matrix<T, 12, 1>&      G,
+    Hessian&                      H,
+    ScalarDerivFn&&               scalar_derivs)
+{
+    using V3 = Eigen::Matrix<T, 3, 1>;
+    using M3 = Eigen::Matrix<T, 3, 3>;
+
+    const V3 e0 = v1 - v0;
+    const V3 e1 = v2 - v0;
+    const V3 e2 = v3 - v0;
+    const V3 e3 = v2 - v1;
+    const V3 e4 = v3 - v1;
+
+    const T ne0    = e0.norm();
+    const T ne1    = e1.norm();
+    const T ne2    = e2.norm();
+    const T ne3    = e3.norm();
+    const T ne4    = e4.norm();
+    const T inv_e0 = T(1) / ne0;
+    const T inv_e1 = T(1) / ne1;
+    const T inv_e2 = T(1) / ne2;
+    const T inv_e3 = T(1) / ne3;
+    const T inv_e4 = T(1) / ne4;
+
+    const V3 n1     = e0.cross(e1);
+    const V3 n2     = e2.cross(e0);
+    const T  n1norm = n1.norm();
+    const T  n2norm = n2.norm();
+    const T  inv_n1 = T(1) / n1norm;
+    const T  inv_n2 = T(1) / n2norm;
+    const V3 n1h    = n1 * inv_n1;
+    const V3 n2h    = n2 * inv_n2;
+
+    T theta = std::acos(std::max(T(-1), std::min(T(1), n1h.dot(n2h))));
+    if(n2h.cross(n1h).dot(-e0) < T(0))
+        theta = -theta;
+
+    T dEdtheta;
+    T ddEddtheta;
+    scalar_derivs(theta, dEdtheta, ddEddtheta);
+
+    const T e0_e1 = e0.dot(e1);
+    const T e0_e2 = e0.dot(e2);
+    const T e0_e3 = e0.dot(e3);
+    const T e0_e4 = e0.dot(e4);
+
+    const T  inv_h01 = ne0 * inv_n1;
+    const T  inv_h02 = ne0 * inv_n2;
+    const V3 g0      = -inv_h01 * n1h;
+    const V3 g1 = (-e0_e3 * inv_e0 * inv_n1) * n1h + (-e0_e4 * inv_e0 * inv_n2) * n2h;
+    const V3 g2 = (e0_e1 * inv_e0 * inv_n1) * n1h + (e0_e2 * inv_e0 * inv_n2) * n2h;
+    const V3 g3 = -inv_h02 * n2h;
+
+    G.template segment<3>(0) = dEdtheta * g0;
+    G.template segment<3>(3) = dEdtheta * g1;
+    G.template segment<3>(6) = dEdtheta * g2;
+    G.template segment<3>(9) = dEdtheta * g3;
+
+    const V3 m1  = n1h.cross(e1) * inv_e1;
+    const V3 m2  = e2.cross(n2h) * inv_e2;
+    const V3 m3  = e3.cross(n1h) * inv_e3;
+    const V3 m4  = n2h.cross(e4) * inv_e4;
+    const V3 m01 = e0.cross(n1h) * inv_e0;
+    const V3 m02 = n2h.cross(e0) * inv_e0;
+
+    const T c1 = e0_e1 * inv_e0 * inv_e1;
+    const T c2 = e0_e2 * inv_e0 * inv_e2;
+    const T c3 = -e0_e3 * inv_e0 * inv_e3;
+    const T c4 = -e0_e4 * inv_e0 * inv_e4;
+
+    const T inv_h1    = ne1 * inv_n1;
+    const T inv_h2    = ne2 * inv_n2;
+    const T inv_h3    = ne3 * inv_n1;
+    const T inv_h4    = ne4 * inv_n2;
+    const T inv_e0_sq = inv_e0 * inv_e0;
+
+    auto write_sym_diag = [&](int bi, const M3& B)
+    {
+        const int base = 3 * bi;
+#pragma unroll
+        for(int r = 0; r < 3; ++r)
+#pragma unroll
+            for(int c = 0; c < 3; ++c)
+                H(base + r, base + c) = B(r, c);
+    };
+
+    auto write_sym_pair = [&](int bi, int bj, const M3& B_ij)
+    {
+        const int rbase = 3 * bi;
+        const int cbase = 3 * bj;
+#pragma unroll
+        for(int r = 0; r < 3; ++r)
+#pragma unroll
+            for(int c = 0; c < 3; ++c)
+            {
+                const T val             = B_ij(r, c);
+                H(rbase + r, cbase + c) = val;
+                H(cbase + c, rbase + r) = val;
+            }
+    };
+
+    // Block (0, 0)
+    {
+        const V3 u00 = (dEdtheta * inv_h01 * inv_h01) * m01;
+        const M3 B00 = (ddEddtheta * g0) * g0.transpose()
+                       - (n1h * u00.transpose() + u00 * n1h.transpose());
+        write_sym_diag(0, B00);
+    }
+
+    // Block (1, 0) and (0, 1)
+    {
+        const V3 u10 = (dEdtheta * c3 * inv_h3 * inv_h01) * m01;
+        const V3 v10 = (dEdtheta * inv_h01 * inv_h3) * m3;
+        const M3 B10 = (ddEddtheta * g1) * g0.transpose()
+                       + u10 * n1h.transpose() - n1h * v10.transpose();
+        write_sym_pair(1, 0, B10);
+    }
+
+    // Block (2, 0) and (0, 2)
+    {
+        const V3 u20 = (dEdtheta * c1 * inv_h1 * inv_h01) * m01;
+        const V3 v20 = (dEdtheta * inv_h01 * inv_h1) * m1;
+        const M3 B20 = (ddEddtheta * g2) * g0.transpose()
+                       + u20 * n1h.transpose() - n1h * v20.transpose();
+        write_sym_pair(2, 0, B20);
+    }
+
+    // Block (3, 0) and (0, 3): ddthetaddx(3,0) == 0
+    {
+        const M3 B30 = (ddEddtheta * g3) * g0.transpose();
+        write_sym_pair(3, 0, B30);
+    }
+
+    // Block (1, 1)
+    {
+        const V3 u11_1 = (dEdtheta * c3 * inv_h3 * inv_h3) * m3;
+        const V3 w11_1 = u11_1 - (dEdtheta * inv_e0_sq) * m01;
+        const V3 u11_2 = (dEdtheta * c4 * inv_h4 * inv_h4) * m4;
+        const V3 w11_2 = u11_2 - (dEdtheta * inv_e0_sq) * m02;
+        const M3 B11   = (ddEddtheta * g1) * g1.transpose()
+                       + u11_1 * n1h.transpose() + n1h * w11_1.transpose()
+                       + u11_2 * n2h.transpose() + n2h * w11_2.transpose();
+        write_sym_diag(1, B11);
+    }
+
+    // Block (1, 2) and (2, 1)
+    {
+        const V3 u12_1 = (dEdtheta * c3 * inv_h3 * inv_h1) * m1;
+        const V3 w12_1 =
+            (dEdtheta * c1 * inv_h1 * inv_h3) * m3 + (dEdtheta * inv_e0_sq) * m01;
+        const V3 u12_2 = (dEdtheta * c4 * inv_h4 * inv_h2) * m2;
+        const V3 w12_2 =
+            (dEdtheta * c2 * inv_h2 * inv_h4) * m4 + (dEdtheta * inv_e0_sq) * m02;
+        const M3 B12 = (ddEddtheta * g1) * g2.transpose()
+                       + u12_1 * n1h.transpose() + n1h * w12_1.transpose()
+                       + u12_2 * n2h.transpose() + n2h * w12_2.transpose();
+        write_sym_pair(1, 2, B12);
+    }
+
+    // Block (1, 3) and (3, 1)
+    {
+        const V3 u13 = (dEdtheta * c4 * inv_h4 * inv_h02) * m02;
+        const V3 v13 = (dEdtheta * inv_h02 * inv_h4) * m4;
+        const M3 B13 = (ddEddtheta * g1) * g3.transpose()
+                       + u13 * n2h.transpose() - n2h * v13.transpose();
+        write_sym_pair(1, 3, B13);
+    }
+
+    // Block (2, 2)
+    {
+        const V3 u22_1 = (dEdtheta * c1 * inv_h1 * inv_h1) * m1;
+        const V3 w22_1 = u22_1 - (dEdtheta * inv_e0_sq) * m01;
+        const V3 u22_2 = (dEdtheta * c2 * inv_h2 * inv_h2) * m2;
+        const V3 w22_2 = u22_2 - (dEdtheta * inv_e0_sq) * m02;
+        const M3 B22   = (ddEddtheta * g2) * g2.transpose()
+                       + u22_1 * n1h.transpose() + n1h * w22_1.transpose()
+                       + u22_2 * n2h.transpose() + n2h * w22_2.transpose();
+        write_sym_diag(2, B22);
+    }
+
+    // Block (2, 3) and (3, 2)
+    {
+        const V3 u23 = (dEdtheta * c2 * inv_h2 * inv_h02) * m02;
+        const V3 v23 = (dEdtheta * inv_h02 * inv_h2) * m2;
+        const M3 B23 = (ddEddtheta * g2) * g3.transpose()
+                       + u23 * n2h.transpose() - n2h * v23.transpose();
+        write_sym_pair(2, 3, B23);
+    }
+
+    // Block (3, 3)
+    {
+        const V3 u33 = (dEdtheta * inv_h02 * inv_h02) * m02;
+        const M3 B33 = (ddEddtheta * g3) * g3.transpose()
+                       - (n2h * u33.transpose() + u33 * n2h.transpose());
+        write_sym_diag(3, B33);
+    }
+}
+
+// Same fused dihedral derivative computation, emitting the 10 upper 3x3 blocks
+// via callbacks (diag_fn(u, B_uu), offdiag_fn(u, v, B_uv)) so callers can
+// accumulate directly into a compact 9x9 translation-free shared workspace.
+template <typename T, typename ScalarDerivFn, typename DiagFn, typename OffDiagFn>
+UIPC_GENERIC void dihedral_angle_fused_energy_blocks(const Eigen::Matrix<T, 3, 1>& v2,  // input: V0
+                                                     const Eigen::Matrix<T, 3, 1>& v0,  // input: V1
+                                                     const Eigen::Matrix<T, 3, 1>& v1,  // input: V2
+                                                     const Eigen::Matrix<T, 3, 1>& v3,  // input: V3
+                                                     Eigen::Matrix<T, 12, 1>& G,
+                                                     ScalarDerivFn&& scalar_derivs,
+                                                     DiagFn&&    emit_diag,
+                                                     OffDiagFn&& emit_offdiag)
+{
+    using V3 = Eigen::Matrix<T, 3, 1>;
+    using M3 = Eigen::Matrix<T, 3, 3>;
+
+    const V3 e0 = v1 - v0;
+    const V3 e1 = v2 - v0;
+    const V3 e2 = v3 - v0;
+    const V3 e3 = v2 - v1;
+    const V3 e4 = v3 - v1;
+
+    const T ne0    = e0.norm();
+    const T ne1    = e1.norm();
+    const T ne2    = e2.norm();
+    const T ne3    = e3.norm();
+    const T ne4    = e4.norm();
+    const T inv_e0 = T(1) / ne0;
+    const T inv_e1 = T(1) / ne1;
+    const T inv_e2 = T(1) / ne2;
+    const T inv_e3 = T(1) / ne3;
+    const T inv_e4 = T(1) / ne4;
+
+    const V3 n1     = e0.cross(e1);
+    const V3 n2     = e2.cross(e0);
+    const T  n1norm = n1.norm();
+    const T  n2norm = n2.norm();
+    const T  inv_n1 = T(1) / n1norm;
+    const T  inv_n2 = T(1) / n2norm;
+    const V3 n1h    = n1 * inv_n1;
+    const V3 n2h    = n2 * inv_n2;
+
+    T theta = std::acos(std::max(T(-1), std::min(T(1), n1h.dot(n2h))));
+    if(n2h.cross(n1h).dot(-e0) < T(0))
+        theta = -theta;
+
+    T dEdtheta;
+    T ddEddtheta;
+    scalar_derivs(theta, dEdtheta, ddEddtheta);
+
+    const T e0_e1 = e0.dot(e1);
+    const T e0_e2 = e0.dot(e2);
+    const T e0_e3 = e0.dot(e3);
+    const T e0_e4 = e0.dot(e4);
+
+    const T  inv_h01 = ne0 * inv_n1;
+    const T  inv_h02 = ne0 * inv_n2;
+    const V3 g0      = -inv_h01 * n1h;
+    const V3 g1 = (-e0_e3 * inv_e0 * inv_n1) * n1h + (-e0_e4 * inv_e0 * inv_n2) * n2h;
+    const V3 g2 = (e0_e1 * inv_e0 * inv_n1) * n1h + (e0_e2 * inv_e0 * inv_n2) * n2h;
+    const V3 g3 = -inv_h02 * n2h;
+
+    G.template segment<3>(0) = dEdtheta * g0;
+    G.template segment<3>(3) = dEdtheta * g1;
+    G.template segment<3>(6) = dEdtheta * g2;
+    G.template segment<3>(9) = dEdtheta * g3;
+
+    const V3 m1  = n1h.cross(e1) * inv_e1;
+    const V3 m2  = e2.cross(n2h) * inv_e2;
+    const V3 m3  = e3.cross(n1h) * inv_e3;
+    const V3 m4  = n2h.cross(e4) * inv_e4;
+    const V3 m01 = e0.cross(n1h) * inv_e0;
+    const V3 m02 = n2h.cross(e0) * inv_e0;
+
+    const T c1 = e0_e1 * inv_e0 * inv_e1;
+    const T c2 = e0_e2 * inv_e0 * inv_e2;
+    const T c3 = -e0_e3 * inv_e0 * inv_e3;
+    const T c4 = -e0_e4 * inv_e0 * inv_e4;
+
+    const T inv_h1    = ne1 * inv_n1;
+    const T inv_h2    = ne2 * inv_n2;
+    const T inv_h3    = ne3 * inv_n1;
+    const T inv_h4    = ne4 * inv_n2;
+    const T inv_e0_sq = inv_e0 * inv_e0;
+
+    // Block (0, 0)
+    {
+        const V3 u00 = (dEdtheta * inv_h01 * inv_h01) * m01;
+        emit_diag(0,
+                  (ddEddtheta * g0) * g0.transpose()
+                      - (n1h * u00.transpose() + u00 * n1h.transpose()));
+    }
+    // Block (1, 0)
+    {
+        const V3 u10 = (dEdtheta * c3 * inv_h3 * inv_h01) * m01;
+        const V3 v10 = (dEdtheta * inv_h01 * inv_h3) * m3;
+        emit_offdiag(1,
+                     0,
+                     (ddEddtheta * g1) * g0.transpose() + u10 * n1h.transpose()
+                         - n1h * v10.transpose());
+    }
+    // Block (2, 0)
+    {
+        const V3 u20 = (dEdtheta * c1 * inv_h1 * inv_h01) * m01;
+        const V3 v20 = (dEdtheta * inv_h01 * inv_h1) * m1;
+        emit_offdiag(2,
+                     0,
+                     (ddEddtheta * g2) * g0.transpose() + u20 * n1h.transpose()
+                         - n1h * v20.transpose());
+    }
+    // Block (3, 0)
+    emit_offdiag(3, 0, (ddEddtheta * g3) * g0.transpose());
+
+    // Block (1, 1)
+    {
+        const V3 u11_1 = (dEdtheta * c3 * inv_h3 * inv_h3) * m3;
+        const V3 w11_1 = u11_1 - (dEdtheta * inv_e0_sq) * m01;
+        const V3 u11_2 = (dEdtheta * c4 * inv_h4 * inv_h4) * m4;
+        const V3 w11_2 = u11_2 - (dEdtheta * inv_e0_sq) * m02;
+        emit_diag(1,
+                  (ddEddtheta * g1) * g1.transpose() + u11_1 * n1h.transpose()
+                      + n1h * w11_1.transpose() + u11_2 * n2h.transpose()
+                      + n2h * w11_2.transpose());
+    }
+    // Block (1, 2)
+    {
+        const V3 u12_1 = (dEdtheta * c3 * inv_h3 * inv_h1) * m1;
+        const V3 w12_1 =
+            (dEdtheta * c1 * inv_h1 * inv_h3) * m3 + (dEdtheta * inv_e0_sq) * m01;
+        const V3 u12_2 = (dEdtheta * c4 * inv_h4 * inv_h2) * m2;
+        const V3 w12_2 =
+            (dEdtheta * c2 * inv_h2 * inv_h4) * m4 + (dEdtheta * inv_e0_sq) * m02;
+        emit_offdiag(1,
+                     2,
+                     (ddEddtheta * g1) * g2.transpose()
+                         + u12_1 * n1h.transpose() + n1h * w12_1.transpose()
+                         + u12_2 * n2h.transpose() + n2h * w12_2.transpose());
+    }
+    // Block (1, 3)
+    {
+        const V3 u13 = (dEdtheta * c4 * inv_h4 * inv_h02) * m02;
+        const V3 v13 = (dEdtheta * inv_h02 * inv_h4) * m4;
+        emit_offdiag(1,
+                     3,
+                     (ddEddtheta * g1) * g3.transpose() + u13 * n2h.transpose()
+                         - n2h * v13.transpose());
+    }
+    // Block (2, 2)
+    {
+        const V3 u22_1 = (dEdtheta * c1 * inv_h1 * inv_h1) * m1;
+        const V3 w22_1 = u22_1 - (dEdtheta * inv_e0_sq) * m01;
+        const V3 u22_2 = (dEdtheta * c2 * inv_h2 * inv_h2) * m2;
+        const V3 w22_2 = u22_2 - (dEdtheta * inv_e0_sq) * m02;
+        emit_diag(2,
+                  (ddEddtheta * g2) * g2.transpose() + u22_1 * n1h.transpose()
+                      + n1h * w22_1.transpose() + u22_2 * n2h.transpose()
+                      + n2h * w22_2.transpose());
+    }
+    // Block (2, 3)
+    {
+        const V3 u23 = (dEdtheta * c2 * inv_h2 * inv_h02) * m02;
+        const V3 v23 = (dEdtheta * inv_h02 * inv_h2) * m2;
+        emit_offdiag(2,
+                     3,
+                     (ddEddtheta * g2) * g3.transpose() + u23 * n2h.transpose()
+                         - n2h * v23.transpose());
+    }
+    // Block (3, 3)
+    {
+        const V3 u33 = (dEdtheta * inv_h02 * inv_h02) * m02;
+        emit_diag(3,
+                  (ddEddtheta * g3) * g3.transpose()
+                      - (n2h * u33.transpose() + u33 * n2h.transpose()));
+    }
+}
 }  // namespace uipc::backend::cuda

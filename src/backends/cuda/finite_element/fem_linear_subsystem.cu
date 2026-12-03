@@ -554,7 +554,8 @@ void FEMLinearSubsystem::Impl::prelaunch_assembly(GlobalLinearSystem::PrelaunchI
     }
 
     if(prelaunched_hessians.triplet_capacity() < prelaunched_hessian_count)
-        prelaunched_hessians.reserve_triplets_discard(prelaunched_hessian_count * reserve_ratio);
+        prelaunched_hessians.reserve_triplets_discard(
+            static_cast<SizeT>(prelaunched_hessian_count * reserve_ratio) + 64);
     prelaunched_hessians.resize_triplets_discard(prelaunched_hessian_count);
     prelaunched_hessians.reshape(vertex_count, vertex_count);
 
@@ -1184,7 +1185,7 @@ void FEMLinearSubsystem::Impl::loose_resize_entries(cuda_tool::DeviceDoubletVect
 {
     if(size > v.doublet_capacity())
     {
-        v.reserve_doublets_discard(size * reserve_ratio);
+        v.reserve_doublets_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
     }
     v.resize_doublets_discard(size);
 }

@@ -222,7 +222,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
 
         SimSystemSlot<GlobalVertexManager> global_vertex_manager;
 
-        Float reserve_ratio = 1.1;
+        Float reserve_ratio = 1.5;
 
 
         /***********************************************************************
@@ -285,7 +285,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
         {
             if(size > buffer.capacity())
             {
-                buffer.reserve_discard(size * reserve_ratio);
+                buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
             }
             buffer.resize_discard(size);
         }

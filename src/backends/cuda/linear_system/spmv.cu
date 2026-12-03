@@ -409,11 +409,24 @@ namespace
         }
     }
 
+    inline int cached_spmv_sm_count()
+    {
+        static int sm_count = []()
+        {
+            int device = 0, count = 1;
+            CUDA_TOOL_CHECK(cudaGetDevice(&device));
+            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(&count, cudaDevAttrMultiProcessorCount, device));
+            return std::max(count, 1);
+        }();
+        return sm_count;
+    }
+
     // UnitScale: the caller passes a == 1 (the fused PCG always does). The
     // kernel then skips every multiplication by a (13 of the about 55 FP64
     // instructions of an off-diagonal triplet; GB20x runs FP64 at 1:64 and
-    // this kernel is FP64-bound). Multiplying by 1 is exact, so the results
-    // are bitwise those of the general kernel with a == 1.
+    // this kernel is FP64-bound). Uses a warp-stride loop capped to a compact
+    // full-occupancy grid (eliminating tens of thousands of empty capacity
+    // blocks per PCG iteration) and reduces d_dot per block instead of per warp.
     template <bool Pipelined, bool UnitScale>
     __global__ void Spmv_rbk_sym_spmv_dot_kernel(Float a,
                                                  cuda_tool::CBCOOMatrixView<Float, 3> A,
@@ -426,8 +439,8 @@ namespace
                                                  Float*        next_dot,
                                                  const IndexT* converged)
     {
-        auto global_thread_id   = blockDim.x * blockIdx.x + threadIdx.x;
-        auto thread_id_in_block = threadIdx.x;
+        const int global_thread_id   = blockDim.x * blockIdx.x + threadIdx.x;
+        const int thread_id_in_block = threadIdx.x;
 
         // count lives on device: a graph capturing this kernel then stays
         // valid when the matrix nnz changes within the reserved capacity
@@ -448,103 +461,86 @@ namespace
                 *next_dot = Float{0};
         }
 
-        constexpr int warp_size = 32;
+        constexpr int warp_size       = 32;
+        constexpr int block_dim       = RbkSymSpmvDotBlockDim;
+        constexpr int warps_per_block = block_dim / warp_size;
+        constexpr int N               = 3;
+        using T                       = Float;
 
-        // The grid covers the capacity, which can be several times the live
-        // count. A warp wholly past the count writes nothing, so it leaves
-        // here (warp-uniform) instead of running the FP64 warp reductions.
-        if((int)(global_thread_id & ~(warp_size - 1u)) >= triplet_count)
+        // Block-uniform early exit when this block's first warp is already past
+        // the live triplet count.
+        if(static_cast<int>(blockIdx.x) * block_dim >= triplet_count)
             return;
-        constexpr int block_dim = RbkSymSpmvDotBlockDim;
-        constexpr int N         = 3;
-        using T                 = Float;
 
-        using WarpReduceInt   = cub::WarpReduce<int, warp_size>;
-        using WarpReduceFloat = cub::WarpReduce<Float, warp_size>;
+        using BlockReduceFloat = cub::BlockReduce<Float, block_dim>;
+        __shared__ typename BlockReduceFloat::TempStorage block_reduce_storage;
 
-        auto warp_id = thread_id_in_block / warp_size;
-        auto lane_id = thread_id_in_block & (warp_size - 1);
+        const int warp_id = thread_id_in_block / warp_size;
+        const int lane_id = thread_id_in_block & (warp_size - 1);
+        const int warp_global = static_cast<int>(blockIdx.x) * warps_per_block + warp_id;
+        const int total_warps = static_cast<int>(gridDim.x) * warps_per_block;
+        const int warp_stride = total_warps * warp_size;
 
-        __shared__ union
-        {
-            typename WarpReduceInt::TempStorage temp_storage_int[block_dim / warp_size];
-            typename WarpReduceFloat::TempStorage temp_storage_float[block_dim / warp_size];
-        };
-
-        int     prev_i = -1;
-        int     i      = -1;
-        Flags   flags;
-        Vector3 vec;
-        vec.setZero();
-        Float dot_local = 0;
-
-        flags.is_cross_warp = 0;
-        flags.is_valid      = 0;
-        flags.is_head       = 0;
-
-        // raw triplet arrays: the view's A(i) accessor bounds-checks against
-        // the count baked at capture time, while the device-side count may be
-        // larger (matrix grew within capacity) — read through the pointers
         const int*       rows = A.row_indices().data();
         const int*       cols = A.col_indices().data();
         const Matrix3x3* vals = A.values().data();
-        if(global_thread_id < triplet_count)
+
+        Float dot_acc = Float{0};
+        for(int base = warp_global * warp_size; base < triplet_count; base += warp_stride)
         {
-            if(global_thread_id > 0)
-                prev_i = rows[global_thread_id - 1];
+            const int gid      = base + lane_id;
+            int       i        = -1;
+            Vector3   vec      = Vector3::Zero();
+            int       is_head  = 0;
+            int       is_valid = 0;
 
-            i      = rows[global_thread_id];
-            auto j = cols[global_thread_id];
-
-            Eigen::Vector<T, N> x_j = x.segment<N>(j * N).as_eigen();
-            vec                     = vals[global_thread_id] * x_j;
-
-            flags.is_valid = 1;
-
-            // One dot path for diagonal and off-diagonal blocks, so a warp
-            // holding both issues it once: x_i is x_j on the diagonal, and
-            // the factor (1 or 2, times a) is exact, so every lane gets the
-            // bits of its former branch (x_j.dot(vec) times a, or
-            // 2 * a * x_i.dot(vec)).
-            Eigen::Vector<T, N> x_i = x.segment<N>(i * N).as_eigen();
-            if constexpr(UnitScale)
-                dot_local = (i == j ? T{1} : T{2}) * x_i.dot(vec);
-            else
-                dot_local = (i == j ? a : T{2} * a) * x_i.dot(vec);
-
-            if(i != j)
+            if(gid < triplet_count)
             {
-                Vector3 vec_;
+                const int prev_i = gid > 0 ? rows[gid - 1] : -1;
+                i                = rows[gid];
+                const int j      = cols[gid];
+
+                const Matrix3x3           M   = vals[gid];
+                const Eigen::Vector<T, N> x_j = x.segment<N>(j * N).as_eigen();
+                const Eigen::Vector<T, N> x_i = x.segment<N>(i * N).as_eigen();
+                vec                           = M * x_j;
+                is_valid                      = 1;
+
+                if(i != j)
+                {
+                    Vector3 vec_;
+                    if constexpr(UnitScale)
+                        vec_ = M.transpose() * x_i;
+                    else
+                        vec_ = a * (M.transpose() * x_i);
+                    y.segment<N>(j * N).atomic_add(vec_);
+                }
+
                 if constexpr(UnitScale)
-                    vec_ = vals[global_thread_id].transpose() * x_i;
+                    dot_acc += (i == j ? T{1} : T{2}) * x_i.dot(vec);
                 else
-                    vec_ = a * vals[global_thread_id].transpose() * x_i;
-                y.segment<N>(j * N).atomic_add(vec_);
+                    dot_acc += (i == j ? a : T{2} * a) * x_i.dot(vec);
+
+                is_head = (lane_id == 0) ? 1 : b2i(prev_i != i);
             }
 
-            if(lane_id == 0)
-                flags.is_head = 1;
-            else
-                flags.is_head = b2i(prev_i != i);
+            const cuda_tool::WarpHeadSegments segments =
+                cuda_tool::warp_head_segments(is_head, lane_id);
+            spmv_segmented_sum(vec, segments, lane_id);
+
+            if(is_head && is_valid)
+            {
+                auto seg_y = y.segment<N>(i * N);
+                if constexpr(UnitScale)
+                    seg_y.atomic_add(vec);
+                else
+                    seg_y.atomic_add((a * vec).eval());
+            }
         }
 
-        const cuda_tool::WarpHeadSegments segments =
-            cuda_tool::warp_head_segments(flags.is_head, lane_id);
-        spmv_segmented_sum(vec, segments, lane_id);
-
-        if(flags.is_head && flags.is_valid)
-        {
-            auto seg_y = y.segment<N>(i * N);
-            if constexpr(UnitScale)
-                seg_y.atomic_add(vec);
-            else
-                seg_y.atomic_add((a * vec).eval());
-        }
-
-        dot_local = WarpReduceFloat(temp_storage_float[warp_id]).Sum(dot_local);
-
-        if(lane_id == 0 && dot_local != Float{0})
-            atomicAdd(d_dot.data(), dot_local);
+        const Float block_dot = BlockReduceFloat(block_reduce_storage).Sum(dot_acc);
+        if(thread_id_in_block == 0 && block_dot != Float{0})
+            atomicAdd(d_dot.data(), block_dot);
     }
 }  // namespace
 
@@ -662,11 +658,10 @@ void Spmv::rbk_sym_spmv_dot(Float                                a,
 
     cudaMemsetAsync(d_dot.data(), 0, sizeof(Float), stream);
 
-    // grid covers the reserved capacity: blocks beyond the current
-    // (device-side) count exit through the is_valid guard with zero work,
-    // so the launch shape need not change when the count does
     constexpr int block_dim = RbkSymSpmvDotBlockDim;
-    int block_count = (int)((triplet_capacity + block_dim - 1) / block_dim);
+    const int cap_blocks = (int)((triplet_capacity + block_dim - 1) / block_dim);
+    const int max_blocks  = cached_spmv_sm_count() * 4;
+    const int block_count = std::min(cap_blocks, max_blocks);
 
     if(block_count > 0)
     {
@@ -692,7 +687,9 @@ void Spmv::rbk_sym_spmv_dot_pipelined(Float                                a,
                                       cudaStream_t stream)
 {
     constexpr int block_dim = RbkSymSpmvDotBlockDim;
-    int block_count = (int)((triplet_capacity + block_dim - 1) / block_dim);
+    const int cap_blocks = (int)((triplet_capacity + block_dim - 1) / block_dim);
+    const int max_blocks  = cached_spmv_sm_count() * 4;
+    int       block_count = std::min(cap_blocks, max_blocks);
 
     // Keep the clear contract valid for an empty-capacity matrix as well.
     if(block_count == 0 && next_y.size() != 0)

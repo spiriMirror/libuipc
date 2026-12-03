@@ -34,6 +34,7 @@
 #include <sim_engine.h>
 #include <numbers>
 #include <utils/fixed_bank_soa_evd.h>
+#include <utils/four_vertex_translation_free_spd.h>
 #include <utils/matrix_assembler.h>
 #include <kernel_cout.h>
 
@@ -267,28 +268,56 @@ namespace
         }
         else
         {
-            constexpr int    SharedLanePitch = 16;
-            __shared__ Float shared_h[12 * 12 * SharedLanePitch];
-
-            Vector12                             G12;
-            FixedBankSoAMap<12, SharedLanePitch> H12x12(shared_h + threadIdx.x);
-            DSB::d2Edx2(G12, H12x12, x0, x1, x2, x3, L0, h_bar, theta_bar, kappa);
-
-            G12 *= Vdt2;
-            DoubletVectorAssembler DVA{G3s};
-            DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
-
-            H12x12 *= Vdt2;
-            Vector12               eigen_values;
-            TripletMatrixAssembler TMA{H3x3s};
+            constexpr int SharedLanePitch = 32;
             if constexpr(ProjectHessian)
             {
-                selfadjoint_evd_fixed_bank_shared<12>(H12x12, eigen_values);
-                TMA.half_block<StencilSize>(I * HalfHessianSize)
-                    .write_psd_from_eigendecomposition(stencil, H12x12, eigen_values);
+                // 9x9 translation-free shared workspace (20.7 KB for B=32 ->
+                // 4 full warps/SM on sm_120 instead of 2 warps/SM at 36.8 KB).
+                __shared__ Float shared_h[9 * 9 * SharedLanePitch];
+                FixedBankSoAMap<9, SharedLanePitch> H9x9(shared_h + threadIdx.x);
+                zero_lower_9d(H9x9);
+
+                Vector12 G12;
+                dihedral_angle_fused_energy_blocks(
+                    x0,
+                    x1,
+                    x2,
+                    x3,
+                    G12,
+                    [&](Float theta, Float& dEdtheta, Float& ddEddtheta)
+                    {
+                        DSB::dEdtheta(dEdtheta, kappa, theta, theta_bar, L0, h_bar);
+                        DSB::ddEddtheta(ddEddtheta, kappa, theta, theta_bar, L0, h_bar);
+                        dEdtheta *= Vdt2;
+                        ddEddtheta *= Vdt2;
+                    },
+                    [&](int u, const Matrix3x3& B)
+                    { accumulate_four_vertex_diag_block_to_9d(H9x9, u, B); },
+                    [&](int u, int v, const Matrix3x3& B) {
+                        accumulate_four_vertex_offdiag_block_to_9d(H9x9, u, v, B);
+                    });
+
+                DoubletVectorAssembler DVA{G3s};
+                DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
+
+                Vector9 eigen_values;
+                selfadjoint_evd_fixed_bank_shared<9>(H9x9, eigen_values);
+                write_four_vertex_psd_from_9d_evd(
+                    H3x3s, I * HalfHessianSize, stencil, H9x9, eigen_values);
             }
             else
+            {
+                __shared__ Float shared_h[12 * 12 * SharedLanePitch];
+                Vector12         G12;
+                FixedBankSoAMap<12, SharedLanePitch> H12x12(shared_h + threadIdx.x);
+                DSB::d2Edx2_scaled(G12, H12x12, x0, x1, x2, x3, L0, h_bar, theta_bar, kappa, Vdt2);
+
+                DoubletVectorAssembler DVA{G3s};
+                DVA.segment<StencilSize>(I * StencilSize).write(stencil, G12);
+
+                TripletMatrixAssembler TMA{H3x3s};
                 TMA.half_block<StencilSize>(I * HalfHessianSize).write_expression(stencil, H12x12);
+            }
         }
     }
 }  // namespace
@@ -321,7 +350,7 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
             info.project_hessian ?
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, true> :
                 DiscreteShellBending_do_compute_gradient_hessian_kernel<false, false>;
-        constexpr int BlockSize = 16;
+        constexpr int BlockSize = 32;
         k<<<(n + BlockSize - 1) / BlockSize, BlockSize, 0, info.stream>>>(
             info.stencils,
             info.stiffnesses,
@@ -528,7 +557,7 @@ class DiscreteShellBending final : public FiniteElementExtraConstitution
         int  n = (int)info.energies().size();
         if(n > 0)
         {
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
+            k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 stencils.view(),
                 bending_stiffnesses.view(),
                 theta_bars.view(),

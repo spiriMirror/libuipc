@@ -10,154 +10,294 @@ import numpy as np
 # only export SceneGUI
 __all__ = ['SceneGUI']
 
+_EYE4 = np.eye(4, dtype=np.float64)
+
+
 class _SceneGUIMerge:
-    def __init__(self, scene:Scene):
+    def __init__(self, scene: Scene):
         self.scene = scene
         self.scene_io = SceneIO(scene)
-        self.trimesh:ps.SurfaceMesh = None
-        self.linemesh:ps.CurveNetwork = None
-        self.pointcloud:ps.PointCloud = None
-    
-    def register(self)->tuple[ps.SurfaceMesh, ps.CurveNetwork, ps.PointCloud]:
-        trimesh = self.scene_io.simplicial_surface(2)
-        linemesh = self.scene_io.simplicial_surface(1)
-        pointcloud = self.scene_io.simplicial_surface(0)
-        
-        if(trimesh.vertices().size() != 0):
-            self.trimesh = ps.register_surface_mesh('trimesh', trimesh.positions().view().reshape(-1,3), trimesh.triangles().topo().view().reshape(-1,3))
-        if(linemesh.vertices().size() != 0):
-            self.linemesh = ps.register_curve_network('linemesh', linemesh.positions().view().reshape(-1,3), linemesh.edges().topo().view().reshape(-1,2))
-            thickness = linemesh.vertices().find(builtin.thickness)
-            if thickness is not None:
-                self.linemesh.set_radius(thickness.view()[0], relative=False)
-        if(pointcloud.vertices().size() != 0):
-            self.pointcloud = ps.register_point_cloud('pointcloud', pointcloud.positions().view().reshape(-1,3))
-            thickness = pointcloud.vertices().find(builtin.thickness)
-            if thickness is not None:
-                thickness = thickness.view()
-                self.pointcloud.add_scalar_quantity('thickness', thickness)
-                self.pointcloud.set_point_radius_quantity('thickness', False)
-        
+        self.trimesh: ps.SurfaceMesh = None
+        self.linemesh: ps.CurveNetwork = None
+        self.pointcloud: ps.PointCloud = None
+        self._edge_width: float | None = None
+        self._tri_cache = core.SceneSurfaceCache(scene, 2)
+        self._line_cache = core.SceneSurfaceCache(scene, 1)
+        self._point_cache = core.SceneSurfaceCache(scene, 0)
+
+    def _sync_trimesh(self, force_register: bool = False) -> None:
+        if force_register:
+            self._tri_cache.invalidate()
+        status = self._tri_cache.update()
+        update_status = core.SceneSurfaceCache.UpdateStatus
+        if status == update_status.TopologyRebuilt:
+            edge_width = self._edge_width
+            if (
+                edge_width is None
+                and self.trimesh is not None
+                and hasattr(self.trimesh, 'get_edge_width')
+            ):
+                edge_width = self.trimesh.get_edge_width()
+            pos = self._tri_cache.positions().reshape(-1, 3)
+            if pos.shape[0] != 0:
+                surf = self._tri_cache.surface()
+                self.trimesh = ps.register_surface_mesh(
+                    'trimesh', pos, surf.triangles().topo().view().reshape(-1, 3)
+                )
+                if edge_width is not None:
+                    self.trimesh.set_edge_width(edge_width)
+            elif self.trimesh is not None:
+                ps.remove_surface_mesh('trimesh', error_if_absent=False)
+                self.trimesh = None
+        elif status == update_status.PositionsUpdated and self.trimesh is not None:
+            self.trimesh.update_vertex_positions(
+                self._tri_cache.positions().reshape(-1, 3)
+            )
+
+    def _sync_linemesh(self, force_register: bool = False) -> None:
+        if force_register:
+            self._line_cache.invalidate()
+        status = self._line_cache.update()
+        update_status = core.SceneSurfaceCache.UpdateStatus
+        if status == update_status.TopologyRebuilt:
+            pos = self._line_cache.positions().reshape(-1, 3)
+            if pos.shape[0] != 0:
+                surf = self._line_cache.surface()
+                self.linemesh = ps.register_curve_network(
+                    'linemesh', pos, surf.edges().topo().view().reshape(-1, 2)
+                )
+                thickness = surf.vertices().find(builtin.thickness)
+                if thickness is not None:
+                    self.linemesh.set_radius(thickness.view()[0], relative=False)
+            elif self.linemesh is not None:
+                ps.remove_curve_network('linemesh', error_if_absent=False)
+                self.linemesh = None
+        elif status == update_status.PositionsUpdated and self.linemesh is not None:
+            self.linemesh.update_node_positions(
+                self._line_cache.positions().reshape(-1, 3)
+            )
+
+    def _sync_pointcloud(self, force_register: bool = False) -> None:
+        if force_register:
+            self._point_cache.invalidate()
+        status = self._point_cache.update()
+        update_status = core.SceneSurfaceCache.UpdateStatus
+        if status == update_status.TopologyRebuilt:
+            pos = self._point_cache.positions().reshape(-1, 3)
+            if pos.shape[0] != 0:
+                surf = self._point_cache.surface()
+                self.pointcloud = ps.register_point_cloud('pointcloud', pos)
+                thickness = surf.vertices().find(builtin.thickness)
+                if thickness is not None:
+                    self.pointcloud.add_scalar_quantity('thickness', thickness.view())
+                    self.pointcloud.set_point_radius_quantity('thickness', False)
+            elif self.pointcloud is not None:
+                ps.remove_point_cloud('pointcloud', error_if_absent=False)
+                self.pointcloud = None
+        elif status == update_status.PositionsUpdated and self.pointcloud is not None:
+            self.pointcloud.update_point_positions(
+                self._point_cache.positions().reshape(-1, 3)
+            )
+
+    def register(self) -> tuple[ps.SurfaceMesh, ps.CurveNetwork, ps.PointCloud]:
+        self._sync_trimesh(force_register=True)
+        self._sync_linemesh(force_register=True)
+        self._sync_pointcloud(force_register=True)
         return self.trimesh, self.linemesh, self.pointcloud
-    
+
     def update(self):
-        if self.trimesh is not None:
-            trimesh = self.scene_io.simplicial_surface(2)
-            self.trimesh.update_vertex_positions(trimesh.positions().view().reshape(-1,3))
-        if self.linemesh is not None:
-            linemesh = self.scene_io.simplicial_surface(1)
-            self.linemesh.update_node_positions(linemesh.positions().view().reshape(-1,3))
-        if self.pointcloud is not None:
-            pointcloud = self.scene_io.simplicial_surface(0)
-            self.pointcloud.update_point_positions(pointcloud.positions().view().reshape(-1,3))
-    
-    def set_edge_width(self, width:float):
+        self._sync_trimesh()
+        self._sync_linemesh()
+        self._sync_pointcloud()
+
+    def set_edge_width(self, width: float):
+        self._edge_width = width
         if self.trimesh is not None:
             self.trimesh.set_edge_width(width)
 
+
 class _SceneGUISplit:
-    def __init__(self, scene:Scene):
+    def __init__(self, scene: Scene):
         self.scene_visitor = SceneVisitor(scene)
-        self.tetmeshes:  dict[int,tuple[SimplicialComplexSlot,ps.VolumeMesh]] = {}
-        self.trimeshes:  dict[int,tuple[SimplicialComplexSlot,ps.SurfaceMesh]] = {}
-        self.linemeshes: dict[int,tuple[SimplicialComplexSlot,ps.CurveNetwork]] = {}
-        self.pointclouds:dict[int,tuple[SimplicialComplexSlot,ps.PointCloud]] = {}
-        pass
-    
-    def register(self)->None:
+        self.tetmeshes: dict[int, tuple[SimplicialComplexSlot, ps.VolumeMesh]] = {}
+        self.trimeshes: dict[int, tuple[SimplicialComplexSlot, ps.SurfaceMesh]] = {}
+        self.linemeshes: dict[int, tuple[SimplicialComplexSlot, ps.CurveNetwork]] = {}
+        self.pointclouds: dict[int, tuple[SimplicialComplexSlot, ps.PointCloud]] = {}
+        self._topo_sig: dict[int, tuple[int, int, int, int]] = {}
+        self._edge_width: float | None = None
+
+    @staticmethod
+    def _geo_sig(geo: SimplicialComplex) -> tuple[int, int, int, int]:
+        dim = geo.dim()
+        n_cells = (
+            geo.tetrahedra().size()
+            if dim == 3
+            else (
+                geo.triangles().size()
+                if dim == 2
+                else (geo.edges().size() if dim == 1 else geo.vertices().size())
+            )
+        )
+        return (dim, geo.instances().size(), geo.vertices().size(), n_cells)
+
+    @staticmethod
+    def _transformed_positions(geo: SimplicialComplex) -> np.ndarray:
+        pos = geo.positions().view().reshape(-1, 3)
+        n_inst = geo.instances().size()
+        if n_inst == 0:
+            return np.empty((0, 3), dtype=pos.dtype)
+        transforms = geo.transforms().view().reshape(n_inst, 4, 4)
+        if n_inst == 1:
+            t = transforms[0]
+            if np.array_equal(t, _EYE4):
+                return pos
+            return pos @ t[:3, :3].T + t[:3, 3]
+        return (
+            np.einsum('nij,vj->nvi', transforms[:, :3, :3], pos)
+            + transforms[:, None, :3, 3]
+        ).reshape(-1, 3)
+
+    def register(self) -> None:
         for geo_slot in self.scene_visitor.geometries():
             if isinstance(geo_slot, SimplicialComplexSlot):
-                geo:SimplicialComplex = geo_slot.geometry()
-                if geo.dim() == 3:
-                    self._register_tetmesh(geo_slot)
-                elif geo.dim() == 2:
-                    self._register_trimesh(geo_slot)
-                elif geo.dim() == 1:
-                    self._register_linemesh(geo_slot)
-                elif geo.dim() == 0:
-                    self._register_pointcloud(geo_slot)
-        pass
-    
-    def _register_tetmesh(self, geo_slot:SimplicialComplexSlot):
+                self._register_slot(geo_slot)
+
+    def _register_slot(self, geo_slot: SimplicialComplexSlot) -> None:
+        geo: SimplicialComplex = geo_slot.geometry()
+        if geo.dim() == 3:
+            self._register_tetmesh(geo_slot)
+        elif geo.dim() == 2:
+            self._register_trimesh(geo_slot)
+        elif geo.dim() == 1:
+            self._register_linemesh(geo_slot)
+        elif geo.dim() == 0:
+            self._register_pointcloud(geo_slot)
+
+    def _register_tetmesh(self, geo_slot: SimplicialComplexSlot):
         id = geo_slot.id()
         geo = geo_slot.geometry()
         is_surf = geo.tetrahedra().find(builtin.is_surf)
         if is_surf is not None:
+            sig = self._geo_sig(geo)
             geo = self.process_instance(geo)
-            ps_volume_mesh = ps.register_volume_mesh(f'{id}',
-                geo.positions().view().reshape(-1,3),
-                geo.tetrahedra().topo().view().reshape(-1,4))
+            ps_volume_mesh = ps.register_volume_mesh(
+                f'{id}',
+                geo.positions().view().reshape(-1, 3),
+                geo.tetrahedra().topo().view().reshape(-1, 4),
+            )
+            if self._edge_width is not None:
+                ps_volume_mesh.set_edge_width(self._edge_width)
             self.tetmeshes[id] = (geo_slot, ps_volume_mesh)
-    
-    def _register_trimesh(self, geo_slot:SimplicialComplexSlot):
+            self._topo_sig[id] = sig
+
+    def _register_trimesh(self, geo_slot: SimplicialComplexSlot):
         id = geo_slot.id()
         geo = geo_slot.geometry()
         is_surf = geo.triangles().find(builtin.is_surf)
         if is_surf is not None:
+            sig = self._geo_sig(geo)
             geo = self.process_instance(geo)
-            ps_trimesh = ps.register_surface_mesh(f'{id}',
-                geo.positions().view().reshape(-1,3),
-                geo.triangles().topo().view().reshape(-1,3))
-            self.trimeshes[id] =(geo_slot, ps_trimesh)
-    
-    def _register_linemesh(self, geo_slot:SimplicialComplexSlot):
+            ps_trimesh = ps.register_surface_mesh(
+                f'{id}',
+                geo.positions().view().reshape(-1, 3),
+                geo.triangles().topo().view().reshape(-1, 3),
+            )
+            if self._edge_width is not None:
+                ps_trimesh.set_edge_width(self._edge_width)
+            self.trimeshes[id] = (geo_slot, ps_trimesh)
+            self._topo_sig[id] = sig
+
+    def _register_linemesh(self, geo_slot: SimplicialComplexSlot):
         id = geo_slot.id()
         geo = geo_slot.geometry()
         is_surf = geo.edges().find(builtin.is_surf)
         if is_surf is not None:
+            sig = self._geo_sig(geo)
             geo = self.process_instance(geo)
             ps_curve_network = ps.register_curve_network(
                 f'{id}',
-                geo.positions().view().reshape(-1,3),
-                geo.edges().topo().view().reshape(-1,2))
+                geo.positions().view().reshape(-1, 3),
+                geo.edges().topo().view().reshape(-1, 2),
+            )
             thickness = geo.vertices().find(builtin.thickness)
             if thickness is not None and geo.vertices().size() > 0:
                 ps_curve_network.set_radius(thickness.view()[0], relative=False)
-            
             self.linemeshes[id] = (geo_slot, ps_curve_network)
-    
-    def _register_pointcloud(self, geo_slot:SimplicialComplexSlot):
+            self._topo_sig[id] = sig
+
+    def _register_pointcloud(self, geo_slot: SimplicialComplexSlot):
         id = geo_slot.id()
         geo = geo_slot.geometry()
         is_surf = geo.vertices().find(builtin.is_surf)
         if is_surf is not None:
+            sig = self._geo_sig(geo)
             geo = self.process_instance(geo)
-            ps_ponit_cloud = ps.register_point_cloud(
-                f'{id}',
-                geo.positions().view().reshape(-1,3))
+            ps_point_cloud = ps.register_point_cloud(
+                f'{id}', geo.positions().view().reshape(-1, 3)
+            )
             thickness = geo.vertices().find(builtin.thickness)
             if thickness is not None:
-                ps_ponit_cloud.add_scalar_quantity('thickness', thickness.view())
-                ps_ponit_cloud.set_point_radius_quantity('thickness', False)
-            self.pointclouds[id] = (geo_slot, ps_ponit_cloud)
-    
-    def process_instance(self, geo:SimplicialComplex):
+                ps_point_cloud.add_scalar_quantity('thickness', thickness.view())
+                ps_point_cloud.set_point_radius_quantity('thickness', False)
+            self.pointclouds[id] = (geo_slot, ps_point_cloud)
+            self._topo_sig[id] = sig
+
+    def process_instance(self, geo: SimplicialComplex):
         if geo.instances().size() >= 1:
-            split_geos:list[SimplicialComplex] = apply_transform(geo)
+            split_geos: list[SimplicialComplex] = apply_transform(geo)
             return merge(split_geos)
         else:
             return geo
-    
+
     def update(self):
-        for id, (geo_slot, ps_mesh) in self.tetmeshes.items():
+        current_slots: dict[int, SimplicialComplexSlot] = {}
+        for geo_slot in self.scene_visitor.geometries():
+            if isinstance(geo_slot, SimplicialComplexSlot):
+                current_slots[geo_slot.id()] = geo_slot
+
+        for store, remover in (
+            (self.tetmeshes, ps.remove_volume_mesh),
+            (self.trimeshes, ps.remove_surface_mesh),
+            (self.linemeshes, ps.remove_curve_network),
+            (self.pointclouds, ps.remove_point_cloud),
+        ):
+            for gid in list(store.keys()):
+                if gid not in current_slots:
+                    remover(f'{gid}', error_if_absent=False)
+                    del store[gid]
+                    self._topo_sig.pop(gid, None)
+
+        for gid, geo_slot in current_slots.items():
+            if gid not in self._topo_sig:
+                self._register_slot(geo_slot)
+
+        for gid, (geo_slot, ps_mesh) in list(self.tetmeshes.items()):
             geo = geo_slot.geometry()
-            geo = self.process_instance(geo)
-            ps_mesh.update_vertex_positions(geo.positions().view().reshape(-1,3))
-        for id, (geo_slot, ps_mesh) in self.trimeshes.items():
+            if self._geo_sig(geo) != self._topo_sig.get(gid):
+                self._register_tetmesh(geo_slot)
+            else:
+                ps_mesh.update_vertex_positions(self._transformed_positions(geo))
+        for gid, (geo_slot, ps_mesh) in list(self.trimeshes.items()):
             geo = geo_slot.geometry()
-            geo = self.process_instance(geo)
-            ps_mesh.update_vertex_positions(geo.positions().view().reshape(-1,3))
-        for id, (geo_slot, ps_mesh) in self.linemeshes.items():
+            if self._geo_sig(geo) != self._topo_sig.get(gid):
+                self._register_trimesh(geo_slot)
+            else:
+                ps_mesh.update_vertex_positions(self._transformed_positions(geo))
+        for gid, (geo_slot, ps_mesh) in list(self.linemeshes.items()):
             geo = geo_slot.geometry()
-            geo = self.process_instance(geo)
-            ps_mesh.update_node_positions(geo.positions().view().reshape(-1,3))
-        for id, (geo_slot, ps_mesh) in self.pointclouds.items():
+            if self._geo_sig(geo) != self._topo_sig.get(gid):
+                self._register_linemesh(geo_slot)
+            else:
+                ps_mesh.update_node_positions(self._transformed_positions(geo))
+        for gid, (geo_slot, ps_mesh) in list(self.pointclouds.items()):
             geo = geo_slot.geometry()
-            geo = self.process_instance(geo)
-            ps_mesh.update_point_positions(geo.positions().view().reshape(-1,3))
-        pass
-    
+            if self._geo_sig(geo) != self._topo_sig.get(gid):
+                self._register_pointcloud(geo_slot)
+            else:
+                ps_mesh.update_point_positions(self._transformed_positions(geo))
+
     def set_edge_width(self, width):
+        self._edge_width = width
         for id, (geo_slot, ps_mesh) in self.tetmeshes.items():
             ps_mesh.set_edge_width(width)
         for id, (geo_slot, ps_mesh) in self.trimeshes.items():

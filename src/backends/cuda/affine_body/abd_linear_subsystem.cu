@@ -66,7 +66,7 @@ namespace
     void loose_resize(cuda_tool::DeviceBuffer<T>& buffer, SizeT size, Float reserve_ratio)
     {
         if(buffer.capacity() < size)
-            buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio));
+            buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
         buffer.resize_discard(size);
     }
 
@@ -481,11 +481,15 @@ namespace
         }
     }
 
-    // One CUDA block owns one ordered body pair. Its sixteen warps each
-    // reduce one 3x3 block of the corresponding 12x12 body-pair matrix.
-    // Same-body lower blocks are retained long enough to update the complete
-    // diagonal Hessian, but only the ten upper blocks enter the global
-    // triplet stream, matching the legacy ge2sym contract.
+    // One 512-thread CUDA block (16 warps, one warp per 3x3 block) owns one
+    // ordered body pair. Keeping block_index warp-uniform avoids all intra-warp
+    // branch divergence in ABDJacobi::JT_H_J_block and preserves 32-way
+    // parallelism on high-degree straggler pairs. Warp 0 cooperatively stages
+    // each 32-contact tile into bank-conflict-free SoA shared memory once
+    // (16x fewer global loads), and same-body blocks skip the 6 redundant
+    // lower-triangle warps and mirror their upper-triangle sums into diag_hessian.
+    constexpr int ABDDyTopoAggregateBlockDim = 16 * 32;
+
     __global__ void abd_linear_subsystem_aggregate_dytopo_body_pairs_kernel(
         cuda_tool::CTripletMatrixView<Float, 3, 3> dytopo_effect_hessian,
         cuda_tool::TripletMatrixView<Float, 3>     dst,
@@ -505,7 +509,7 @@ namespace
         constexpr int warp_size = 32;
 
         const int pair_index  = blockIdx.x;
-        const int block_index = threadIdx.x / warp_size;
+        const int block_index = threadIdx.x >> 5;
         const int lane_index  = threadIdx.x & (warp_size - 1);
         if(pair_index >= pair_count || block_index >= 16)
             return;
@@ -513,86 +517,248 @@ namespace
         const auto pair_key  = unique_body_pair_keys(pair_index);
         const auto left      = body_pair_left(pair_key, body_pair_col_bits);
         const auto right     = body_pair_right(pair_key, body_pair_col_bits);
-        const auto block_i   = block_index / 4;
-        const auto block_j   = block_index % 4;
+        const int  block_i   = block_index >> 2;
+        const int  block_j   = block_index & 3;
         const bool same_body = left == right;
         const bool has_fixed = is_fixed(left) || is_fixed(right);
 
-        Matrix3x3 sum = Matrix3x3::Zero();
+        __shared__ Float s_H[9][warp_size];
+        __shared__ Float s_x[3][warp_size];
+        __shared__ Float s_y[3][warp_size];
+        __shared__ int   s_sym[warp_size];
+
+        Matrix3x3  sum         = Matrix3x3::Zero();
+        const bool active_warp = !(same_body && block_i > block_j);
         if(!has_fixed)
         {
             const int pair_offset = body_pair_offsets(pair_index);
             const int pair_size   = body_pair_counts(pair_index);
-            for(int k = lane_index; k < pair_size; k += warp_size)
+            for(int base = 0; base < pair_size; base += warp_size)
             {
-                const auto receiver_index = sorted_receiver_indices(pair_offset + k);
-                const auto& [g_i, g_j, H3x3] = dytopo_effect_hessian(receiver_index);
+                const int tile_n = min(warp_size, pair_size - base);
+                if(block_index == 0 && lane_index < tile_n)
+                {
+                    const auto receiver_index =
+                        sorted_receiver_indices(pair_offset + base + lane_index);
+                    const auto& [g_i, g_j, H3x3] = dytopo_effect_hessian(receiver_index);
 
-                const auto i      = g_i - vertex_offset;
-                const auto j      = g_j - vertex_offset;
-                const auto body_i = v2b(i);
-                const auto body_j = v2b(j);
-                Matrix3x3  block;
+                    const auto    i      = g_i - vertex_offset;
+                    const auto    j      = g_j - vertex_offset;
+                    const auto    body_i = v2b(i);
+                    const auto    body_j = v2b(j);
+                    const Vector3 xi     = Js(i).x_bar();
+                    const Vector3 xj     = Js(j).x_bar();
 
-                if(body_i < body_j)
-                {
-                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j);
+                    if(body_i > body_j)
+                    {
+                        s_x[0][lane_index] = xj(0);
+                        s_x[1][lane_index] = xj(1);
+                        s_x[2][lane_index] = xj(2);
+                        s_y[0][lane_index] = xi(0);
+                        s_y[1][lane_index] = xi(1);
+                        s_y[2][lane_index] = xi(2);
+#pragma unroll
+                        for(int r = 0; r < 3; ++r)
+#pragma unroll
+                            for(int c = 0; c < 3; ++c)
+                                s_H[r * 3 + c][lane_index] = H3x3(c, r);
+                        s_sym[lane_index] = 0;
+                    }
+                    else
+                    {
+                        s_x[0][lane_index] = xi(0);
+                        s_x[1][lane_index] = xi(1);
+                        s_x[2][lane_index] = xi(2);
+                        s_y[0][lane_index] = xj(0);
+                        s_y[1][lane_index] = xj(1);
+                        s_y[2][lane_index] = xj(2);
+#pragma unroll
+                        for(int r = 0; r < 3; ++r)
+#pragma unroll
+                            for(int c = 0; c < 3; ++c)
+                                s_H[r * 3 + c][lane_index] = H3x3(r, c);
+                        s_sym[lane_index] = (body_i == body_j && i != j) ? 1 : 0;
+                    }
                 }
-                else if(body_i > body_j)
+                __syncthreads();
+
+                if(active_warp && lane_index < tile_n)
                 {
-                    block = ABDJacobi::JT_H_J_block(
-                        Js(j).T(), H3x3.transpose(), Js(i), block_i, block_j);
+                    const int sym = s_sym[lane_index];
+                    if(block_i == 0 && block_j == 0)
+                    {
+#pragma unroll
+                        for(int r = 0; r < 3; ++r)
+#pragma unroll
+                            for(int c = 0; c < 3; ++c)
+                            {
+                                Float h = s_H[r * 3 + c][lane_index];
+                                if(sym)
+                                    h += s_H[c * 3 + r][lane_index];
+                                sum(r, c) += h;
+                            }
+                    }
+                    else if(block_i == 0)
+                    {
+                        const int   j0  = block_j - 1;
+                        const Float y0  = s_y[0][lane_index];
+                        const Float y1  = s_y[1][lane_index];
+                        const Float y2  = s_y[2][lane_index];
+                        const Float hc0 = s_H[0 * 3 + j0][lane_index];
+                        const Float hc1 = s_H[1 * 3 + j0][lane_index];
+                        const Float hc2 = s_H[2 * 3 + j0][lane_index];
+                        sum(0, 0)       = fma(hc0, y0, sum(0, 0));
+                        sum(0, 1)       = fma(hc0, y1, sum(0, 1));
+                        sum(0, 2)       = fma(hc0, y2, sum(0, 2));
+                        sum(1, 0)       = fma(hc1, y0, sum(1, 0));
+                        sum(1, 1)       = fma(hc1, y1, sum(1, 1));
+                        sum(1, 2)       = fma(hc1, y2, sum(1, 2));
+                        sum(2, 0)       = fma(hc2, y0, sum(2, 0));
+                        sum(2, 1)       = fma(hc2, y1, sum(2, 1));
+                        sum(2, 2)       = fma(hc2, y2, sum(2, 2));
+                        if(sym)
+                        {
+                            const Float x0  = s_x[0][lane_index];
+                            const Float x1  = s_x[1][lane_index];
+                            const Float x2  = s_x[2][lane_index];
+                            const Float hr0 = s_H[j0 * 3 + 0][lane_index];
+                            const Float hr1 = s_H[j0 * 3 + 1][lane_index];
+                            const Float hr2 = s_H[j0 * 3 + 2][lane_index];
+                            sum(0, 0)       = fma(hr0, x0, sum(0, 0));
+                            sum(0, 1)       = fma(hr0, x1, sum(0, 1));
+                            sum(0, 2)       = fma(hr0, x2, sum(0, 2));
+                            sum(1, 0)       = fma(hr1, x0, sum(1, 0));
+                            sum(1, 1)       = fma(hr1, x1, sum(1, 1));
+                            sum(1, 2)       = fma(hr1, x2, sum(1, 2));
+                            sum(2, 0)       = fma(hr2, x0, sum(2, 0));
+                            sum(2, 1)       = fma(hr2, x1, sum(2, 1));
+                            sum(2, 2)       = fma(hr2, x2, sum(2, 2));
+                        }
+                    }
+                    else if(block_j == 0)
+                    {
+                        const int   i0  = block_i - 1;
+                        const Float x0  = s_x[0][lane_index];
+                        const Float x1  = s_x[1][lane_index];
+                        const Float x2  = s_x[2][lane_index];
+                        const Float hr0 = s_H[i0 * 3 + 0][lane_index];
+                        const Float hr1 = s_H[i0 * 3 + 1][lane_index];
+                        const Float hr2 = s_H[i0 * 3 + 2][lane_index];
+                        sum(0, 0)       = fma(x0, hr0, sum(0, 0));
+                        sum(0, 1)       = fma(x0, hr1, sum(0, 1));
+                        sum(0, 2)       = fma(x0, hr2, sum(0, 2));
+                        sum(1, 0)       = fma(x1, hr0, sum(1, 0));
+                        sum(1, 1)       = fma(x1, hr1, sum(1, 1));
+                        sum(1, 2)       = fma(x1, hr2, sum(1, 2));
+                        sum(2, 0)       = fma(x2, hr0, sum(2, 0));
+                        sum(2, 1)       = fma(x2, hr1, sum(2, 1));
+                        sum(2, 2)       = fma(x2, hr2, sum(2, 2));
+                        if(sym)
+                        {
+                            const Float y0  = s_y[0][lane_index];
+                            const Float y1  = s_y[1][lane_index];
+                            const Float y2  = s_y[2][lane_index];
+                            const Float hc0 = s_H[0 * 3 + i0][lane_index];
+                            const Float hc1 = s_H[1 * 3 + i0][lane_index];
+                            const Float hc2 = s_H[2 * 3 + i0][lane_index];
+                            sum(0, 0)       = fma(y0, hc0, sum(0, 0));
+                            sum(0, 1)       = fma(y0, hc1, sum(0, 1));
+                            sum(0, 2)       = fma(y0, hc2, sum(0, 2));
+                            sum(1, 0)       = fma(y1, hc0, sum(1, 0));
+                            sum(1, 1)       = fma(y1, hc1, sum(1, 1));
+                            sum(1, 2)       = fma(y1, hc2, sum(1, 2));
+                            sum(2, 0)       = fma(y2, hc0, sum(2, 0));
+                            sum(2, 1)       = fma(y2, hc1, sum(2, 1));
+                            sum(2, 2)       = fma(y2, hc2, sum(2, 2));
+                        }
+                    }
+                    else
+                    {
+                        const int   i0   = block_i - 1;
+                        const int   j0   = block_j - 1;
+                        const Float x0   = s_x[0][lane_index];
+                        const Float x1   = s_x[1][lane_index];
+                        const Float x2   = s_x[2][lane_index];
+                        const Float y0   = s_y[0][lane_index];
+                        const Float y1   = s_y[1][lane_index];
+                        const Float y2   = s_y[2][lane_index];
+                        const Float h_ij = s_H[i0 * 3 + j0][lane_index];
+                        const Float hx0  = h_ij * x0;
+                        const Float hx1  = h_ij * x1;
+                        const Float hx2  = h_ij * x2;
+                        sum(0, 0)        = fma(hx0, y0, sum(0, 0));
+                        sum(0, 1)        = fma(hx0, y1, sum(0, 1));
+                        sum(0, 2)        = fma(hx0, y2, sum(0, 2));
+                        sum(1, 0)        = fma(hx1, y0, sum(1, 0));
+                        sum(1, 1)        = fma(hx1, y1, sum(1, 1));
+                        sum(1, 2)        = fma(hx1, y2, sum(1, 2));
+                        sum(2, 0)        = fma(hx2, y0, sum(2, 0));
+                        sum(2, 1)        = fma(hx2, y1, sum(2, 1));
+                        sum(2, 2)        = fma(hx2, y2, sum(2, 2));
+                        if(sym)
+                        {
+                            const Float h_ji = s_H[j0 * 3 + i0][lane_index];
+                            const Float hy0  = h_ji * y0;
+                            const Float hy1  = h_ji * y1;
+                            const Float hy2  = h_ji * y2;
+                            sum(0, 0)        = fma(hy0, x0, sum(0, 0));
+                            sum(0, 1)        = fma(hy0, x1, sum(0, 1));
+                            sum(0, 2)        = fma(hy0, x2, sum(0, 2));
+                            sum(1, 0)        = fma(hy1, x0, sum(1, 0));
+                            sum(1, 1)        = fma(hy1, x1, sum(1, 1));
+                            sum(1, 2)        = fma(hy1, x2, sum(1, 2));
+                            sum(2, 0)        = fma(hy2, x0, sum(2, 0));
+                            sum(2, 1)        = fma(hy2, x1, sum(2, 1));
+                            sum(2, 2)        = fma(hy2, x2, sum(2, 2));
+                        }
+                    }
                 }
-                else if(i != j)
-                {
-                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j)
-                            + ABDJacobi::JT_H_J_block(
-                                Js(j).T(), H3x3.transpose(), Js(i), block_i, block_j);
-                }
-                else
-                {
-                    block = ABDJacobi::JT_H_J_block(Js(i).T(), H3x3, Js(j), block_i, block_j);
-                }
-                sum += block;
+                if(base + warp_size < pair_size)
+                    __syncthreads();
             }
 
-#pragma unroll
-            for(int delta = warp_size / 2; delta > 0; delta /= 2)
+            if(active_warp && pair_size > 1)
             {
 #pragma unroll
-                for(int row = 0; row < 3; ++row)
+                for(int delta = warp_size / 2; delta > 0; delta /= 2)
                 {
-#pragma unroll
-                    for(int col = 0; col < 3; ++col)
+                    if(delta < pair_size)
                     {
-                        sum(row, col) +=
-                            __shfl_down_sync(0xFFFFFFFFu, sum(row, col), delta);
+#pragma unroll
+                        for(int row = 0; row < 3; ++row)
+                        {
+#pragma unroll
+                            for(int col = 0; col < 3; ++col)
+                            {
+                                sum(row, col) +=
+                                    __shfl_down_sync(0xFFFFFFFFu, sum(row, col), delta);
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if(lane_index != 0)
+        if(lane_index != 0 || !active_warp)
             return;
 
         if(same_body)
         {
             if(!has_fixed)
             {
+                auto& D = diag_hessian(left);
 #pragma unroll
                 for(int row = 0; row < 3; ++row)
                 {
 #pragma unroll
                     for(int col = 0; col < 3; ++col)
                     {
-                        diag_hessian(left)(3 * block_i + row, 3 * block_j + col) +=
-                            sum(row, col);
+                        D(3 * block_i + row, 3 * block_j + col) += sum(row, col);
+                        if(block_i < block_j)
+                            D(3 * block_j + col, 3 * block_i + row) += sum(row, col);
                     }
                 }
             }
-
-            if(block_i > block_j)
-                return;
 
             const int output_index = body_pair_block_offsets(pair_index)
                                      + same_body_upper_block_slot(block_i, block_j);
@@ -1268,7 +1434,7 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_effect(IndexT& offset,
     {
         // Half Contact Hessian
         // ref: https://github.com/spiriMirror/libuipc/issues/272
-        constexpr int block_dim = 16 * 32;
+        constexpr int block_dim = ABDDyTopoAggregateBlockDim;
         const int pair_count = static_cast<int>(dytopo_unique_body_pair_count);
         if(pair_count > 0)
             abd_linear_subsystem_aggregate_dytopo_body_pairs_kernel<<<pair_count, block_dim, 0, stream>>>(

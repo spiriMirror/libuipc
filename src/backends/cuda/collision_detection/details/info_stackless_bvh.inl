@@ -866,6 +866,258 @@ namespace
         }
     }
 
+    // One query of a warp-cooperative Self traversal: its box, raw id, Morton rank and ids.
+    struct SelfQuerySlot
+    {
+        float3 lo;
+        float3 hi;
+        int    idx;
+        int    rank;
+        IndexT bid;
+        IndexT cid;
+    };
+
+    template <typename PairPred>
+    __device__ void InfoStacklessBVH_drainSelfLeafQueue(int         count,
+                                                        int         first,
+                                                        const int4* leaves,
+                                                        const SelfQuerySlot* slots,
+                                                        cuda_tool::BufferView<int> lvs_idx,
+                                                        cuda_tool::Dense<int> resCounter,
+                                                        cuda_tool::BufferView<Vector2i> res,
+                                                        PairPred& pair_pred)
+    {
+        constexpr unsigned full_mask   = 0xFFFFFFFFu;
+        const int          lane        = threadIdx.x & 31;
+        const unsigned     lanes_below = (1u << lane) - 1u;
+
+        int  pair_i = -1;
+        int  pair_j = -1;
+        bool accept = false;
+        int4 entry  = make_int4(-1, -1, -1, -1);
+        if(lane < count)
+            entry = leaves[first + lane];
+        __syncwarp();
+        if(lane < count)
+        {
+            const SelfQuerySlot& q        = slots[entry.x];
+            const int            leaf_raw = lvs_idx(entry.y);
+            const bool           q_first  = (q.idx < leaf_raw);
+            const int2           pair     = ordered_pair(q.idx, leaf_raw);
+            pair_i                        = pair.x;
+            pair_j                        = pair.y;
+            accept =
+                pair_pred(InfoStacklessBVH::LeafPredInfo{pair.x,
+                                                         pair.y,
+                                                         q_first ? q.bid : entry.z,
+                                                         q_first ? q.cid : entry.w,
+                                                         q_first ? entry.z : q.bid,
+                                                         q_first ? entry.w : q.cid});
+        }
+        const unsigned accepted = __ballot_sync(full_mask, accept);
+        if(accepted)
+        {
+            int base = 0;
+            if(lane == 0)
+                base = atomicAdd(resCounter.data(), __popc(accepted));
+            base        = __shfl_sync(full_mask, base, 0);
+            const int g = base + __popc(accepted & lanes_below);
+            if(accept && g < static_cast<int>(res.total_size()))
+                res(g) = Vector2i{pair_i, pair_j};
+        }
+    }
+
+    // Warp-cooperative Self traversal mirroring stacklessOtherWarp_kernel,
+    // preserving Morton-rank duplicate-half pruning and exact node/leaf visits.
+    template <typename NodeCull, typename PairPred>
+    __global__ void __launch_bounds__(K_OTHER_THREADS)
+        InfoStacklessBVH_stacklessSelfWarp_kernel(
+            int                                           Size,
+            cuda_tool::CBufferView<AABB>                  _box,
+            int                                           intSize,
+            int                                           numObjs,
+            cuda_tool::BufferView<int>                    _lvs_idx,
+            cuda_tool::BufferView<InfoStacklessBVH::Node> _nodes,
+            cuda_tool::BufferView<int>                    _right_child,
+            cuda_tool::BufferView<int>                    _self_max_rank,
+            cuda_tool::CBufferView<IndexT>                _bids,
+            cuda_tool::CBufferView<IndexT>                _cids,
+            bool                                          has_info,
+            int                                           queries_per_warp,
+            cuda_tool::Dense<int>                         resCounter,
+            cuda_tool::BufferView<Vector2i>               res,
+            NodeCull                                      node_cull,
+            PairPred                                      pair_pred)
+    {
+        constexpr IndexT   invalid     = static_cast<IndexT>(-1);
+        constexpr unsigned full_mask   = 0xFFFFFFFFu;
+        constexpr int      warps       = K_OTHER_THREADS / 32;
+        const int          lane        = threadIdx.x & 31;
+        const int          warp        = threadIdx.x >> 5;
+        const unsigned     lanes_below = (1u << lane) - 1u;
+
+        __shared__ SelfQuerySlot s_slots[warps][32];
+        __shared__ int4          s_tasks[warps][K_OTHER_WARP_TASKS];
+        __shared__ int4          s_leaves[warps][K_OTHER_WARP_QUEUE];
+        SelfQuerySlot*           slots  = s_slots[warp];
+        int4*                    tasks  = s_tasks[warp];
+        int4*                    leaves = s_leaves[warp];
+
+        int    slot  = -1;
+        int    st    = -1;
+        int    end   = -1;
+        int    idx   = -1;
+        int    qrank = -1;
+        IndexT qbid  = invalid;
+        IndexT qcid  = invalid;
+        AABB   bv;
+
+        const int first_query = (blockIdx.x * warps + warp) * queries_per_warp;
+        if(lane < queries_per_warp && first_query + lane < Size)
+        {
+            qrank = first_query + lane;
+            idx   = _lvs_idx(qrank);
+            bv    = _box(idx);
+            qbid  = has_info ? _bids(idx) : invalid;
+            qcid  = has_info ? _cids(idx) : invalid;
+            slots[lane] =
+                SelfQuerySlot{make_float3(bv.min().x(), bv.min().y(), bv.min().z()),
+                              make_float3(bv.max().x(), bv.max().y(), bv.max().z()),
+                              idx,
+                              qrank,
+                              qbid,
+                              qcid};
+            slot = lane;
+            st   = 0;
+        }
+        __syncwarp();
+
+        int pooled  = 0;
+        int pending = 0;
+        long long budget = static_cast<long long>(queries_per_warp) * 2 * numObjs;
+        while(true)
+        {
+            const unsigned idle  = __ballot_sync(full_mask, st == -1);
+            const int      taken = min(__popc(idle), pooled);
+            if(taken > 0)
+            {
+                const int rank = __popc(idle & lanes_below);
+                if(st == -1 && rank < taken)
+                {
+                    const int4 t          = tasks[pooled - 1 - rank];
+                    slot                  = t.x;
+                    st                    = t.y;
+                    end                   = t.z;
+                    const SelfQuerySlot q = slots[slot];
+                    idx                   = q.idx;
+                    qrank                 = q.rank;
+                    qbid                  = q.bid;
+                    qcid                  = q.cid;
+                    bv = AABB{Eigen::Vector3f{q.lo.x, q.lo.y, q.lo.z},
+                              Eigen::Vector3f{q.hi.x, q.hi.y, q.hi.z}};
+                }
+                pooled -= taken;
+                __syncwarp();
+            }
+
+            const unsigned busy = __ballot_sync(full_mask, st != -1);
+            budget -= __popc(busy);
+            if(busy == 0 || budget < 0)
+            {
+                UIPC_KERNEL_ASSERT(busy == 0, "Exceeded max stackless iteration");
+                break;
+            }
+
+            int4 hit   = make_int4(-1, -1, -1, -1);
+            int  right = -1;
+            if(st != -1)
+            {
+                if(st < intSize && _self_max_rank(st) <= qrank)
+                {
+                    const int esc = _nodes(st).escape;
+                    st            = esc == end ? -1 : esc;
+                }
+                else
+                {
+                    const auto node = _nodes(st);
+                    if(!node.bound.intersects(bv)
+                       || !node_cull(InfoStacklessBVH::NodePredInfo{
+                           idx, qbid, qcid, node.bid, node.cid}))
+                    {
+                        st = node.escape == end ? -1 : node.escape;
+                    }
+                    else if(node.lc == -1)
+                    {
+                        if(qrank < st - intSize)
+                            hit = make_int4(slot, st - intSize, node.bid, node.cid);
+                        st = node.escape == end ? -1 : node.escape;
+                    }
+                    else
+                    {
+                        const int lc = node.lc;
+                        const int rc = _right_child(st);
+                        if(lc < intSize && _self_max_rank(lc) <= qrank)
+                        {
+                            st = rc;
+                        }
+                        else
+                        {
+                            right = rc;
+                            st    = lc;
+                        }
+                    }
+                }
+            }
+
+            const unsigned donors = __ballot_sync(full_mask, right != -1);
+            if(donors)
+            {
+                const int room = K_OTHER_WARP_TASKS - pooled;
+                const int rank = __popc(donors & lanes_below);
+                if(right != -1 && rank < room)
+                {
+                    tasks[pooled + rank] = make_int4(slot, right, end, 0);
+                    end                  = right;
+                }
+                pooled += min(__popc(donors), room);
+            }
+
+            const unsigned hits = __ballot_sync(full_mask, hit.x >= 0);
+            if(hit.x >= 0)
+                leaves[pending + __popc(hits & lanes_below)] = hit;
+            pending += __popc(hits);
+            if(pending >= 32)
+            {
+                __syncwarp();
+                pending -= 32;
+                InfoStacklessBVH_drainSelfLeafQueue<PairPred>(
+                    32, pending, leaves, slots, _lvs_idx, resCounter, res, pair_pred);
+            }
+            __syncwarp();
+        }
+
+        while(pending > 0)
+        {
+            __syncwarp();
+            const int count = min(pending, 32);
+            pending -= count;
+            InfoStacklessBVH_drainSelfLeafQueue<PairPred>(
+                count, pending, leaves, slots, _lvs_idx, resCounter, res, pair_pred);
+        }
+    }
+
+    inline int cached_bvh_sm_count()
+    {
+        static int sm_count = []()
+        {
+            int device = 0, count = 1;
+            CUDA_TOOL_CHECK(cudaGetDevice(&device));
+            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(&count, cudaDevAttrMultiProcessorCount, device));
+            return std::max(count, 1);
+        }();
+        return sm_count;
+    }
+
     // One query of a warp-cooperative Other traversal: its box and ids.
     struct OtherQuerySlot
     {
@@ -1387,7 +1639,40 @@ void InfoStacklessBVH::Impl::stacklessSelf(NodeCull                node_cull,
 
     bool has_info = bids.size() == (size_t)num_objs && cids.size() == (size_t)num_objs;
 
-    if(grid > 0)
+    if(grid > 0 && config.warp_cooperative_query)
+    {
+        int queries_per_warp = config.queries_per_warp;
+        if(queries_per_warp <= 0)
+        {
+            const long long target = 32LL * cached_bvh_sm_count();
+            queries_per_warp       = 1;
+            while(queries_per_warp < 32
+                  && (num_query + 2LL * queries_per_warp - 1) / (2LL * queries_per_warp) >= target)
+                queries_per_warp *= 2;
+        }
+        queries_per_warp    = std::min(queries_per_warp, 32);
+        constexpr int warps = K_OTHER_THREADS / 32;
+        const int n_warps = (num_query + queries_per_warp - 1) / queries_per_warp;
+        const int n_blocks = (n_warps + warps - 1) / warps;
+        InfoStacklessBVH_stacklessSelfWarp_kernel<NodeCull, PairPred>
+            <<<n_blocks, K_OTHER_THREADS, 0, stream>>>(num_query,
+                                                       objs,
+                                                       num_objs - 1,
+                                                       num_objs,
+                                                       ext_idx.view(),
+                                                       nodes.view(),
+                                                       refit_right_child.view(),
+                                                       self_max_rank.view(),
+                                                       bids,
+                                                       cids,
+                                                       has_info,
+                                                       queries_per_warp,
+                                                       cpNum.viewer(),
+                                                       buffer,
+                                                       node_cull,
+                                                       pair_pred);
+    }
+    else if(grid > 0)
         InfoStacklessBVH_stacklessSelf_kernel<NodeCull, PairPred>
             <<<grid, K_SELF_THREADS, 0, stream>>>(num_query,
                                                   objs,
@@ -1439,10 +1724,7 @@ void InfoStacklessBVH::Impl::stacklessOther(NodeCull node_cull,
         int queries_per_warp = config.queries_per_warp;
         if(queries_per_warp <= 0)
         {
-            int device = 0, sm_count = 1;
-            CUDA_TOOL_CHECK(cudaGetDevice(&device));
-            CUDA_TOOL_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device));
-            const long long target = 32LL * std::max(sm_count, 1);
+            const long long target = 32LL * cached_bvh_sm_count();
             queries_per_warp       = 1;
             while(queries_per_warp < 32
                   && (num_query + 2LL * queries_per_warp - 1) / (2LL * queries_per_warp) >= target)
@@ -1577,7 +1859,8 @@ inline bool InfoStacklessBVH::prepare_query_result(QueryBuffer& qbuffer, int cou
     const bool retry = static_cast<size_t>(count) > qbuffer.m_pairs.size();
     if(retry)
     {
-        const auto new_size = static_cast<size_t>(count * m_impl.config.reserve_ratio);
+        const auto new_size =
+            static_cast<size_t>(count * m_impl.config.reserve_ratio) + 64;
         qbuffer.m_pairs.reserve_discard(new_size);
         qbuffer.m_pairs.resize_discard(new_size);
     }

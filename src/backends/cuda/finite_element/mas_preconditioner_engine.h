@@ -256,6 +256,7 @@ class MASPreconditionerEngine
     // no level: no Hessian entry, residual or prolongation ever reaches them.
     int  m_level1_begin = 0;
     Int2 m_h_level_size;
+    Int2 m_h_level_sizes[MAX_LEVELS + 1];
 
     // ---- GPU buffers: hierarchy ----
     cuda_tool::DeviceBuffer<Int2>         level_sizes;

@@ -1002,13 +1002,21 @@ namespace
     constexpr SizeT TopologyRebuildPeriod = 8;
 
     // ids: the primitive of each box (empty: box i); is_query: per primitive,
-    // in the cover (empty: every box takes `skin`).
+    // in the cover (empty: every box takes `skin`). When vertex steps are
+    // provided (trajectory detects), each primitive also gets a bounded
+    // directional velocity margin along its current step so fast-moving
+    // primitives stay inside their grown boxes across Newton steps without
+    // bloating stationary regions.
+    template <int PrimVerts>
     __global__ void InfoStacklessBVHSimplexTrajectoryFilter_grow_aabbs_kernel(
         cuda_tool::CBufferView<AABB>   aabbs,
         cuda_tool::CBufferView<IndexT> ids,
         cuda_tool::CBufferView<IndexT> is_query,
+        const IndexT*                  prim_verts,
+        const float4*                  f32_steps,
         float                          skin,
         float                          other_skin,
+        float                          max_vel_skin,
         cuda_tool::BufferView<AABB>    grown,
         int                            n)
     {
@@ -1018,8 +1026,28 @@ namespace
         IndexT p   = ids.size() > 0 ? ids(i) : i;
         float  s   = is_query.size() == 0 || is_query(p) ? skin : other_skin;
         AABB   box = aabbs(i);
-        box.min().array() -= s;
-        box.max().array() += s;
+        Eigen::Vector3f lo_pad = Eigen::Vector3f::Constant(s);
+        Eigen::Vector3f hi_pad = Eigen::Vector3f::Constant(s);
+        if(f32_steps != nullptr && prim_verts != nullptr && max_vel_skin > 0.0f)
+        {
+            Eigen::Vector3f neg_step = Eigen::Vector3f::Zero();
+            Eigen::Vector3f pos_step = Eigen::Vector3f::Zero();
+#pragma unroll
+            for(int k = 0; k < PrimVerts; ++k)
+            {
+                const float4 d = f32_steps[prim_verts[p * PrimVerts + k]];
+                neg_step.x()   = fmaxf(neg_step.x(), fmaxf(0.0f, -d.x));
+                neg_step.y()   = fmaxf(neg_step.y(), fmaxf(0.0f, -d.y));
+                neg_step.z()   = fmaxf(neg_step.z(), fmaxf(0.0f, -d.z));
+                pos_step.x()   = fmaxf(pos_step.x(), fmaxf(0.0f, d.x));
+                pos_step.y()   = fmaxf(pos_step.y(), fmaxf(0.0f, d.y));
+                pos_step.z()   = fmaxf(pos_step.z(), fmaxf(0.0f, d.z));
+            }
+            lo_pad += (0.75f * neg_step).cwiseMin(max_vel_skin);
+            hi_pad += (0.75f * pos_step).cwiseMin(max_vel_skin);
+        }
+        box.min() -= lo_pad;
+        box.max() += hi_pad;
         grown(i) = box;
     }
 
@@ -1067,6 +1095,20 @@ namespace
     // pairs are (min, max) with the query arrays equal to the leaf arrays.
     constexpr int JudgeTile = 128;
 
+    // leaf.intersects(query) of AlignedBox (leaf.min <= query.max, query.min
+    // <= leaf.max) with all six comparisons evaluated, so that both boxes
+    // load at once: [min x, min y], [min z, max x], [max y, max z].
+    __device__ __forceinline__ bool judge_boxes_overlap(const AABB* leaf, const AABB* query)
+    {
+        static_assert(sizeof(AABB) == 6 * sizeof(float));
+        const float2* l  = reinterpret_cast<const float2*>(leaf);
+        const float2* q  = reinterpret_cast<const float2*>(query);
+        const float2  l0 = l[0], l1 = l[1], l2 = l[2];
+        const float2  q0 = q[0], q1 = q[1], q2 = q[2];
+        return (l0.x <= q1.y) & (l0.y <= q2.x) & (l1.x <= q2.y) & (q0.x <= l1.y)
+               & (q0.y <= l2.x) & (q1.x <= l2.y);
+    }
+
     template <typename LeafPred>
     __global__ void __launch_bounds__(JudgeTile)
         InfoStacklessBVHSimplexTrajectoryFilter_judge_stored_kernel(
@@ -1086,28 +1128,15 @@ namespace
         int keep = 0;
         if(i < n)
         {
-            Vector2i p = pairs(i);
-            keep       = leaf_aabbs(p[1]).intersects(query_aabbs(p[0]))
-                   && leaf_pred(InfoStacklessBVH::LeafPredInfo{p[0], p[1], none, none, none, none});
+            const int2 p = reinterpret_cast<const int2*>(pairs.data())[i];
+            keep =
+                judge_boxes_overlap(leaf_aabbs.data() + p.y, query_aabbs.data() + p.x)
+                && leaf_pred(InfoStacklessBVH::LeafPredInfo{p.x, p.y, none, none, none, none});
             flags(i) = keep;
         }
         int kept = BlockReduce(storage).Sum(keep);
         if(threadIdx.x == 0)
             tile_counts(blockIdx.x) = kept;
-    }
-
-    // leaf.intersects(query) of AlignedBox (leaf.min <= query.max, query.min
-    // <= leaf.max) with all six comparisons evaluated, so that both boxes
-    // load at once: [min x, min y], [min z, max x], [max y, max z].
-    __device__ __forceinline__ bool judge_boxes_overlap(const AABB* leaf, const AABB* query)
-    {
-        static_assert(sizeof(AABB) == 6 * sizeof(float));
-        const float2* l  = reinterpret_cast<const float2*>(leaf);
-        const float2* q  = reinterpret_cast<const float2*>(query);
-        const float2  l0 = l[0], l1 = l[1], l2 = l[2];
-        const float2  q0 = q[0], q1 = q[1], q2 = q[2];
-        return (l0.x <= q1.y) & (l0.y <= q2.x) & (l1.x <= q2.y) & (q0.x <= l1.y)
-               & (q0.y <= l2.x) & (q1.x <= l2.y);
     }
 
     // The stored cover EE pairs, judged as judge_stored_kernel judges them
@@ -1296,7 +1325,7 @@ namespace
             const int2 p = reinterpret_cast<const int2*>(pairs.data())[i];
             if(judge_boxes_overlap(leaf_aabbs.data() + p.y, query_aabbs.data() + p.x))
             {
-                s.y  = cover.query_edges.data()[p.x];
+                s.y = cover.query_edges.size() > 0 ? cover.query_edges.data()[p.x] : p.x;
                 s.z  = p.y;
                 left = !judge_ee_certain(cover.pred, judge_ee_ids(s), false);
             }
@@ -1376,6 +1405,68 @@ namespace
                 if(k)
                     atomicAdd(tile_counts.data() + i / JudgeTile, 1);
             }
+        }
+    }
+
+    // Two-stage stored PT trajectory judge: screen box overlap + FP32 lower
+    // bound across all stored PT pairs, then evaluate the FP64 predicate only
+    // on surviving pairs in dense whole warps.
+    __global__ void __launch_bounds__(JudgeTile)
+        InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_pt_kernel(
+            cuda_tool::CBufferView<Vector2i> pairs,
+            cuda_tool::CBufferView<AABB>     query_aabbs,
+            cuda_tool::CBufferView<AABB>     leaf_aabbs,
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_AllP_AllT_pred pred,
+            cuda_tool::BufferView<int>                                    flags,
+            cuda_tool::BufferView<IndexT> tile_counts,
+            int4*                         out_pairs,
+            int*                          out_count,
+            int                           n)
+    {
+        const int i    = blockIdx.x * JudgeTile + static_cast<int>(threadIdx.x);
+        bool      left = false;
+        int4      s    = make_int4(i, 0, 0, 0);
+        if(i < n)
+        {
+            const int2 p = reinterpret_cast<const int2*>(pairs.data())[i];
+            if(judge_boxes_overlap(leaf_aabbs.data() + p.y, query_aabbs.data() + p.x))
+            {
+                s.y              = p.x;
+                s.z              = p.y;
+                const IndexT   V = pred.Vs.data()[p.x];
+                const Vector3i F = pred.Fs.data()[p.y];
+                const float4*  x = pred.f32_positions.data();
+                const float4*  d = pred.f32_steps.data();
+                left = !distance::point_triangle_swept_farther_than_f32(
+                    x[V], x[F[0]], x[F[1]], x[F[2]], d[V], d[F[0]], d[F[1]], d[F[2]], static_cast<float>(pred.skin));
+            }
+            if(!left)
+                flags(i) = 0;
+        }
+        if(threadIdx.x == 0)
+            tile_counts(blockIdx.x) = 0;
+        judge_ee_append(left, out_count, out_pairs, s, n, false);
+    }
+
+    __global__ void __launch_bounds__(JudgeTile)
+        InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_pt_kernel(
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_AllP_AllT_pred pred,
+            cuda_tool::BufferView<int>                                    flags,
+            cuda_tool::BufferView<IndexT> tile_counts,
+            const int4*                   in_pairs,
+            const int*                    in_count)
+    {
+        constexpr IndexT none   = -1;
+        const int        m      = *in_count;
+        const int        stride = static_cast<int>(gridDim.x * blockDim.x);
+        for(int t = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); t < m; t += stride)
+        {
+            const int4 s = in_pairs[t];
+            const int  k =
+                pred(InfoStacklessBVH::LeafPredInfo{s.y, s.z, none, none, none, none});
+            flags(s.x) = k;
+            if(k)
+                atomicAdd(tile_counts.data() + s.x / JudgeTile, 1);
         }
     }
 
@@ -1531,6 +1622,7 @@ namespace
             ee_queue_counts[0] = 0;
             ee_queue_counts[1] = 0;
             ee_queue_counts[2] = 0;
+            ee_queue_counts[3] = 0;
         }
     }
 
@@ -2588,6 +2680,17 @@ void launch_trajectory_prefix(const TrajectoryPrefix& prefix, cudaStream_t strea
         k<<<blocks, bd, 0, stream>>>(prefix);
 }
 
+namespace
+{
+    template <typename T>
+    void loose_resize_discard(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
+    {
+        if(size > buffer.capacity())
+            buffer.reserve_discard(static_cast<SizeT>(size * 1.5) + 64);
+        buffer.resize_discard(size);
+    }
+}  // namespace
+
 void InfoStacklessBVHSimplexTrajectoryFilter::do_build(BuildInfo&)
 {
     auto& config = world().scene().config();
@@ -2602,7 +2705,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::do_build(BuildInfo&)
     m_impl.toi_min_slot.copy_from(slot, 2);
     m_impl.selected_counts.resize(4);
     m_impl.stored_escaped.resize(3);
-    m_impl.judge_ee_queue_counts.resize(3);  // zeros
+    m_impl.judge_ee_queue_counts.resize(4);  // zeros
     int device = 0;
     CUDA_TOOL_CHECK(cudaGetDevice(&device));
     CUDA_TOOL_CHECK(cudaDeviceGetAttribute(
@@ -2886,15 +2989,15 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // d_hat. That slack exceeds DetectInfo::skin() (at most d_hat / 2, see
     // GlobalTrajectoryFilter::reuse_candidates), which therefore widens only
     // the leaf tests.
-    point_aabbs.resize(Vs.size());
-    triangle_aabbs.resize(Fs.size());
-    edge_aabbs.resize(Es.size());
-    point_bids.resize(Vs.size());
-    triangle_bids.resize(Fs.size());
-    edge_bids.resize(Es.size());
-    point_cids.resize(Vs.size());
-    triangle_cids.resize(Fs.size());
-    edge_cids.resize(Es.size());
+    point_aabbs.resize_discard(Vs.size());
+    triangle_aabbs.resize_discard(Fs.size());
+    edge_aabbs.resize_discard(Es.size());
+    point_bids.resize_discard(Vs.size());
+    triangle_bids.resize_discard(Fs.size());
+    edge_bids.resize_discard(Es.size());
+    point_cids.resize_discard(Vs.size());
+    triangle_cids.resize_discard(Fs.size());
+    edge_cids.resize_discard(Es.size());
 
     // While the cover split stays, one prefix of two launches
     // (vertex_prep_kernel, prefix_kernel) writes the boxes, the cover
@@ -2905,9 +3008,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // build AABBs for codim vertices
     if(codimVs.size() > 0)
     {
-        codim_point_aabbs.resize(codimVs.size());
-        codim_point_bids.resize(codimVs.size());
-        codim_point_cids.resize(codimVs.size());
+        codim_point_aabbs.resize_discard(codimVs.size());
+        codim_point_bids.resize_discard(codimVs.size());
+        codim_point_cids.resize_discard(codimVs.size());
 
         int  n = static_cast<int>(codimVs.size());
         auto k = InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel;
@@ -3002,8 +3105,10 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     bool reuse_cover = !split_refreshed && keep_topology;
 
     std::array<SizeT, 4> sizes{codimVs.size(), Vs.size(), Es.size(), Fs.size()};
-    bool                 refresh = !stored_valid || !info.reuse_bvh_topology()
-                   || split_refreshed || sizes != stored_sizes;
+    // A stored-pair set holds original primitive IDs, so on frames that keep
+    // BVH topology (7 of 8 frames) we only need to refresh if a box actually
+    // escapes its grown copy.
+    bool refresh = !stored_valid || !keep_topology || split_refreshed || sizes != stored_sizes;
     // The stored pairs are judged first: check every box against its grown copy.
     const bool check_contained = stored_enabled && !refresh;
     // the next lower skin level of each group, as a shrink
@@ -3414,9 +3519,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             pairs += n;
             tiles += (n + JudgeTile - 1) / JudgeTile;
         }
-        stored_flags.resize_discard(pairs);
-        judge_tile_counts.resize_discard(tiles);
-        judge_tile_offsets.resize_discard(tiles);
+        loose_resize_discard(stored_flags, pairs);
+        loose_resize_discard(judge_tile_counts, tiles);
+        loose_resize_discard(judge_tile_offsets, tiles);
 
         // Judge list l with leaf_pred; the stored pairs already passed the
         // position-free checks (see the judge kernel).
@@ -3449,32 +3554,42 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         pt_pred.skip_position_free = true;
         judge(0, point_aabbs, codim_point_aabbs, allp_codimp_pred);
         judge(1, codim_point_aabbs, edge_aabbs, codimp_alle_pred);
-        if(cover_EE)
+        if(cover_EE || (ee_pred.alpha != 0.0 && ee_pred.f32_positions.size() > 0))
         {
-            // the overlapping pairs grouped by call site (see judge_cover_ee_kernel),
-            // screened first in a trajectory detect (see judge_screen_ee_kernel)
-            auto& E = cover_edges;
+            // Run the certified 3-stage FP32 bound -> gap -> whole-warp finish
+            // pipeline for trajectory detects (both cover and non-cover EE).
             auto& L = lists.list[2];
             L.flags = stored_flags.data() + flag_offset;
             flag_offset += L.n;
             if(L.n > 0)
             {
-                const int list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
-                const auto cover = InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
-                    E.ids.view(0, E.count), E.is_query.view(), ee_pred};
+                const int  list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
+                const auto cover =
+                    cover_EE ?
+                        InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
+                            cover_edges.ids.view(0, cover_edges.count),
+                            cover_edges.is_query.view(),
+                            ee_pred} :
+                        InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
+                            {}, {}, ee_pred};
+                const auto query_aabbs =
+                    cover_EE ? cuda_tool::CBufferView<AABB>{cover_edges.aabbs} :
+                               cuda_tool::CBufferView<AABB>{edge_aabbs};
                 const auto flags =
                     stored_flags.view(L.flags - stored_flags.data(), L.n);
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
                 if(ee_pred.alpha != 0.0 && ee_pred.f32_positions.size() > 0)
                 {
-                    judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                    const SizeT need = std::max(2 * static_cast<SizeT>(L.n),
+                                                static_cast<SizeT>(lists.list[3].n));
+                    loose_resize_discard(judge_ee_queue, need);
                     const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
                         judge_ee_queue.data(),
                         judge_ee_queue.data() + L.n,
                         judge_ee_queue_counts.data(),
                         L.n};
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel<<<list_tiles, JudgeTile>>>(
-                        stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, queue, L.n);
+                        stored[2]->view(), query_aabbs, edge_aabbs, cover, flags, counts, queue, L.n);
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
                         cover, flags, queue);
                     const int finish_blocks =
@@ -3485,7 +3600,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 else
                 {
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_cover_ee_kernel<<<list_tiles, JudgeTile>>>(
-                        stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, L.n);
+                        stored[2]->view(), query_aabbs, edge_aabbs, cover, flags, counts, L.n);
                 }
             }
         }
@@ -3510,7 +3625,43 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         }
         else
         {
-            judge(3, point_aabbs, triangle_aabbs, pt_pred);
+            if(pt_pred.alpha != 0.0 && pt_pred.f32_positions.size() > 0
+               && lists.list[3].n > 0)
+            {
+                auto& L = lists.list[3];
+                L.flags = stored_flags.data() + flag_offset;
+                flag_offset += L.n;
+                const int  list_tiles = (L.n + JudgeTile - 1) / JudgeTile;
+                const auto flags =
+                    stored_flags.view(L.flags - stored_flags.data(), L.n);
+                const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
+                if(judge_ee_queue.size() < static_cast<SizeT>(L.n))
+                    loose_resize_discard(judge_ee_queue, static_cast<SizeT>(L.n));
+                InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_pt_kernel<<<list_tiles, JudgeTile>>>(
+                    stored[3]->view(),
+                    point_aabbs,
+                    triangle_aabbs,
+                    pt_pred,
+                    flags,
+                    counts,
+                    judge_ee_queue.data(),
+                    judge_ee_queue_counts.data() + 3,
+                    L.n);
+                auto pt_pred_fp64          = pt_pred;
+                pt_pred_fp64.f32_positions = {};
+                const int finish_blocks =
+                    std::min(judge_sm_count * JudgeFinishBlocksPerSM, list_tiles);
+                InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_pt_kernel<<<finish_blocks, JudgeTile>>>(
+                    pt_pred_fp64,
+                    flags,
+                    counts,
+                    judge_ee_queue.data(),
+                    judge_ee_queue_counts.data() + 3);
+            }
+            else
+            {
+                judge(3, point_aabbs, triangle_aabbs, pt_pred);
+            }
             judge(4, {}, {}, pt_pred);  // empty
         }
 
@@ -3584,6 +3735,13 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     }
     else
     {
+        if(!info.reuse_bvh_topology())  // a new frame: the last one decides
+        {
+            stored_cover_thick   = frame_cover_left;
+            stored_other_uniform = frame_other_left;
+            frame_cover_left     = false;
+            frame_other_left     = false;
+        }
         // Judge the stored pairs right away; a box outside its grown copy
         // (flagged in the same download) discards that result.
         if(!refresh)
@@ -3624,13 +3782,6 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 stored_other_uniform |= host_counts[7] != 0;
             }
         }
-        else if(!info.reuse_bvh_topology())  // a new frame: the last one decides
-        {
-            stored_cover_thick   = frame_cover_left;
-            stored_other_uniform = frame_other_left;
-            frame_cover_left     = false;
-            frame_other_left     = false;
-        }
         if(refresh)
         {
             auto stored_skin = [&](Float over_d_hat)  // NaN: no skin
@@ -3643,11 +3794,15 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 stored_skin(stored_cover_thick ? StoredThickSkinOverDHat : StoredSkinOverDHat);
             const float other =
                 stored_skin(stored_other_uniform ? StoredSkinOverDHat : StoredThinSkinOverDHat);
+            const float   max_vel_skin = stored_skin(2.0);
+            const float4* vel_steps =
+                (alpha != 0.0 && f32_steps.size() > 0) ? f32_steps.data() : nullptr;
             // A gathered cover list grows each box as its primitive's own box.
-            auto grow = [&](cuda_tool::CBufferView<AABB>   aabbs,
-                            cuda_tool::DeviceBuffer<AABB>& grown,
-                            const CoverSplit*              split,
-                            bool                           gathered)
+            auto grow = [&]<int PrimVerts>(cuda_tool::CBufferView<AABB>   aabbs,
+                                           cuda_tool::DeviceBuffer<AABB>& grown,
+                                           const CoverSplit*              split,
+                                           bool          gathered,
+                                           const IndexT* prim_verts)
             {
                 int n = static_cast<int>(aabbs.size());
                 grown.resize_discard(n);
@@ -3660,29 +3815,53 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                     if(gathered)
                         ids = split->ids.view(0, n);
                 }
-                auto k = InfoStacklessBVHSimplexTrajectoryFilter_grow_aabbs_kernel;
+                auto k = InfoStacklessBVHSimplexTrajectoryFilter_grow_aabbs_kernel<PrimVerts>;
                 k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                     aabbs,
                     ids,
                     is_query,
+                    prim_verts,
+                    vel_steps,
                     split ? cover : uniform,
                     split ? other : uniform,
+                    max_vel_skin,
                     grown.view(),
                     n);
             };
             const CoverSplit* E = cover_EE ? &cover_edges : nullptr;
             const CoverSplit* P = cover_PT ? &cover_points : nullptr;
             const CoverSplit* T = cover_PT ? &cover_triangles : nullptr;
-            grow(codim_point_aabbs, grown_codim_point_aabbs, nullptr, false);
-            grow(point_aabbs, grown_point_aabbs, P, false);
-            grow(edge_aabbs, grown_edge_aabbs, E, false);
-            grow(triangle_aabbs, grown_triangle_aabbs, T, false);
+            grow.template     operator()<1>(codim_point_aabbs,
+                                        grown_codim_point_aabbs,
+                                        nullptr,
+                                        false,
+                                        codimVs.data());
+            grow.template operator()<1>(point_aabbs, grown_point_aabbs, P, false, Vs.data());
+            grow.template operator()<2>(edge_aabbs,
+                                        grown_edge_aabbs,
+                                        E,
+                                        false,
+                                        reinterpret_cast<const IndexT*>(Es.data()));
+            grow.template operator()<3>(triangle_aabbs,
+                                        grown_triangle_aabbs,
+                                        T,
+                                        false,
+                                        reinterpret_cast<const IndexT*>(Fs.data()));
             if(cover_EE)
-                grow(cover_edges.aabbs, cover_edges.grown_aabbs, E, true);
+                grow.template operator()<2>(cover_edges.aabbs,
+                                            cover_edges.grown_aabbs,
+                                            E,
+                                            true,
+                                            reinterpret_cast<const IndexT*>(Es.data()));
             if(cover_PT)
             {
-                grow(cover_points.aabbs, cover_points.grown_aabbs, P, true);
-                grow(cover_triangles.aabbs, cover_triangles.grown_aabbs, T, true);
+                grow.template operator()<1>(
+                    cover_points.aabbs, cover_points.grown_aabbs, P, true, Vs.data());
+                grow.template operator()<3>(cover_triangles.aabbs,
+                                            cover_triangles.grown_aabbs,
+                                            T,
+                                            true,
+                                            reinterpret_cast<const IndexT*>(Fs.data()));
             }
 
             auto stored_counts = run_queries(true);
@@ -3693,7 +3872,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             auto fit = [](ThisBVH::QueryBuffer& out, SizeT need)
             {
                 if(out.m_pairs.size() < need)
-                    out.reserve(static_cast<SizeT>(need * 1.2) + 1);
+                    out.reserve(static_cast<SizeT>(need * 1.5) + 64);
             };
             fit(candidate_AllP_CodimP_pairs, stored_counts[0]);
             fit(candidate_CodimP_AllE_pairs, stored_counts[1]);
@@ -3766,11 +3945,11 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     SizeT N_PTs     = candidate_AllP_AllT_pairs.size();
     SizeT N_EEs     = candidate_AllE_AllE_pairs.size();
 
-    temp_PPs.resize_discard(N_PCoimP + N_CodimPE + N_PTs + N_EEs);
-    temp_PEs.resize_discard(N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PPs, N_PCoimP + N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PEs, N_CodimPE + N_PTs + N_EEs);
 
-    temp_PTs.resize_discard(N_PTs);
-    temp_EEs.resize_discard(N_EEs);
+    loose_resize_discard(temp_PTs, N_PTs);
+    loose_resize_discard(temp_EEs, N_EEs);
 
     SizeT temp_PP_offset = 0;
     SizeT temp_PE_offset = 0;
@@ -3864,10 +4043,10 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     UIPC_ASSERT(temp_PE_offset == temp_PEs.size(), "size mismatch");
 
     {
-        PPs.resize_discard(temp_PPs.size());
-        PEs.resize_discard(temp_PEs.size());
-        PTs.resize_discard(temp_PTs.size());
-        EEs.resize_discard(temp_EEs.size());
+        loose_resize_discard(PPs, temp_PPs.size());
+        loose_resize_discard(PEs, temp_PEs.size());
+        loose_resize_discard(PTs, temp_PTs.size());
+        loose_resize_discard(EEs, temp_EEs.size());
 
         // One launch for the four lists; DeviceSelect::If for longer lists.
         static_assert(sizeof(Vector2i) == 2 * sizeof(IndexT)
@@ -4009,7 +4188,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
         candidate_AllP_CodimP_pairs.size() + candidate_CodimP_AllE_pairs.size()
         + candidate_AllP_AllT_pairs.size() + candidate_AllE_AllE_pairs.size();
 
-    tois.resize_discard(toi_size);
+    loose_resize_discard(tois, toi_size);
 
     auto offset  = 0;
     auto PP_tois = tois.view(offset, candidate_AllP_CodimP_pairs.size());

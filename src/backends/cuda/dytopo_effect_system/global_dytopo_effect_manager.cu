@@ -875,7 +875,7 @@ void GlobalDyTopoEffectManager::Impl::loose_resize_entries(
 {
     if(size > m.triplet_capacity())
     {
-        m.reserve_triplets_discard(size * reserve_ratio);
+        m.reserve_triplets_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
     }
     m.resize_triplets_discard(size);
 }
@@ -885,7 +885,7 @@ void GlobalDyTopoEffectManager::Impl::loose_resize_entries(
 {
     if(size > v.doublet_capacity())
     {
-        v.reserve_doublets_discard(size * reserve_ratio);
+        v.reserve_doublets_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
     }
     v.resize_doublets_discard(size);
 }

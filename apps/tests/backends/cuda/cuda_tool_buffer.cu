@@ -210,4 +210,63 @@ TEST_CASE("cuda_tool PinnedHostBuffer gathers several read-backs for one synchro
     REQUIRE(host[5] == 4);
     REQUIRE(host[7] == 4);
 }
+
+TEST_CASE("cuda_tool DeviceVector pool reuse preserves contents across growth and side streams",
+          "[cuda][cuda_tool][buffer]")
+{
+    using uipc::backend::cuda_tool::SideStream;
+    using uipc::backend::cuda_tool::trim_device_buffer_pool;
+
+    // Repeated growth/release/copy_from cycles exercise the event-gated pool
+    // and verify amortized resize + discard copy_from preserve exact values.
+    DeviceBuffer<int> a;
+    DeviceBuffer<int> b;
+    for(int round = 1; round <= 8; ++round)
+    {
+        const size_t     n = static_cast<size_t>(round) * 512;
+        std::vector<int> src(n);
+        for(size_t i = 0; i < n; ++i)
+            src[i] = round * 10000 + static_cast<int>(i);
+
+        a.copy_from(src.data(), src.size());
+        b.copy_from(a);
+
+        // Grow while preserving prefix
+        const size_t grown = n + 300;
+        b.resize(grown, -round);
+
+        std::vector<int> host;
+        b.copy_to(host);
+        REQUIRE(host.size() == grown);
+        for(size_t i = 0; i < n; ++i)
+            REQUIRE(host[i] == src[i]);
+        for(size_t i = n; i < grown; ++i)
+            REQUIRE(host[i] == -round);
+
+        a.release();
+        b.release();
+    }
+
+    // Recycled pooled buffer must be immediately usable from a SideStream
+    // forked via fork_marked() (marked before the allocation).
+    SideStream        side;
+    DeviceBuffer<int> recycled;
+    recycled.resize(1024, 11);
+    CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
+    recycled.release();
+    CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
+
+    side.mark();
+    recycled.resize_discard(1024);
+    cudaStream_t s = side.fork_marked();
+    recycled.fill(42, s);
+    side.join();
+
+    std::vector<int> host;
+    recycled.copy_to(host);
+    REQUIRE(host == std::vector<int>(1024, 42));
+
+    recycled.release();
+    trim_device_buffer_pool();
+}
 }  // namespace

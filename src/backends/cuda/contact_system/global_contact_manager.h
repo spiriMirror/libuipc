@@ -109,7 +109,7 @@ class GlobalContactManager final : public SimSystem
         vector<IndexT>                    h_subcene_mask_tabular;
         cuda_tool::DeviceBuffer2D<IndexT> contact_mask_tabular;
         cuda_tool::DeviceBuffer2D<IndexT> subscene_mask_tabular;
-        Float                             reserve_ratio = 1.1;
+        Float                             reserve_ratio = 1.5;
 
         Float                                   d_hat = 0.0;
         Float                                   kappa = 0.0;

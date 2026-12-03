@@ -322,7 +322,7 @@ namespace
             return;
 
         constexpr int SharedLanePitch = IPCSimplexNormalContactFullHessianBlockSize;
-        __shared__ Float shared_h[GradientOnly ? 1 : 12 * 12 * SharedLanePitch];
+        __shared__ Float shared_h[GradientOnly ? 1 : (ProjectHessian ? 9 * 9 * SharedLanePitch : 12 * 12 * SharedLanePitch)];
 
         using namespace sym::codim_ipc_simplex_contact;
 
@@ -356,24 +356,26 @@ namespace
                 DoubletVectorAssembler DVA{PT_Gs};
                 DVA.segment<4>(i * 4).write(PT, G);
             }
+            else if constexpr(ProjectHessian)
+            {
+                FixedBankSoAMap<9, SharedLanePitch> H9(shared_h + threadIdx.x);
+                Vector9                             eigen_values;
+                PT_barrier_gradient_hessian_9d(
+                    G, H9, flag, kt2, d_hat, thickness, P, T0, T1, T2);
+                DoubletVectorAssembler DVA{PT_Gs};
+                DVA.segment<4>(i * 4).write(PT, G);
+                selfadjoint_evd_fixed_bank_shared<9>(H9, eigen_values);
+                write_four_vertex_psd_from_9d_evd(
+                    PT_Hs, i * SimplexNormalContact::PTHalfHessianSize, PT, H9, eigen_values);
+            }
             else
             {
                 FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                Vector12                             eigen_values;
                 PT_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P, T0, T1, T2);
                 DoubletVectorAssembler DVA{PT_Gs};
                 DVA.segment<4>(i * 4).write(PT, G);
                 TripletMatrixAssembler TMA{PT_Hs};
-                if constexpr(ProjectHessian)
-                {
-                    selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
-                        H, eigen_values);
-                    TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
-                        .write_psd_from_eigendecomposition(PT, H, eigen_values);
-                }
-                else
-                    TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize)
-                        .write_expression(PT, H);
+                TMA.half_block<4>(i * SimplexNormalContact::PTHalfHessianSize).write_expression(PT, H);
             }
         }
         else if(idx < ee_offset)
@@ -415,25 +417,27 @@ namespace
                 DoubletVectorAssembler DVA{EE_Gs};
                 DVA.segment<4>(i * 4).write(EE, G);
             }
+            else if constexpr(ProjectHessian)
+            {
+                FixedBankSoAMap<9, SharedLanePitch> H9(shared_h + threadIdx.x);
+                Vector9                             eigen_values;
+                mollified_EE_barrier_gradient_hessian_9d(
+                    G, H9, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
+                DoubletVectorAssembler DVA{EE_Gs};
+                DVA.segment<4>(i * 4).write(EE, G);
+                selfadjoint_evd_fixed_bank_shared<9>(H9, eigen_values);
+                write_four_vertex_psd_from_9d_evd(
+                    EE_Hs, i * SimplexNormalContact::EEHalfHessianSize, EE, H9, eigen_values);
+            }
             else
             {
                 FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                Vector12                             eigen_values;
                 mollified_EE_barrier_gradient_hessian(
                     G, H, flag, kt2, d_hat, thickness, t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, E0, E1, E2, E3);
                 DoubletVectorAssembler DVA{EE_Gs};
                 DVA.segment<4>(i * 4).write(EE, G);
                 TripletMatrixAssembler TMA{EE_Hs};
-                if constexpr(ProjectHessian)
-                {
-                    selfadjoint_evd_four_vertex_translation_free_fixed_bank<SharedLanePitch>(
-                        H, eigen_values);
-                    TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
-                        .write_psd_from_eigendecomposition(EE, H, eigen_values);
-                }
-                else
-                    TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize)
-                        .write_expression(EE, H);
+                TMA.half_block<4>(i * SimplexNormalContact::EEHalfHessianSize).write_expression(EE, H);
             }
         }
         else if(idx < pe_offset)
@@ -463,23 +467,25 @@ namespace
                 DoubletVectorAssembler DVA{PE_Gs};
                 DVA.segment<3>(i * 3).write(PE, G);
             }
+            else if constexpr(ProjectHessian)
+            {
+                FixedBankSoAMap<6, SharedLanePitch> H6(shared_h + threadIdx.x);
+                Vector6                             eigen_values;
+                PE_barrier_gradient_hessian_6d(G, H6, flag, kt2, d_hat, thickness, P, E0, E1);
+                DoubletVectorAssembler DVA{PE_Gs};
+                DVA.segment<3>(i * 3).write(PE, G);
+                selfadjoint_evd_fixed_bank_shared<6>(H6, eigen_values);
+                write_three_vertex_psd_from_6d_evd(
+                    PE_Hs, i * SimplexNormalContact::PEHalfHessianSize, PE, H6, eigen_values);
+            }
             else
             {
                 FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
-                Vector9                             eigen_values;
                 PE_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P, E0, E1);
                 DoubletVectorAssembler DVA{PE_Gs};
                 DVA.segment<3>(i * 3).write(PE, G);
                 TripletMatrixAssembler TMA{PE_Hs};
-                if constexpr(ProjectHessian)
-                {
-                    selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
-                    TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
-                        .write_psd_from_eigendecomposition(PE, H, eigen_values);
-                }
-                else
-                    TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize)
-                        .write_expression(PE, H);
+                TMA.half_block<3>(i * SimplexNormalContact::PEHalfHessianSize).write_expression(PE, H);
             }
         }
         else if(idx < pp_offset)
@@ -507,23 +513,28 @@ namespace
                 DoubletVectorAssembler DVA{PP_Gs};
                 DVA.segment<2>(i * 2).write(PP, G);
             }
+            else if constexpr(ProjectHessian)
+            {
+                Matrix3x3 M_psd;
+                PP_barrier_gradient_hessian_psd_direct(
+                    G, M_psd, flag, kt2, d_hat, thickness, P0, P1);
+                DoubletVectorAssembler DVA{PP_Gs};
+                DVA.segment<2>(i * 2).write(PP, G);
+                const IndexT off = i * SimplexNormalContact::PPHalfHessianSize;
+                PP_Hs(off + 0).write(PP(0), PP(0), M_psd);
+                const IndexT L01 = PP(0) <= PP(1) ? PP(0) : PP(1);
+                const IndexT R01 = PP(0) <= PP(1) ? PP(1) : PP(0);
+                PP_Hs(off + 1).write(L01, R01, -M_psd);
+                PP_Hs(off + 2).write(PP(1), PP(1), M_psd);
+            }
             else
             {
                 FixedBankSoAMap<6, SharedLanePitch> H(shared_h + threadIdx.x);
-                Vector6                             eigen_values;
                 PP_barrier_gradient_hessian(G, H, flag, kt2, d_hat, thickness, P0, P1);
                 DoubletVectorAssembler DVA{PP_Gs};
                 DVA.segment<2>(i * 2).write(PP, G);
                 TripletMatrixAssembler TMA{PP_Hs};
-                if constexpr(ProjectHessian)
-                {
-                    selfadjoint_evd_fixed_bank_shared<6>(H, eigen_values);
-                    TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
-                        .write_psd_from_eigendecomposition(PP, H, eigen_values);
-                }
-                else
-                    TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize)
-                        .write_expression(PP, H);
+                TMA.half_block<2>(i * SimplexNormalContact::PPHalfHessianSize).write_expression(PP, H);
             }
         }
     }

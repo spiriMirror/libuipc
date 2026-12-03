@@ -837,7 +837,7 @@ bool GlobalLinearSystem::Impl::_update_subsystem_extent()
 
     if(triplet_A.triplet_capacity() < total_triplet)
     {
-        auto reserve_count = total_triplet * reserve_ratio;
+        auto reserve_count = static_cast<SizeT>(total_triplet * reserve_ratio) + 64;
         if(in_place_written)
         {
             // keep the in-place prefix (the first triplets): copy it once
@@ -897,7 +897,7 @@ void GlobalLinearSystem::Impl::_assemble_late()
         // keep the other blocks: copy them once they are written
         wait_in_place();
         assembly_streams.join();
-        auto reserve_count = total * reserve_ratio;
+        auto reserve_count = static_cast<SizeT>(total * reserve_ratio) + 64;
         triplet_A.reserve_triplets(reserve_count);
         bcoo_A.reserve_triplets_discard(reserve_count);
         assembly_streams.fork();
@@ -1520,7 +1520,7 @@ auto GlobalLinearSystem::PrelaunchInfo::in_place_hessians(SizeT count) -> Triple
     // reallocation synchronizes), and the global extent update keeps the
     // prefix when it grows the matrix after this.
     if(I.triplet_A.triplet_capacity() < count)
-        I.triplet_A.reserve_triplets_discard(count * I.reserve_ratio);
+        I.triplet_A.reserve_triplets_discard(static_cast<SizeT>(count * I.reserve_ratio) + 64);
     if(I.triplet_A.triplet_count() < count)
         I.triplet_A.resize_triplets_discard(count);
     I.in_place_written = true;

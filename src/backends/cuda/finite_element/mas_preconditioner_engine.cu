@@ -601,10 +601,13 @@ namespace
         }
         else
         {
-            // Walk up ALL levels and add at every level where both endpoints
-            // land in the same bank. This implements Galerkin H_L = R_L H R_L^T
-            // independently per level (an entry can contribute to L1, L2, L3, ...
-            // wherever its ancestors' banks merge).
+            // Walk up coarser levels and accumulate ONLY off-diagonal blocks
+            // where endpoints share a bank (vert_col != vert_row). By MAS's
+            // disjoint per-bank coarsening, any pair that merges onto the same
+            // node at level l+1 MUST already lie in the same bank at level l,
+            // so once going_next(vert_row) == going_next(vert_col) we stop here
+            // and let propagate_coarse_hessian_kernel fold the bank into level
+            // l+1's diagonal block with zero global atomic contention.
             int level = 0;
             while(level < level_num - 1)
             {
@@ -619,7 +622,7 @@ namespace
                     vert_col = going_next(vert_col);
                     vert_row = going_next(vert_row);
                 }
-                if(vert_col < 0 || vert_row < 0)
+                if(vert_col < 0 || vert_row < 0 || vert_col == vert_row)
                     return;
 
                 UIPC_KERNEL_ASSERT(vert_col >= level_size(level).y
@@ -640,19 +643,7 @@ namespace
                 if(vert_col / BANKSIZE == vert_row / BANKSIZE)
                 {
                     int cluster_id = vert_col / BANKSIZE;
-                    if(vert_col == vert_row)
-                    {
-                        // Both nodes merged into one: a diagonal block gets
-                        // H + H^T. The inversion reads only the upper
-                        // triangle of diagonal blocks, so add just that, the
-                        // two terms summed first (6 atomics instead of 18).
-                        int si = sym_index(vert_row % BANKSIZE, vert_col % BANKSIZE);
-                        for(int i = 0; i < 3; i++)
-                            for(int j = i; j < 3; j++)
-                                atomicAdd(&(cluster_hess(cluster_id).M[si](i, j)),
-                                          H(i, j) + H(j, i));
-                    }
-                    else if(vert_col > vert_row)
+                    if(vert_col > vert_row)
                     {
                         int si = sym_index(vert_row % BANKSIZE, vert_col % BANKSIZE);
                         for(int i = 0; i < 3; i++)
@@ -668,9 +659,8 @@ namespace
                                 atomicAdd(&(cluster_hess(cluster_id).M[si](i, j)),
                                           H(j, i));
                     }
-                    // NO break: keep walking up to coarser levels where
-                    // banks may also merge. Each level's Galerkin restriction
-                    // is independent (R_L H R_L^T).
+                    if(level < level_num - 1 && going_next(vert_row) == going_next(vert_col))
+                        break;
                 }
             }
         }
@@ -701,29 +691,35 @@ namespace
         using namespace cuda_tool;
 
         int idx = blockIdx.x * blockDim.x + threadIdx.x;
-        if(idx >= n)
-            return;
 
         int cluster_stride = BANKSIZE * BANKSIZE;
-        int cluster_id     = idx / cluster_stride;
-        int local_row      = (idx % cluster_stride) / BANKSIZE;
-        int local_col      = (idx % cluster_stride) % BANKSIZE;
+        int cluster_id     = blockIdx.x;
+        int local_row      = threadIdx.x / BANKSIZE;
+        int local_col      = threadIdx.x % BANKSIZE;
 
         int global_row = cluster_id * BANKSIZE + local_row;
         int global_col = cluster_id * BANKSIZE + local_col;
-        if(global_row >= map_nodes || global_col >= map_nodes)
-            return;
+        bool in_bounds = (idx < n) && (global_row < map_nodes) && (global_col < map_nodes);
 
-        int rdx = part_to_real(global_row);
-        int cdx = part_to_real(global_col);
+        int rdx = in_bounds ? part_to_real(global_row) : -1;
+        int cdx = in_bounds ? part_to_real(global_col) : -1;
 
         __shared__ int prefix;
+        __shared__ int s_valid_rdx;
         if(threadIdx.x == 0)
-            prefix = prefix_orig(cluster_id);
+        {
+            prefix      = prefix_orig(cluster_id);
+            s_valid_rdx = -1;
+        }
         __syncthreads();
 
+        bool            invalid = (!in_bounds) || (rdx < 0) || (cdx < 0);
         Eigen::Matrix3d mat3;
-        if(local_col >= local_row)
+        if(invalid)
+        {
+            mat3.setZero();
+        }
+        else if(local_col >= local_row)
         {
             int si = sym_index(local_row, local_col);
             mat3   = cluster_hess(cluster_id).M[si];
@@ -734,60 +730,56 @@ namespace
             mat3   = cluster_hess(cluster_id).M[si].transpose();
         }
 
-        // Do NOT early-return for invalid lanes — downstream code has warp-
-        // scope collectives (cub::WarpReduce, atomicAdd chain) that require
-        // every lane in the hw warp to be active. Instead, zero out mat3 so
-        // invalid lanes contribute nothing to the reduction.
-        bool invalid = (rdx < 0) || (cdx < 0);
-        if(invalid)
-            mat3.setZero();
-
         if(prefix == 1)
         {
-            // Full 32-lane reduction per hw warp; mat3 for invalid lanes = 0.
+            // Every L0 cluster with prefix == 1 maps exclusively to one L1
+            // node. Reduce all 256 threads in shared memory and write its L1
+            // diagonal block directly (6 plain stores, zero global atomics);
+            // propagate_coarse_hessian_kernel carries it to levels 2..L-1.
             using WarpReduceD = cub::WarpReduce<double>;
             __shared__ typename WarpReduceD::TempStorage temp_reduce_d[BANKSIZE * BANKSIZE / 32];
-            int hw_warp = threadIdx.x / 32;
+            __shared__ double s_warp_sum[BANKSIZE * BANKSIZE / 32][6];
+            int               hw_warp = threadIdx.x / 32;
 
-            // the sum goes to a coarse diagonal block, of which only the
-            // upper triangle is added (all the inversion reads)
-            for(int i = 0; i < 3; i++)
-                for(int j = i; j < 3; j++)
-                    mat3(i, j) = WarpReduceD(temp_reduce_d[hw_warp]).Sum(mat3(i, j));
+            if(!invalid && local_row == local_col)
+                s_valid_rdx = rdx;
 
-            // Lane 0 of each hw warp writes the warp's sum to coarser levels,
-            // but only if its own lane was valid (rdx >= 0).
-            if((threadIdx.x & 0x1f) == 0 && !invalid)
+            double upper6[6] = {
+                mat3(0, 0), mat3(0, 1), mat3(0, 2), mat3(1, 1), mat3(1, 2), mat3(2, 2)};
+#pragma unroll
+            for(int k = 0; k < 6; ++k)
+                upper6[k] = WarpReduceD(temp_reduce_d[hw_warp]).Sum(upper6[k]);
+
+            if((threadIdx.x & 0x1f) == 0)
             {
-                int level   = 0;
-                int next_id = going_next(rdx);
-                while(next_id >= 0 && level < level_num - 1)
+#pragma unroll
+                for(int k = 0; k < 6; ++k)
+                    s_warp_sum[hw_warp][k] = upper6[k];
+            }
+            __syncthreads();
+
+            if(threadIdx.x < 6 && s_valid_rdx >= 0 && level_num > 1)
+            {
+                constexpr int row_map[6] = {0, 0, 0, 1, 1, 2};
+                constexpr int col_map[6] = {0, 1, 2, 1, 2, 2};
+                double        total      = 0.0;
+#pragma unroll
+                for(int w = 0; w < BANKSIZE * BANKSIZE / 32; ++w)
+                    total += s_warp_sum[w][threadIdx.x];
+
+                const int next_id = going_next(s_valid_rdx);
+                if(next_id >= 0)
                 {
-                    level++;
-
-                    UIPC_KERNEL_ASSERT(next_id >= level_size(level).y
-                                           && next_id < level_size(level + 1).y,
-                                       "scatter P2 diag: next_id=%d not in level %d [%d, %d)",
-                                       next_id,
-                                       level,
-                                       level_size(level).y,
-                                       level_size(level + 1).y);
-
-                    // a diagonal block: the inversion reads only its upper
-                    // triangle
-                    int cid = next_id / BANKSIZE;
-                    int bv  = next_id % BANKSIZE;
-                    int si  = sym_index(bv, bv);
-                    for(int i = 0; i < 3; i++)
-                        for(int j = i; j < 3; j++)
-                            atomicAdd(&(cluster_hess(cid).M[si](i, j)), mat3(i, j));
-                    next_id = going_next(next_id);
+                    const int cid = next_id / BANKSIZE;
+                    const int bv  = next_id % BANKSIZE;
+                    const int si  = sym_index(bv, bv);
+                    cluster_hess(cid).M[si](row_map[threadIdx.x],
+                                            col_map[threadIdx.x]) = total;
                 }
             }
         }
         else
         {
-            // prefix > 1: each lane walks up independently, no warp collective.
             if(invalid)
                 return;
 
@@ -799,35 +791,151 @@ namespace
                 if(rdx < 0 || cdx < 0)
                     return;
 
-                UIPC_KERNEL_ASSERT(rdx >= level_size(level).y
-                                       && rdx < level_size(level + 1).y,
-                                   "scatter P2: rdx=%d not in level %d [%d, %d)",
-                                   rdx,
-                                   level,
-                                   level_size(level).y,
-                                   level_size(level + 1).y);
-                UIPC_KERNEL_ASSERT(cdx >= level_size(level).y
-                                       && cdx < level_size(level + 1).y,
-                                   "scatter P2: cdx=%d not in level %d [%d, %d)",
-                                   cdx,
-                                   level,
-                                   level_size(level).y,
-                                   level_size(level + 1).y);
-
                 int cid = cdx / BANKSIZE;
                 if(rdx / BANKSIZE == cdx / BANKSIZE)
                 {
-                    if(cdx >= rdx)
+                    if(cdx == rdx)
                     {
-                        // the upper triangle only on the diagonal (all the
-                        // inversion reads there)
+                        // Merged onto one node: accumulate upper triangle and
+                        // stop (propagate_coarse_hessian_kernel carries it up).
                         int si = sym_index(rdx % BANKSIZE, cdx % BANKSIZE);
                         for(int i = 0; i < 3; i++)
-                            for(int j = cdx == rdx ? i : 0; j < 3; j++)
+                            for(int j = i; j < 3; j++)
+                                atomicAdd(&(cluster_hess(cid).M[si](i, j)), mat3(i, j));
+                        break;
+                    }
+                    if(cdx > rdx)
+                    {
+                        int si = sym_index(rdx % BANKSIZE, cdx % BANKSIZE);
+                        for(int i = 0; i < 3; i++)
+                            for(int j = 0; j < 3; j++)
                                 atomicAdd(&(cluster_hess(cid).M[si](i, j)), mat3(i, j));
                     }
+                    if(level < level_num - 1 && going_next(rdx) == going_next(cdx))
+                        break;
                 }
                 level++;
+            }
+        }
+    }
+
+    // Propagate level-l cluster matrices into level-(l+1) diagonal blocks
+    // (one 256-thread block per level-l bank, upper-triangle loads only,
+    // 16-lane warp-shuffle row reduction, zero shared or global atomics).
+    __global__ void MASPreconditionerEngine_propagate_coarse_hessian_kernel(
+        cuda_tool::CBufferView<int>             going_next,
+        cuda_tool::BufferView<ClusterMatrixSym> cluster_hess,
+        int                                     level_begin,
+        int                                     level_count)
+    {
+        constexpr int row_map[6] = {0, 0, 0, 1, 1, 2};
+        constexpr int col_map[6] = {0, 1, 2, 1, 2, 2};
+
+        const int bank      = blockIdx.x;
+        const int cid       = level_begin / BANKSIZE + bank;
+        const int local_row = threadIdx.x / BANKSIZE;
+        const int local_col = threadIdx.x % BANKSIZE;
+
+        __shared__ int    s_parent[BANKSIZE];
+        __shared__ int    s_owner[BANKSIZE];
+        __shared__ double s_row_sum[BANKSIZE][6];
+
+        if(threadIdx.x < BANKSIZE)
+        {
+            const int local_idx = bank * BANKSIZE + threadIdx.x;
+            s_parent[threadIdx.x] =
+                local_idx < level_count ? going_next(level_begin + local_idx) : -1;
+        }
+        __syncthreads();
+
+        if(threadIdx.x < BANKSIZE)
+        {
+            const int p     = s_parent[threadIdx.x];
+            int       owner = threadIdx.x;
+            if(p >= 0)
+            {
+                for(int k = 0; k < threadIdx.x; ++k)
+                {
+                    if(s_parent[k] == p)
+                    {
+                        owner = k;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                owner = -1;
+            }
+            s_owner[threadIdx.x] = owner;
+        }
+        __syncthreads();
+
+        const int  pr     = s_parent[local_row];
+        const int  pc     = s_parent[local_col];
+        const bool active = (pr >= 0 && pr == pc && local_row <= local_col);
+
+        double v[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        if(active)
+        {
+            const auto& M = cluster_hess(cid).M[sym_index(local_row, local_col)];
+            if(local_row == local_col)
+            {
+                v[0] = M(0, 0);
+                v[1] = M(0, 1);
+                v[2] = M(0, 2);
+                v[3] = M(1, 1);
+                v[4] = M(1, 2);
+                v[5] = M(2, 2);
+            }
+            else
+            {
+                // Fold (local_row, local_col) and its transpose (local_col, local_row)
+                // into the upper triangle of the merged diagonal block.
+                v[0] = 2.0 * M(0, 0);
+                v[1] = M(0, 1) + M(1, 0);
+                v[2] = M(0, 2) + M(2, 0);
+                v[3] = 2.0 * M(1, 1);
+                v[4] = M(1, 2) + M(2, 1);
+                v[5] = 2.0 * M(2, 2);
+            }
+        }
+
+        const unsigned int group_mask = mas_logical_group_mask();
+#pragma unroll
+        for(int offset = BANKSIZE / 2; offset > 0; offset >>= 1)
+        {
+#pragma unroll
+            for(int k = 0; k < 6; ++k)
+                v[k] += __shfl_down_sync(group_mask, v[k], offset, BANKSIZE);
+        }
+
+        if(local_col == 0)
+        {
+#pragma unroll
+            for(int k = 0; k < 6; ++k)
+                s_row_sum[local_row][k] = v[k];
+        }
+        __syncthreads();
+
+        if(threadIdx.x < BANKSIZE * 6)
+        {
+            const int owner = threadIdx.x / 6;
+            const int comp  = threadIdx.x % 6;
+            if(s_owner[owner] == owner)
+            {
+                double total = 0.0;
+#pragma unroll
+                for(int r = 0; r < BANKSIZE; ++r)
+                {
+                    if(s_owner[r] == owner)
+                        total += s_row_sum[r][comp];
+                }
+                const int p       = s_parent[owner];
+                const int dst_cid = p / BANKSIZE;
+                const int dst_bv  = p % BANKSIZE;
+                const int dst_si  = sym_index(dst_bv, dst_bv);
+                cluster_hess(dst_cid).M[dst_si](row_map[comp], col_map[comp]) = total;
             }
         }
     }
@@ -1076,8 +1184,12 @@ namespace
         if(in_range)
             multi_lr(pdx) = r;
 
-        __shared__ float sum_residual_s[DEFAULT_BLOCKSIZE * 3];
-        __shared__ int   prefix_sum_raw[DEFAULT_WARPNUM];
+        if(level_num <= 1)
+            return;
+
+        constexpr int    RestrictWarps = MAS_RESTRICT_BLOCKSIZE / BANKSIZE;
+        __shared__ float sum_residual_s[MAS_RESTRICT_BLOCKSIZE * 3];
+        __shared__ int   prefix_sum_raw[RestrictWarps];
         auto             sum_residual = make_dense_1d(sum_residual_s);
         auto             prefix_sum_v = make_dense_1d(prefix_sum_raw);
 
@@ -1086,16 +1198,21 @@ namespace
 
         const unsigned int group_mask = mas_logical_group_mask();
         sum_residual(threadIdx.x)     = 0;
-        sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE)     = 0;
-        sum_residual(threadIdx.x + 2 * DEFAULT_BLOCKSIZE) = 0;
+        sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE)     = 0;
+        sum_residual(threadIdx.x + 2 * MAS_RESTRICT_BLOCKSIZE) = 0;
         __syncwarp(group_mask);
 
         unsigned int connect_msk = is_valid ? fine_conn(idx) : 0U;
 
+        // Every L0 connected component maps exclusively to one L1 node, so
+        // write L1 directly (zero global atomics). When level_num > 2, also
+        // accumulate L2 (~16 L0 banks per L2 node, minimal contention); when
+        // level_num > 3, restrict_coarse_R_kernel finishes levels 2..L-2 ->
+        // 3..L-1 in a single tiny CTA with zero global atomics.
         if(prefix_sum_v(local_warp_id) == 1)
         {
             using WarpReduceF = cub::WarpReduce<float, BANKSIZE>;
-            __shared__ typename WarpReduceF::TempStorage temp_reduce_f[DEFAULT_WARPNUM];
+            __shared__ typename WarpReduceF::TempStorage temp_reduce_f[RestrictWarps];
 
             r[0] = WarpReduceF(temp_reduce_f[local_warp_id]).Sum(r[0]);
             __syncwarp(group_mask);
@@ -1105,22 +1222,25 @@ namespace
 
             if(lane_id == 0 && is_valid)
             {
-                int cur = idx;
-                for(int l = 0; l < level_num - 1; l++)
+                const int cur = going_next(idx);
+                UIPC_KERNEL_ASSERT(cur >= level_size(1).y && cur < level_size(2).y,
+                                   "build_R: cur=%d not in level 1 [%d, %d)",
+                                   cur,
+                                   level_size(1).y,
+                                   level_size(2).y);
+                multi_lr(cur) = r;
+                if(level_num > 2)
                 {
-                    cur = going_next(cur);
-
-                    UIPC_KERNEL_ASSERT(cur >= level_size(l + 1).y
-                                           && cur < level_size(l + 2).y,
-                                       "build_R: cur=%d not in level %d [%d, %d)",
-                                       cur,
-                                       l + 1,
-                                       level_size(l + 1).y,
-                                       level_size(l + 2).y);
-
-                    atomicAdd(&(multi_lr(cur)[0]), r[0]);
-                    atomicAdd(&(multi_lr(cur)[1]), r[1]);
-                    atomicAdd(&(multi_lr(cur)[2]), r[2]);
+                    const int cur2 = going_next(cur);
+                    UIPC_KERNEL_ASSERT(cur2 >= level_size(2).y
+                                           && cur2 < level_size(3).y,
+                                       "build_R: cur2=%d not in level 2 [%d, %d)",
+                                       cur2,
+                                       level_size(2).y,
+                                       level_size(3).y);
+                    atomicAdd(&(multi_lr(cur2)[0]), r[0]);
+                    atomicAdd(&(multi_lr(cur2)[1]), r[1]);
+                    atomicAdd(&(multi_lr(cur2)[2]), r[2]);
                 }
             }
         }
@@ -1131,9 +1251,10 @@ namespace
             if(is_valid)
             {
                 atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane), r[0]);
-                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + DEFAULT_BLOCKSIZE),
+                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + MAS_RESTRICT_BLOCKSIZE),
                           r[1]);
-                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + 2 * DEFAULT_BLOCKSIZE),
+                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane
+                                        + 2 * MAS_RESTRICT_BLOCKSIZE),
                           r[2]);
             }
 
@@ -1142,26 +1263,105 @@ namespace
             unsigned int elected_prefix = __popc(connect_msk & lanemask_lt(lane_id));
             if(is_valid && elected_prefix == 0)
             {
-                int cur = idx;
-                for(int l = 0; l < level_num - 1; l++)
+                const int cur = going_next(idx);
+                UIPC_KERNEL_ASSERT(cur >= level_size(1).y && cur < level_size(2).y,
+                                   "build_R: cur=%d not in level 1 [%d, %d)",
+                                   cur,
+                                   level_size(1).y,
+                                   level_size(2).y);
+                const Eigen::Vector3f comp_r(
+                    sum_residual(threadIdx.x),
+                    sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE),
+                    sum_residual(threadIdx.x + 2 * MAS_RESTRICT_BLOCKSIZE));
+                multi_lr(cur) = comp_r;
+                if(level_num > 2)
                 {
-                    cur = going_next(cur);
-
-                    UIPC_KERNEL_ASSERT(cur >= level_size(l + 1).y
-                                           && cur < level_size(l + 2).y,
-                                       "build_R: cur=%d not in level %d [%d, %d)",
-                                       cur,
-                                       l + 1,
-                                       level_size(l + 1).y,
-                                       level_size(l + 2).y);
-
-                    atomicAdd(&(multi_lr(cur)[0]), sum_residual(threadIdx.x));
-                    atomicAdd(&(multi_lr(cur)[1]),
-                              sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE));
-                    atomicAdd(&(multi_lr(cur)[2]),
-                              sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE * 2));
+                    const int cur2 = going_next(cur);
+                    UIPC_KERNEL_ASSERT(cur2 >= level_size(2).y
+                                           && cur2 < level_size(3).y,
+                                       "build_R: cur2=%d not in level 2 [%d, %d)",
+                                       cur2,
+                                       level_size(2).y,
+                                       level_size(3).y);
+                    atomicAdd(&(multi_lr(cur2)[0]), comp_r[0]);
+                    atomicAdd(&(multi_lr(cur2)[1]), comp_r[1]);
+                    atomicAdd(&(multi_lr(cur2)[2]), comp_r[2]);
                 }
             }
+        }
+    }
+
+    // Single-CTA hierarchical coarse residual restriction for levels 2..L-2 ->
+    // 3..L-1 (typically <= 16 banks at L2, finishing in one pass per level with
+    // zero global atomics and no device-wide fence).
+    __global__ void MASPreconditionerEngine_restrict_coarse_R_kernel(
+        cuda_tool::BufferView<Eigen::Vector3f> multi_lr,
+        cuda_tool::CBufferView<int>            going_next,
+        cuda_tool::CBufferView<Int2>           level_size,
+        cuda_tool::CDense<IndexT>              converged,
+        int                                    level_num)
+    {
+        if(*converged != 0)
+            return;
+
+        constexpr int      BlockThreads = DEFAULT_BLOCKSIZE;
+        constexpr int      GroupsPerBlk = BlockThreads / BANKSIZE;
+        const int          group_id     = threadIdx.x / BANKSIZE;
+        const int          lane_id      = threadIdx.x % BANKSIZE;
+        const int          hw_lane      = static_cast<int>(threadIdx.x) & 31;
+        const unsigned int group_mask   = mas_logical_group_mask();
+
+        __shared__ float s_rx[BlockThreads];
+        __shared__ float s_ry[BlockThreads];
+        __shared__ float s_rz[BlockThreads];
+
+        for(int l = 2; l < level_num - 1; ++l)
+        {
+            const Int2 ls        = level_size(l);
+            const int  cnt       = ls.x;
+            const int  beg       = ls.y;
+            const int  num_banks = (cnt + BANKSIZE - 1) / BANKSIZE;
+
+            for(int b = group_id; b < num_banks; b += GroupsPerBlk)
+            {
+                const int       local_idx = b * BANKSIZE + lane_id;
+                const bool      valid     = local_idx < cnt;
+                int             parent    = -1;
+                Eigen::Vector3f val       = Eigen::Vector3f::Zero();
+                if(valid)
+                {
+                    const int node = beg + local_idx;
+                    parent         = going_next(node);
+                    val            = multi_lr(node);
+                }
+                s_rx[threadIdx.x] = val.x();
+                s_ry[threadIdx.x] = val.y();
+                s_rz[threadIdx.x] = val.z();
+                __syncwarp(group_mask);
+
+                const unsigned int same_mask = __match_any_sync(group_mask, parent);
+                const int leader = __ffs(same_mask) - 1;
+                if(valid && parent >= 0 && hw_lane == leader)
+                {
+                    float     sx        = 0.0f;
+                    float     sy        = 0.0f;
+                    float     sz        = 0.0f;
+                    const int warp_base = static_cast<int>(threadIdx.x) & ~31;
+                    unsigned int m      = same_mask;
+                    while(m)
+                    {
+                        const int bit = __ffs(m) - 1;
+                        m &= m - 1;
+                        const int slot = warp_base + bit;
+                        sx += s_rx[slot];
+                        sy += s_ry[slot];
+                        sz += s_rz[slot];
+                    }
+                    multi_lr(parent) = Eigen::Vector3f(sx, sy, sz);
+                }
+                __syncwarp(group_mask);
+            }
+            __syncthreads();
         }
     }
 
@@ -1517,6 +1717,7 @@ int MASPreconditionerEngine::reorder_realtime()
         build_connect_mask_Lx(level);
 
         level_sizes.view(level, 1).copy_to(&m_h_level_size);
+        m_h_level_sizes[level] = m_h_level_size;
 
         next_level_cluster(level);
         prefix_sum_Lx(level);
@@ -1524,6 +1725,7 @@ int MASPreconditionerEngine::reorder_realtime()
     }
 
     level_sizes.view(m_level_num, 1).copy_to(&m_h_level_size);
+    m_h_level_sizes[m_level_num] = m_h_level_size;
 
     m_total_num_clusters = m_h_level_size.y;
     m_coarse_R_zero      = false;
@@ -1872,6 +2074,19 @@ void MASPreconditionerEngine::scatter_hessian_to_clusters(
         prefix_original.cview(),
         m_total_map_nodes,
         total_entries);
+
+    // --- Pass 3: Propagate coarse cluster matrices level-by-level into
+    //             next-level diagonal blocks (zero global atomics). ---
+    for(int l = 1; l < m_level_num - 1; ++l)
+    {
+        const int cnt = m_h_level_sizes[l].x;
+        const int beg = m_h_level_sizes[l].y;
+        if(cnt < 1)
+            continue;
+        const int num_banks = (cnt + BANKSIZE - 1) / BANKSIZE;
+        MASPreconditionerEngine_propagate_coarse_hessian_kernel<<<num_banks, BANKSIZE * BANKSIZE, 0, nullptr>>>(
+            going_next.cview(0, m_total_num_clusters), cluster_hessians.view(), beg, cnt);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1958,6 +2173,16 @@ void MASPreconditionerEngine::build_multi_level_R(cuda_tool::CDenseVectorView<Fl
                                                 converged.cviewer(),
                                                 m_level_num,
                                                 N);
+
+    if(m_level_num > 3)
+    {
+        MASPreconditionerEngine_restrict_coarse_R_kernel<<<1, DEFAULT_BLOCKSIZE, 0, stream>>>(
+            multi_level_R.view(),
+            going_next.cview(0, m_total_num_clusters),
+            level_sizes.cview(),
+            converged.cviewer(),
+            m_level_num);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2134,6 +2359,16 @@ void MASPreconditionerEngine::fused_pcg_update_apply_dot(
                 converged.cviewer(),
                 m_level_num,
                 m_total_map_nodes);
+
+        if(m_level_num > 3)
+        {
+            MASPreconditionerEngine_restrict_coarse_R_kernel<<<1, DEFAULT_BLOCKSIZE, 0, stream>>>(
+                multi_level_R.view(),
+                going_next.cview(0, m_total_num_clusters),
+                level_sizes.cview(),
+                converged.cviewer(),
+                m_level_num);
+        }
     }
 
     schwarz_local_solve(converged, stream);

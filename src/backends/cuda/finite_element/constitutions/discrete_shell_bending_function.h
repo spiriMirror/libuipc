@@ -156,5 +156,35 @@ namespace sym::discrete_shell_bending
         H = dthetadx * ddEddtheta * dthetadx.transpose() + dEdtheta * ddthetaddx;
     }
 
+    template <typename Hessian>
+    inline UIPC_GENERIC void d2Edx2_scaled(Vector12&      G,
+                                           Hessian&       H,
+                                           const Vector3& x0,
+                                           const Vector3& x1,
+                                           const Vector3& x2,
+                                           const Vector3& x3,
+                                           Float          L0,
+                                           Float          h_bar,
+                                           Float          theta_bar,
+                                           Float          kappa,
+                                           Float          scale)
+    {
+        namespace DSB = sym::discrete_shell_bending;
+        dihedral_angle_fused_energy_derivatives(
+            x0,
+            x1,
+            x2,
+            x3,
+            G,
+            H,
+            [&](Float theta, Float& dEdtheta, Float& ddEddtheta)
+            {
+                DSB::dEdtheta(dEdtheta, kappa, theta, theta_bar, L0, h_bar);
+                DSB::ddEddtheta(ddEddtheta, kappa, theta, theta_bar, L0, h_bar);
+                dEdtheta *= scale;
+                ddEddtheta *= scale;
+            });
+    }
+
 }  // namespace sym::discrete_shell_bending
 }  // namespace uipc::backend::cuda

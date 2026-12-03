@@ -52,7 +52,7 @@ class EasyVertexHalfPlaneTrajectoryFilter final : public VertexHalfPlaneTrajecto
          */
         cuda_tool::DeviceBuffer<Vector2i> PHs;
 
-        Float reserve_ratio = 1.1f;
+        Float reserve_ratio = 1.5f;
 
         cuda_tool::DeviceBuffer<Float> tois;
         // The TOI minimum's slot (toi_min.h): key, finished blocks.

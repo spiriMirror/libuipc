@@ -306,7 +306,7 @@ void EasyVertexHalfPlaneTrajectoryFilter::Impl::finish_filter_active(FilterActiv
 
     if(h_num_collisions > PHs.size())
     {
-        const auto new_size = static_cast<size_t>(h_num_collisions * reserve_ratio);
+        const auto new_size = static_cast<size_t>(h_num_collisions * reserve_ratio) + 64;
         PHs.reserve_discard(new_size);
         PHs.resize_discard(new_size);
         query_active(info);

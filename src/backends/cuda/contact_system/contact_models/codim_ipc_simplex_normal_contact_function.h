@@ -27,6 +27,7 @@
 #include <type_define.h>
 #include <contact_system/contact_coeff.h>
 #include <contact_system/contact_models/codim_ipc_contact_function.h>
+#include <utils/four_vertex_translation_free_spd.h>
 
 namespace uipc::backend::cuda
 {
@@ -224,6 +225,43 @@ namespace sym::codim_ipc_simplex_contact
         G = dBdD * GradD;
     }
 
+    template <typename Hessian9>
+    inline __device__ void PT_barrier_gradient_hessian_9d(Vector12&       G,
+                                                          Hessian9&       H9x9,
+                                                          const Vector4i& flag,
+                                                          Float           kappa,
+                                                          Float           d_hat,
+                                                          Float thickness,
+                                                          const Vector3& P,
+                                                          const Vector3& T0,
+                                                          const Vector3& T1,
+                                                          const Vector3& T2)
+    {
+        using namespace codim_ipc_contact;
+        using namespace distance;
+
+        Float D;
+        point_triangle_distance2(flag, P, T0, T1, T2, D);
+
+        Vector12 GradD;
+        point_triangle_distance2_gradient(flag, P, T0, T1, T2, GradD);
+
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        G = dBdD * GradD;
+
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        Matrix12x12 HessD;
+        point_triangle_distance2_hessian(flag, P, T0, T1, T2, HessD);
+
+        zero_lower_9d(H9x9);
+        accumulate_four_vertex_dense_to_9d(H9x9, HessD, dBdD);
+        accumulate_four_vertex_rank1_to_9d(H9x9, GradD, ddBddD);
+    }
+
 
     inline __device__ Float mollified_EE_barrier_energy(const Vector4i& flag,
                                                         Float           kappa,
@@ -357,17 +395,25 @@ namespace sym::codim_ipc_simplex_contact
         Vector12 GradD;
         edge_edge_distance2_gradient(flag, Ea0, Ea1, Eb0, Eb1, GradD);
 
-        Float B;
-        KappaBarrier(B, kappa, D, d_hat, thickness);
-
         Float dBdD;
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
-
-        Vector12 GradB = dBdD * GradD;
 
         Float eps_x;
         edge_edge_mollifier_threshold(
             t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
+
+        Float ee_cross_norm2;
+        edge_edge_cross_norm2(Ea0, Ea1, Eb0, Eb1, ee_cross_norm2);
+        if(ee_cross_norm2 >= eps_x)
+        {
+            G = dBdD * GradD;
+            return;
+        }
+
+        Float B;
+        KappaBarrier(B, kappa, D, d_hat, thickness);
+
+        Vector12 GradB = dBdD * GradD;
 
         Float ek;
         edge_edge_mollifier(Ea0, Ea1, Eb0, Eb1, eps_x, ek);
@@ -376,6 +422,79 @@ namespace sym::codim_ipc_simplex_contact
         edge_edge_mollifier_gradient(Ea0, Ea1, Eb0, Eb1, eps_x, Gradek);
 
         G = Gradek * B + ek * GradB;
+    }
+
+    template <typename Hessian9>
+    inline __device__ void mollified_EE_barrier_gradient_hessian_9d(
+        Vector12&       G,
+        Hessian9&       H9x9,
+        const Vector4i& flag,
+        Float           kappa,
+        Float           d_hat,
+        Float           thickness,
+        const Vector3&  t0_Ea0,
+        const Vector3&  t0_Ea1,
+        const Vector3&  t0_Eb0,
+        const Vector3&  t0_Eb1,
+        const Vector3&  Ea0,
+        const Vector3&  Ea1,
+        const Vector3&  Eb0,
+        const Vector3&  Eb1)
+    {
+        using namespace codim_ipc_contact;
+        using namespace distance;
+
+        Float D;
+        edge_edge_distance2(flag, Ea0, Ea1, Eb0, Eb1, D);
+
+        Vector12 GradD;
+        edge_edge_distance2_gradient(flag, Ea0, Ea1, Eb0, Eb1, GradD);
+
+        Matrix12x12 HessD;
+        edge_edge_distance2_hessian(flag, Ea0, Ea1, Eb0, Eb1, HessD);
+
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        Float eps_x;
+        edge_edge_mollifier_threshold(
+            t0_Ea0, t0_Ea1, t0_Eb0, t0_Eb1, static_cast<Float>(1e-3), eps_x);
+
+        Float ee_cross_norm2;
+        edge_edge_cross_norm2(Ea0, Ea1, Eb0, Eb1, ee_cross_norm2);
+        if(ee_cross_norm2 >= eps_x)
+        {
+            G = dBdD * GradD;
+            zero_lower_9d(H9x9);
+            accumulate_four_vertex_dense_to_9d(H9x9, HessD, dBdD);
+            accumulate_four_vertex_rank1_to_9d(H9x9, GradD, ddBddD);
+            return;
+        }
+
+        Float B;
+        KappaBarrier(B, kappa, D, d_hat, thickness);
+
+        Vector12 GradB = dBdD * GradD;
+
+        Float ek;
+        edge_edge_mollifier(Ea0, Ea1, Eb0, Eb1, eps_x, ek);
+
+        Vector12 Gradek;
+        edge_edge_mollifier_gradient(Ea0, Ea1, Eb0, Eb1, eps_x, Gradek);
+
+        Matrix12x12 Hessek;
+        edge_edge_mollifier_hessian(Ea0, Ea1, Eb0, Eb1, eps_x, Hessek);
+
+        G = Gradek * B + ek * GradB;
+
+        zero_lower_9d(H9x9);
+        accumulate_four_vertex_dense_to_9d(H9x9, HessD, ek * dBdD);
+        accumulate_four_vertex_rank1_to_9d(H9x9, GradD, ek * ddBddD);
+        accumulate_four_vertex_dense_to_9d(H9x9, Hessek, B);
+        accumulate_four_vertex_sym_rank2_to_9d(H9x9, Gradek, GradB);
     }
 
     inline __device__ Float PE_barrier_energy(const Vector3i& flag,
@@ -461,6 +580,40 @@ namespace sym::codim_ipc_simplex_contact
         G = dBdD * GradD;
     }
 
+    template <typename Hessian6>
+    inline __device__ void PE_barrier_gradient_hessian_6d(Vector9&        G,
+                                                          Hessian6&       H6x6,
+                                                          const Vector3i& flag,
+                                                          Float           kappa,
+                                                          Float           d_hat,
+                                                          Float thickness,
+                                                          const Vector3& P,
+                                                          const Vector3& E0,
+                                                          const Vector3& E1)
+    {
+        using namespace codim_ipc_contact;
+        using namespace distance;
+
+        Float D = 0.0;
+        point_edge_distance2(flag, P, E0, E1, D);
+
+        Vector9 GradD;
+        point_edge_distance2_gradient(flag, P, E0, E1, GradD);
+
+        Matrix9x9 HessD;
+        point_edge_distance2_hessian(flag, P, E0, E1, HessD);
+
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        G = dBdD * GradD;
+
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        reduce_three_vertex_hessian_to_6d(H6x6, HessD, dBdD, GradD, ddBddD);
+    }
+
     inline __device__ Float PP_barrier_energy(const Vector2i& flag,
                                               Float           kappa,
                                               Float           d_hat,
@@ -539,6 +692,52 @@ namespace sym::codim_ipc_simplex_contact
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
 
         G = dBdD * GradD;
+    }
+
+    // Closed-form PSD-projected PP barrier Hessian:
+    // H = [[M, -M], [-M, M]] with M = 2*dBdD*I + 4*ddBddD*(d*d^T), d = P0 - P1.
+    // Its exact eigenvalues are 2*(2*dBdD + 4*ddBddD*D) along [d; -d],
+    // 2*(2*dBdD) perpendicular to d (mult. 2), and 0 (mult. 3).
+    inline __device__ void PP_barrier_gradient_hessian_psd_direct(Vector6& G,
+                                                                  Matrix3x3& M_psd,
+                                                                  const Vector2i& flag,
+                                                                  Float kappa,
+                                                                  Float d_hat,
+                                                                  Float thickness,
+                                                                  const Vector3& P0,
+                                                                  const Vector3& P1)
+    {
+        using namespace codim_ipc_contact;
+        (void)flag;
+
+        const Vector3 d = P0 - P1;
+        const Float   D = d.squaredNorm();
+
+        Float dBdD;
+        dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
+
+        const Vector3 g0 = (Float(2) * dBdD) * d;
+        G.segment<3>(0)  = g0;
+        G.segment<3>(3)  = -g0;
+
+        Float ddBddD;
+        ddKappaBarrierddD(ddBddD, kappa, D, d_hat, thickness);
+
+        const Float lam_perp = Float(2) * dBdD > Float(0) ? Float(2) * dBdD : Float(0);
+        if(D > Float(0))
+        {
+            const Float lam_par_raw = Float(2) * dBdD + Float(4) * ddBddD * D;
+            const Float lam_par = lam_par_raw > Float(0) ? lam_par_raw : Float(0);
+            const Float coeff = (lam_par - lam_perp) / D;
+            M_psd             = coeff * (d * d.transpose());
+            M_psd(0, 0) += lam_perp;
+            M_psd(1, 1) += lam_perp;
+            M_psd(2, 2) += lam_perp;
+        }
+        else
+        {
+            M_psd = lam_perp * Matrix3x3::Identity();
+        }
     }
 
     inline __device__ void PT_barrier_pGpkappa(
