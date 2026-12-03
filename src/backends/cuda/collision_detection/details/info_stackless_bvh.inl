@@ -1867,7 +1867,8 @@ inline bool InfoStacklessBVH::prepare_query_result(QueryBuffer& qbuffer, int cou
     const bool retry = static_cast<size_t>(count) > qbuffer.m_pairs.size();
     if(retry)
     {
-        const auto new_size = static_cast<size_t>(count * m_impl.config.reserve_ratio);
+        const auto new_size =
+            static_cast<size_t>(count * m_impl.config.reserve_ratio) + 64;
         qbuffer.m_pairs.reserve_discard(new_size);
         qbuffer.m_pairs.resize_discard(new_size);
     }

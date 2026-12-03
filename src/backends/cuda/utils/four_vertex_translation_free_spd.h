@@ -340,4 +340,320 @@ UIPC_DEVICE bool selfadjoint_evd_two_vertex_translation_free_fixed_bank(Workspac
 
     return success;
 }
+
+/**
+ * Compact 9x9 workspace path for four-vertex (12D) translation-free Hessians:
+ * reduces a dense 12x12 matrix M into a 9x9 FixedBankSoAMap via Q^T M Q in
+ * registers without materializing a 12x12 shared-memory workspace (halving
+ * shared memory from 36.9 KB to 20.7 KB per 32-thread CTA for 2x occupancy).
+ *
+ * Overflow-guarded: when max(|M|) > DBL_MAX / 64.0, M is scaled by 1/scale
+ * before the 4-term Hadamard sums and remains scaled through EVD + lifting
+ * until the final 3x3 block write-out, so intermediates never overflow.
+ */
+template <int LanePitch, typename Mat12>
+UIPC_DEVICE inline void reduce_four_vertex_dense_to_9d_fixed_bank(
+    const Mat12& M, FixedBankSoAMap<9, LanePitch>& H9, Float& out_scale, bool accumulate = false)
+{
+    using namespace four_vertex_translation_free_spd_detail;
+
+    constexpr Float ScaleThreshold = DBL_MAX / 64.0;
+    const Float     max_abs        = M.cwiseAbs().maxCoeff();
+    Float           inv_s          = Float(1);
+    if(!accumulate)
+    {
+        out_scale = (isfinite(max_abs) && max_abs > ScaleThreshold) ? max_abs : Float(1);
+        if(out_scale != Float(1))
+            inv_s = Float(1) / out_scale;
+    }
+    else
+    {
+        if(isfinite(max_abs) && max_abs > ScaleThreshold && max_abs > out_scale)
+        {
+            const Float ratio = out_scale / max_abs;
+#pragma unroll
+            for(int c = 0; c < 9; ++c)
+#pragma unroll
+                for(int r = 0; r < 9; ++r)
+                    H9(r, c) *= ratio;
+            out_scale = max_abs;
+        }
+        if(out_scale != Float(1))
+            inv_s = Float(1) / out_scale;
+    }
+
+    // Stream 3 columns at a time (one axis of M * Q), reading each entry of M
+    // exactly once with minimal register/stack footprint.
+#pragma unroll
+    for(int c_axis = 0; c_axis < 3; ++c_axis)
+    {
+        Float col0[12], col1[12], col2[12];
+#pragma unroll
+        for(int row = 0; row < 12; ++row)
+        {
+            Float r0, r1, r2;
+            four_to_relative(M(row, c_axis) * inv_s,
+                             M(row, 3 + c_axis) * inv_s,
+                             M(row, 6 + c_axis) * inv_s,
+                             M(row, 9 + c_axis) * inv_s,
+                             r0,
+                             r1,
+                             r2);
+            col0[row] = Float(0.5) * r0;
+            col1[row] = Float(0.5) * r1;
+            col2[row] = Float(0.5) * r2;
+        }
+        auto finish_col = [&](const Float(&col)[12], int dst_col)
+        {
+#pragma unroll
+            for(int r_axis = 0; r_axis < 3; ++r_axis)
+            {
+                Float r0, r1, r2;
+                four_to_relative(
+                    col[r_axis], col[3 + r_axis], col[6 + r_axis], col[9 + r_axis], r0, r1, r2);
+                if(accumulate)
+                {
+                    H9(r_axis, dst_col) += Float(0.5) * r0;
+                    H9(3 + r_axis, dst_col) += Float(0.5) * r1;
+                    H9(6 + r_axis, dst_col) += Float(0.5) * r2;
+                }
+                else
+                {
+                    H9(r_axis, dst_col)     = Float(0.5) * r0;
+                    H9(3 + r_axis, dst_col) = Float(0.5) * r1;
+                    H9(6 + r_axis, dst_col) = Float(0.5) * r2;
+                }
+            }
+        };
+        finish_col(col0, c_axis);
+        finish_col(col1, 3 + c_axis);
+        finish_col(col2, 6 + c_axis);
+    }
+}
+
+/**
+ * Solve 9D unsorted EVD in H9, reconstruct symmetric P = V diag(max(lam,0)) V^T
+ * in 405 FMAs inside p9_scratch[81], lift H_12 = Q P Q^T directly into the 10
+ * upper-triangular 3x3 triplet slots, rescaling by `scale` only at write-out.
+ */
+template <int LanePitch, typename TripletView>
+UIPC_DEVICE inline bool project_four_vertex_9d_fixed_bank_and_write(
+    FixedBankSoAMap<9, LanePitch>& H9,
+    Float                          scale,
+    Float*                         p9_scratch,
+    const Vector4i&                stencil,
+    TripletView&                   Hs,
+    IndexT                         h_offset)
+{
+    Vector9    evals;
+    const bool ok = selfadjoint_evd_fixed_bank_shared<9, false>(H9, evals);
+#pragma unroll
+    for(int k = 0; k < 9; ++k)
+        evals(k) = (evals(k) < Float(0)) ? Float(0) : evals(k);
+
+        // Reconstruct unscaled symmetric P (9x9) in p9_scratch (45 * 9 = 405 FMAs).
+#pragma unroll
+    for(int c = 0; c < 9; ++c)
+    {
+        Float vc[9];
+#pragma unroll
+        for(int k = 0; k < 9; ++k)
+            vc[k] = H9(c, k) * evals(k);
+#pragma unroll
+        for(int r = 0; r <= c; ++r)
+        {
+            Float sum = Float(0);
+#pragma unroll
+            for(int k = 0; k < 9; ++k)
+                sum = fma(H9(r, k), vc[k], sum);
+            p9_scratch[r + 9 * c] = sum;
+            p9_scratch[c + 9 * r] = sum;
+        }
+    }
+
+    // Lift H_12 = Q * P * Q^T using the 4x3 Hadamard sign matrix s[v][m] in {+1,-1}.
+    // Apply 0.5 at each contraction stage and multiply by `scale` last so finite
+    // large outputs (up to ~1.2e308) cannot overflow intermediate sums.
+    constexpr Float S[4][3] = {
+        {Float(1), Float(1), Float(1)},
+        {Float(1), Float(-1), Float(-1)},
+        {Float(-1), Float(1), Float(-1)},
+        {Float(-1), Float(-1), Float(1)},
+    };
+
+    IndexT slot = h_offset;
+#pragma unroll
+    for(int a = 0; a < 4; ++a)
+    {
+        // T_a[m](i, j) = 0.5 * sum_{p=0..2} S[a][p] * P(3*p + i, 3*m + j)
+        Float Ta[3][3][3];
+#pragma unroll
+        for(int m = 0; m < 3; ++m)
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+                    Ta[m][i][j] =
+                        Float(0.5)
+                        * (S[a][0] * p9_scratch[(0 + i) + 9 * (3 * m + j)]
+                           + S[a][1] * p9_scratch[(3 + i) + 9 * (3 * m + j)]
+                           + S[a][2] * p9_scratch[(6 + i) + 9 * (3 * m + j)]);
+                }
+
+#pragma unroll
+        for(int b = a; b < 4; ++b)
+        {
+            Matrix3x3 H_ab;
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+                    const Float unscaled =
+                        Float(0.5)
+                        * (S[b][0] * Ta[0][i][j] + S[b][1] * Ta[1][i][j]
+                           + S[b][2] * Ta[2][i][j]);
+                    H_ab(i, j) = unscaled * scale;
+                }
+
+            const IndexT ia = stencil(a);
+            const IndexT ib = stencil(b);
+            if(ia <= ib)
+                Hs(slot++).write(ia, ib, H_ab);
+            else
+                Hs(slot++).write(ib, ia, H_ab.transpose());
+        }
+    }
+    return ok;
+}
+
+/**
+ * Compact 6x6 workspace path for three-vertex (9D) translation-free Hessians
+ * via the orthonormal Helmert basis, overflow-guarded and lifting in 126 FMAs.
+ */
+template <int LanePitch, typename Mat9>
+UIPC_DEVICE inline void reduce_three_vertex_dense_to_6d_fixed_bank(
+    const Mat9& M, FixedBankSoAMap<6, LanePitch>& H6, Float& out_scale)
+{
+    using namespace four_vertex_translation_free_spd_detail;
+
+    constexpr Float ScaleThreshold = DBL_MAX / 64.0;
+    const Float     max_abs        = M.cwiseAbs().maxCoeff();
+    out_scale = (isfinite(max_abs) && max_abs > ScaleThreshold) ? max_abs : Float(1);
+    const Float inv_s = out_scale != Float(1) ? (Float(1) / out_scale) : Float(1);
+
+#pragma unroll
+    for(int c_axis = 0; c_axis < 3; ++c_axis)
+    {
+        Float col0[9], col1[9];
+#pragma unroll
+        for(int row = 0; row < 9; ++row)
+        {
+            Float r0, r1;
+            three_to_relative(M(row, c_axis) * inv_s,
+                              M(row, 3 + c_axis) * inv_s,
+                              M(row, 6 + c_axis) * inv_s,
+                              r0,
+                              r1);
+            col0[row] = r0;
+            col1[row] = r1;
+        }
+        auto finish_col = [&](const Float(&col)[9], int dst_col)
+        {
+#pragma unroll
+            for(int r_axis = 0; r_axis < 3; ++r_axis)
+            {
+                Float r0, r1;
+                three_to_relative(col[r_axis], col[3 + r_axis], col[6 + r_axis], r0, r1);
+                H6(r_axis, dst_col)     = r0;
+                H6(3 + r_axis, dst_col) = r1;
+            }
+        };
+        finish_col(col0, c_axis);
+        finish_col(col1, 3 + c_axis);
+    }
+}
+
+template <int LanePitch, typename TripletView>
+UIPC_DEVICE inline bool project_three_vertex_6d_fixed_bank_and_write(
+    FixedBankSoAMap<6, LanePitch>& H6,
+    Float                          scale,
+    Float*                         p6_scratch,
+    const Vector3i&                stencil,
+    TripletView&                   Hs,
+    IndexT                         h_offset)
+{
+    using namespace four_vertex_translation_free_spd_detail;
+
+    Vector6    evals;
+    const bool ok = selfadjoint_evd_fixed_bank_shared<6, false>(H6, evals);
+#pragma unroll
+    for(int k = 0; k < 6; ++k)
+        evals(k) = (evals(k) < Float(0)) ? Float(0) : evals(k);
+
+        // Reconstruct unscaled symmetric P (6x6) in p6_scratch (21 * 6 = 126 FMAs).
+#pragma unroll
+    for(int c = 0; c < 6; ++c)
+    {
+        Float vc[6];
+#pragma unroll
+        for(int k = 0; k < 6; ++k)
+            vc[k] = H6(c, k) * evals(k);
+#pragma unroll
+        for(int r = 0; r <= c; ++r)
+        {
+            Float sum = Float(0);
+#pragma unroll
+            for(int k = 0; k < 6; ++k)
+                sum = fma(H6(r, k), vc[k], sum);
+            p6_scratch[r + 6 * c] = sum;
+            p6_scratch[c + 6 * r] = sum;
+        }
+    }
+
+    constexpr Float Q[3][2] = {
+        {InvSqrt2, InvSqrt6},
+        {-InvSqrt2, InvSqrt6},
+        {Float(0), Float(-2) * InvSqrt6},
+    };
+
+    IndexT slot = h_offset;
+#pragma unroll
+    for(int a = 0; a < 3; ++a)
+    {
+        Float Ta[2][3][3];
+#pragma unroll
+        for(int m = 0; m < 2; ++m)
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+                    Ta[m][i][j] = Q[a][0] * p6_scratch[(0 + i) + 6 * (3 * m + j)]
+                                  + Q[a][1] * p6_scratch[(3 + i) + 6 * (3 * m + j)];
+                }
+
+#pragma unroll
+        for(int b = a; b < 3; ++b)
+        {
+            Matrix3x3 H_ab;
+#pragma unroll
+            for(int i = 0; i < 3; ++i)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+                    H_ab(i, j) = (Q[b][0] * Ta[0][i][j] + Q[b][1] * Ta[1][i][j]) * scale;
+                }
+
+            const IndexT ia = stencil(a);
+            const IndexT ib = stencil(b);
+            if(ia <= ib)
+                Hs(slot++).write(ia, ib, H_ab);
+            else
+                Hs(slot++).write(ib, ia, H_ab.transpose());
+        }
+    }
+    return ok;
+}
 }  // namespace uipc::backend::cuda

@@ -109,6 +109,7 @@ SimEngine::SimEngine(EngineCreateInfo* info)
 SimEngine::~SimEngine()
 {
     cuda_tool::wait_device();
+    cuda_tool::trim_device_buffer_pool();
 
     // remove the sync callback
     cuda_tool::Debug::set_sync_callback(nullptr);

@@ -2636,6 +2636,17 @@ void launch_trajectory_prefix(const TrajectoryPrefix& prefix, cudaStream_t strea
         k<<<blocks, bd, 0, stream>>>(prefix);
 }
 
+namespace
+{
+    template <typename T>
+    void loose_resize_discard(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
+    {
+        if(size > buffer.capacity())
+            buffer.reserve_discard(static_cast<SizeT>(size * 1.5) + 64);
+        buffer.resize_discard(size);
+    }
+}  // namespace
+
 void InfoStacklessBVHSimplexTrajectoryFilter::do_build(BuildInfo&)
 {
     auto& config = world().scene().config();
@@ -2934,15 +2945,15 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // d_hat. That slack exceeds DetectInfo::skin() (at most d_hat / 2, see
     // GlobalTrajectoryFilter::reuse_candidates), which therefore widens only
     // the leaf tests.
-    point_aabbs.resize(Vs.size());
-    triangle_aabbs.resize(Fs.size());
-    edge_aabbs.resize(Es.size());
-    point_bids.resize(Vs.size());
-    triangle_bids.resize(Fs.size());
-    edge_bids.resize(Es.size());
-    point_cids.resize(Vs.size());
-    triangle_cids.resize(Fs.size());
-    edge_cids.resize(Es.size());
+    point_aabbs.resize_discard(Vs.size());
+    triangle_aabbs.resize_discard(Fs.size());
+    edge_aabbs.resize_discard(Es.size());
+    point_bids.resize_discard(Vs.size());
+    triangle_bids.resize_discard(Fs.size());
+    edge_bids.resize_discard(Es.size());
+    point_cids.resize_discard(Vs.size());
+    triangle_cids.resize_discard(Fs.size());
+    edge_cids.resize_discard(Es.size());
 
     // While the cover split stays, one prefix of two launches
     // (vertex_prep_kernel, prefix_kernel) writes the boxes, the cover
@@ -2953,9 +2964,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // build AABBs for codim vertices
     if(codimVs.size() > 0)
     {
-        codim_point_aabbs.resize(codimVs.size());
-        codim_point_bids.resize(codimVs.size());
-        codim_point_cids.resize(codimVs.size());
+        codim_point_aabbs.resize_discard(codimVs.size());
+        codim_point_bids.resize_discard(codimVs.size());
+        codim_point_cids.resize_discard(codimVs.size());
 
         int  n = static_cast<int>(codimVs.size());
         auto k = InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel;
@@ -3462,9 +3473,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             pairs += n;
             tiles += (n + JudgeTile - 1) / JudgeTile;
         }
-        stored_flags.resize_discard(pairs);
-        judge_tile_counts.resize_discard(tiles);
-        judge_tile_offsets.resize_discard(tiles);
+        loose_resize_discard(stored_flags, pairs);
+        loose_resize_discard(judge_tile_counts, tiles);
+        loose_resize_discard(judge_tile_offsets, tiles);
 
         // Judge list l with leaf_pred; the stored pairs already passed the
         // position-free checks (see the judge kernel).
@@ -3513,7 +3524,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
                 if(ee_pred.alpha != 0.0 && ee_pred.f32_positions.size() > 0)
                 {
-                    judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                    loose_resize_discard(judge_ee_queue, 2 * static_cast<SizeT>(L.n));
                     const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
                         judge_ee_queue.data(),
                         judge_ee_queue.data() + L.n,
@@ -3559,7 +3570,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 const auto flags =
                     stored_flags.view(L.flags - stored_flags.data(), L.n);
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
-                judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                loose_resize_discard(judge_ee_queue, 2 * static_cast<SizeT>(L.n));
                 const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
                     judge_ee_queue.data(),
                     judge_ee_queue.data() + L.n,
@@ -3781,7 +3792,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             auto fit = [](ThisBVH::QueryBuffer& out, SizeT need)
             {
                 if(out.m_pairs.size() < need)
-                    out.reserve(static_cast<SizeT>(need * 1.2) + 1);
+                    out.reserve(static_cast<SizeT>(need * 1.5) + 64);
             };
             fit(candidate_AllP_CodimP_pairs, stored_counts[0]);
             fit(candidate_CodimP_AllE_pairs, stored_counts[1]);
@@ -3854,11 +3865,11 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     SizeT N_PTs     = candidate_AllP_AllT_pairs.size();
     SizeT N_EEs     = candidate_AllE_AllE_pairs.size();
 
-    temp_PPs.resize_discard(N_PCoimP + N_CodimPE + N_PTs + N_EEs);
-    temp_PEs.resize_discard(N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PPs, N_PCoimP + N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PEs, N_CodimPE + N_PTs + N_EEs);
 
-    temp_PTs.resize_discard(N_PTs);
-    temp_EEs.resize_discard(N_EEs);
+    loose_resize_discard(temp_PTs, N_PTs);
+    loose_resize_discard(temp_EEs, N_EEs);
 
     SizeT temp_PP_offset = 0;
     SizeT temp_PE_offset = 0;
@@ -3952,10 +3963,10 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     UIPC_ASSERT(temp_PE_offset == temp_PEs.size(), "size mismatch");
 
     {
-        PPs.resize_discard(temp_PPs.size());
-        PEs.resize_discard(temp_PEs.size());
-        PTs.resize_discard(temp_PTs.size());
-        EEs.resize_discard(temp_EEs.size());
+        loose_resize_discard(PPs, temp_PPs.size());
+        loose_resize_discard(PEs, temp_PEs.size());
+        loose_resize_discard(PTs, temp_PTs.size());
+        loose_resize_discard(EEs, temp_EEs.size());
 
         // One launch for the four lists; DeviceSelect::If for longer lists.
         static_assert(sizeof(Vector2i) == 2 * sizeof(IndexT)
@@ -4097,7 +4108,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
         candidate_AllP_CodimP_pairs.size() + candidate_CodimP_AllE_pairs.size()
         + candidate_AllP_AllT_pairs.size() + candidate_AllE_AllE_pairs.size();
 
-    tois.resize_discard(toi_size);
+    loose_resize_discard(tois, toi_size);
 
     auto offset  = 0;
     auto PP_tois = tois.view(offset, candidate_AllP_CodimP_pairs.size());

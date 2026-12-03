@@ -1326,8 +1326,12 @@ namespace
         if(in_range)
             multi_lr(pdx) = r;
 
-        __shared__ float sum_residual_s[DEFAULT_BLOCKSIZE * 3];
-        __shared__ int   prefix_sum_raw[DEFAULT_WARPNUM];
+        if(level_num <= 1)
+            return;
+
+        constexpr int MAS_RESTRICT_WARPNUM = MAS_RESTRICT_BLOCKSIZE / BANKSIZE;
+        __shared__ float sum_residual_s[MAS_RESTRICT_BLOCKSIZE * 3];
+        __shared__ int   prefix_sum_raw[MAS_RESTRICT_WARPNUM];
         auto             sum_residual = make_dense_1d(sum_residual_s);
         auto             prefix_sum_v = make_dense_1d(prefix_sum_raw);
 
@@ -1336,22 +1340,21 @@ namespace
 
         const unsigned int group_mask = mas_logical_group_mask();
         sum_residual(threadIdx.x)     = 0;
-        sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE)     = 0;
-        sum_residual(threadIdx.x + 2 * DEFAULT_BLOCKSIZE) = 0;
+        sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE)     = 0;
+        sum_residual(threadIdx.x + 2 * MAS_RESTRICT_BLOCKSIZE) = 0;
         __syncwarp(group_mask);
 
         unsigned int connect_msk = is_valid ? fine_conn(idx) : 0U;
 
         if(prefix_sum_v(local_warp_id) == 1)
         {
-            using WarpReduceF = cub::WarpReduce<float, BANKSIZE>;
-            __shared__ typename WarpReduceF::TempStorage temp_reduce_f[DEFAULT_WARPNUM];
-
-            r[0] = WarpReduceF(temp_reduce_f[local_warp_id]).Sum(r[0]);
-            __syncwarp(group_mask);
-            r[1] = WarpReduceF(temp_reduce_f[local_warp_id]).Sum(r[1]);
-            __syncwarp(group_mask);
-            r[2] = WarpReduceF(temp_reduce_f[local_warp_id]).Sum(r[2]);
+#pragma unroll
+            for(int offset = BANKSIZE / 2; offset > 0; offset >>= 1)
+            {
+                r[0] += __shfl_down_sync(group_mask, r[0], offset, BANKSIZE);
+                r[1] += __shfl_down_sync(group_mask, r[1], offset, BANKSIZE);
+                r[2] += __shfl_down_sync(group_mask, r[2], offset, BANKSIZE);
+            }
 
             if(lane_id == 0 && is_valid)
             {
@@ -1368,9 +1371,16 @@ namespace
                                        level_size(l + 1).y,
                                        level_size(l + 2).y);
 
-                    atomicAdd(&(multi_lr(cur)[0]), r[0]);
-                    atomicAdd(&(multi_lr(cur)[1]), r[1]);
-                    atomicAdd(&(multi_lr(cur)[2]), r[2]);
+                    if(l == 0)
+                    {
+                        multi_lr(cur) = r;
+                    }
+                    else
+                    {
+                        atomicAdd(&(multi_lr(cur)[0]), r[0]);
+                        atomicAdd(&(multi_lr(cur)[1]), r[1]);
+                        atomicAdd(&(multi_lr(cur)[2]), r[2]);
+                    }
                 }
             }
         }
@@ -1381,9 +1391,10 @@ namespace
             if(is_valid)
             {
                 atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane), r[0]);
-                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + DEFAULT_BLOCKSIZE),
+                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + MAS_RESTRICT_BLOCKSIZE),
                           r[1]);
-                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane + 2 * DEFAULT_BLOCKSIZE),
+                atomicAdd(&sum_residual(local_warp_id * BANKSIZE + elected_lane
+                                        + 2 * MAS_RESTRICT_BLOCKSIZE),
                           r[2]);
             }
 
@@ -1392,6 +1403,10 @@ namespace
             unsigned int elected_prefix = __popc(connect_msk & lanemask_lt(lane_id));
             if(is_valid && elected_prefix == 0)
             {
+                const Eigen::Vector3f comp_r(
+                    sum_residual(threadIdx.x),
+                    sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE),
+                    sum_residual(threadIdx.x + MAS_RESTRICT_BLOCKSIZE * 2));
                 int cur = idx;
                 for(int l = 0; l < level_num - 1; l++)
                 {
@@ -1405,11 +1420,16 @@ namespace
                                        level_size(l + 1).y,
                                        level_size(l + 2).y);
 
-                    atomicAdd(&(multi_lr(cur)[0]), sum_residual(threadIdx.x));
-                    atomicAdd(&(multi_lr(cur)[1]),
-                              sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE));
-                    atomicAdd(&(multi_lr(cur)[2]),
-                              sum_residual(threadIdx.x + DEFAULT_BLOCKSIZE * 2));
+                    if(l == 0)
+                    {
+                        multi_lr(cur) = comp_r;
+                    }
+                    else
+                    {
+                        atomicAdd(&(multi_lr(cur)[0]), comp_r[0]);
+                        atomicAdd(&(multi_lr(cur)[1]), comp_r[1]);
+                        atomicAdd(&(multi_lr(cur)[2]), comp_r[2]);
+                    }
                 }
             }
         }

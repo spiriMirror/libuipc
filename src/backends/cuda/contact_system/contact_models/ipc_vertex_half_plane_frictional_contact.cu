@@ -312,7 +312,10 @@ namespace
             Matrix3x3 H;
             PH_friction_gradient_hessian(
                 G, H, kt2, d_hat, thickness, mu, eps_v * dt, prev_v, v, P, N);
-            cuda::make_spd(H);
+            // H = J^T * H2x2 * J is already PSD whenever mu * normal_force >= 0.
+            // Keep full 3x3 EVD only as a defensive fallback for non-physical mu < 0.
+            if(!(isfinite(mu) && mu >= 0.0 && isfinite(kt2) && kt2 >= 0.0))
+                cuda::make_spd(H);
             Grad(I).write(vI, G);
             Hess(I).write(vI, vI, H);
         }
@@ -335,25 +338,23 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
         using namespace cuda_tool;
         using namespace sym::ipc_vertex_half_contact;
 
-        if(info.friction_PHs().size() > 0)
-            do_compute_energy_kernel<<<
-                cuda_tool::best_grid_dim((int)info.friction_PHs().size(), do_compute_energy_kernel),
-                cuda_tool::best_block_dim(do_compute_energy_kernel),
-                0,
-                info.stream()>>>(info.energies().viewer(),
-                                 info.friction_PHs().viewer(),
-                                 half_plane->positions().viewer(),
-                                 half_plane->normals().viewer(),
-                                 info.contact_tabular().viewer(),
-                                 info.contact_element_ids().viewer(),
-                                 info.positions().viewer(),
-                                 info.prev_positions().viewer(),
-                                 info.thicknesses().viewer(),
-                                 info.eps_velocity(),
-                                 info.d_hats().viewer(),
-                                 info.half_plane_vertex_offset(),
-                                 info.dt(),
-                                 (int)info.friction_PHs().size());
+        int n = (int)info.friction_PHs().size();
+        if(n > 0)
+            do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                info.energies().viewer(),
+                info.friction_PHs().viewer(),
+                half_plane->positions().viewer(),
+                half_plane->normals().viewer(),
+                info.contact_tabular().viewer(),
+                info.contact_element_ids().viewer(),
+                info.positions().viewer(),
+                info.prev_positions().viewer(),
+                info.thicknesses().viewer(),
+                info.eps_velocity(),
+                info.d_hats().viewer(),
+                info.half_plane_vertex_offset(),
+                info.dt(),
+                n);
     }
 
     virtual void do_assemble(ContactInfo& info) override
@@ -361,28 +362,26 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
         using namespace cuda_tool;
         using namespace sym::ipc_vertex_half_contact;
 
-        if(info.friction_PHs().size())
+        int n = (int)info.friction_PHs().size();
+        if(n > 0)
         {
-            do_assemble_kernel<<<cuda_tool::best_grid_dim(
-                                     (int)info.friction_PHs().size(), do_assemble_kernel),
-                                 cuda_tool::best_block_dim(do_assemble_kernel),
-                                 0,
-                                 info.stream()>>>(info.gradient_only(),
-                                                  info.gradients().viewer(),
-                                                  info.hessians().viewer(),
-                                                  info.friction_PHs().viewer(),
-                                                  half_plane->positions().viewer(),
-                                                  half_plane->normals().viewer(),
-                                                  info.contact_tabular().viewer(),
-                                                  info.contact_element_ids().viewer(),
-                                                  info.positions().viewer(),
-                                                  info.prev_positions().viewer(),
-                                                  info.thicknesses().viewer(),
-                                                  info.eps_velocity(),
-                                                  info.d_hats().viewer(),
-                                                  info.half_plane_vertex_offset(),
-                                                  info.dt(),
-                                                  (int)info.friction_PHs().size());
+            do_assemble_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                info.gradient_only(),
+                info.gradients().viewer(),
+                info.hessians().viewer(),
+                info.friction_PHs().viewer(),
+                half_plane->positions().viewer(),
+                half_plane->normals().viewer(),
+                info.contact_tabular().viewer(),
+                info.contact_element_ids().viewer(),
+                info.positions().viewer(),
+                info.prev_positions().viewer(),
+                info.thicknesses().viewer(),
+                info.eps_velocity(),
+                info.d_hats().viewer(),
+                info.half_plane_vertex_offset(),
+                info.dt(),
+                n);
         }
     }
 

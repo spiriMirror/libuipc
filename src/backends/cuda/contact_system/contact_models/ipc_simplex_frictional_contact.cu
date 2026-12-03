@@ -579,6 +579,63 @@ namespace
 
 namespace
 {
+    // Simplex friction Jacobian has exact Kronecker structure J = w^T (x) basis^T,
+    // so G_a = w[a] * (basis * G2) and H_{a,b} = (w[a]*w[b]) * (basis * H2x2 * basis^T).
+    // Since unscaled H2x2 is PSD, the lifted Hessian is already PSD for finite mu*f > 0
+    // and its exact PSD projection is identically zero otherwise, needing zero shared
+    // memory and zero full-size EVD.
+    template <bool GradientOnly, int K>
+    inline __device__ void assemble_kronecker_friction(
+        const Eigen::Vector<IndexT, K>& indices,
+        const Float (&w)[K],
+        const Matrix<Float, 3, 2>&             basis,
+        const Vector2&                         tan_rel_dx,
+        Float                                  mu,
+        Float                                  f,
+        Float                                  eps_vh,
+        bool                                   mollified,
+        cuda_tool::DoubletVectorView<Float, 3> Gs,
+        IndexT                                 g_offset,
+        cuda_tool::TripletMatrixView<Float, 3> Hs,
+        IndexT                                 h_offset)
+    {
+        using namespace sym::codim_ipc_contact;
+        Vector3 g3 = Vector3::Zero();
+        if(!mollified)
+        {
+            Vector2 G2;
+            friction_gradient(G2, mu, f, eps_vh, tan_rel_dx);
+            g3 = basis * G2;
+        }
+#pragma unroll
+        for(int a = 0; a < K; ++a)
+            Gs(g_offset + a).write(indices(a), w[a] * g3);
+
+        if constexpr(!GradientOnly)
+        {
+            Matrix3x3   M            = Matrix3x3::Zero();
+            const Float signed_scale = mu * f;
+            if(!mollified && isfinite(signed_scale) && signed_scale > Float(0))
+            {
+                Matrix2x2 H2x2;
+                friction_hessian(H2x2, mu, f, eps_vh, tan_rel_dx);
+                M = basis * H2x2 * basis.transpose();
+            }
+            IndexT off = h_offset;
+#pragma unroll
+            for(int a = 0; a < K; ++a)
+            {
+#pragma unroll
+                for(int b = a; b < K; ++b)
+                {
+                    const IndexT L = indices(a) <= indices(b) ? indices(a) : indices(b);
+                    const IndexT R = indices(a) <= indices(b) ? indices(b) : indices(a);
+                    Hs(off++).write(L, R, (w[a] * w[b]) * M);
+                }
+            }
+        }
+    }
+
     template <bool GradientOnly>
     __global__ void do_assemble_kernel(cuda_tool::CDense2D<ContactCoeff> table,
                                        cuda_tool::CBufferView<IndexT> contact_ids,
@@ -608,10 +665,8 @@ namespace
         if(idx >= n)
             return;
 
-        constexpr int    SharedLanePitch = 16;
-        __shared__ Float shared_h[GradientOnly ? 1 : 12 * 12 * SharedLanePitch];
-
         using namespace sym::codim_ipc_contact;
+        const Float eps_vh = eps_v * dt;
 
         if(idx < ee_offset)
         {
@@ -634,35 +689,17 @@ namespace
             const auto& T1      = Ps(PT[2]);
             const auto& T2      = Ps(PT[3]);
 
-            // closest point, tangent basis and normal force of this frame
             const FrictionLagged& L = lagged(idx);
-
-            Vector12 G;
-            if constexpr(GradientOnly)
-            {
-                PT_friction_gradient(
-                    G, L, mu, eps_v * dt, prev_P, prev_T0, prev_T1, prev_T2, P, T0, T1, T2);
-                DoubletVectorAssembler DVA{PT_Gs};
-                DVA.segment<4>(i * 4).write(PT, G);
-            }
-            else
-            {
-                FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                const bool hessian_is_psd = PT_friction_gradient_hessian(
-                    G, H, L, mu, eps_v * dt, prev_P, prev_T0, prev_T1, prev_T2, P, T0, T1, T2);
-                DoubletVectorAssembler DVA{PT_Gs};
-                DVA.segment<4>(i * 4).write(PT, G);
-                TripletMatrixAssembler TMA{PT_Hs};
-                auto H_range = TMA.half_block<4>(i * SimplexFrictionalContact::PTHalfHessianSize);
-                if(hessian_is_psd)
-                    H_range.write_expression(PT, H);
-                else
-                {
-                    Vector12 eigen_values;
-                    selfadjoint_evd_fixed_bank_shared<12>(H, eigen_values);
-                    H_range.write_psd_from_eigendecomposition(PT, H, eigen_values);
-                }
-            }
+            Float                 f;
+            Vector2               beta;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, beta, basis);
+            Vector2 tan_rel_dx;
+            PT_friction_tan_rel_dx(
+                tan_rel_dx, basis, beta, prev_P, prev_T0, prev_T1, prev_T2, P, T0, T1, T2);
+            const Float w[4] = {Float(1), Float(-1) + beta[0] + beta[1], -beta[0], -beta[1]};
+            assemble_kronecker_friction<GradientOnly, 4>(
+                PT, w, basis, tan_rel_dx, mu, f, eps_vh, false, PT_Gs, i * 4, PT_Hs, i * SimplexFrictionalContact::PTHalfHessianSize);
         }
         else if(idx < pe_offset)
         {
@@ -685,48 +722,21 @@ namespace
             const Vector3& Eb0      = Ps(EE[2]);
             const Vector3& Eb1      = Ps(EE[3]);
 
-            // mollifier, closest points, tangent basis and normal force of this frame
-            const FrictionLagged& L         = lagged(idx);
-            bool                  mollified = friction_lagged_mollified(L);
-
-            Vector12 G;
-            if constexpr(GradientOnly)
+            const FrictionLagged& L          = lagged(idx);
+            const bool            mollified  = friction_lagged_mollified(L);
+            Float                 f          = Float(0);
+            Vector2               gamma      = Vector2::Zero();
+            Matrix<Float, 3, 2>   basis      = Matrix<Float, 3, 2>::Zero();
+            Vector2               tan_rel_dx = Vector2::Zero();
+            if(!mollified)
             {
-                if(mollified)
-                    G.setZero();
-                else
-                    EE_friction_gradient(
-                        G, L, mu, eps_v * dt, prev_Ea0, prev_Ea1, prev_Eb0, prev_Eb1, Ea0, Ea1, Eb0, Eb1);
-                DoubletVectorAssembler DVA{EE_Gs};
-                DVA.segment<4>(i * 4).write(EE, G);
+                unpack_friction_lagged(L, f, gamma, basis);
+                EE_friction_tan_rel_dx(
+                    tan_rel_dx, basis, gamma, prev_Ea0, prev_Ea1, prev_Eb0, prev_Eb1, Ea0, Ea1, Eb0, Eb1);
             }
-            else
-            {
-                FixedBankSoAMap<12, SharedLanePitch> H(shared_h + threadIdx.x);
-                bool                                 hessian_is_psd = mollified;
-                if(mollified)
-                {
-                    G.setZero();
-                    H.setZero();
-                }
-                else
-                {
-                    hessian_is_psd = EE_friction_gradient_hessian(
-                        G, H, L, mu, eps_v * dt, prev_Ea0, prev_Ea1, prev_Eb0, prev_Eb1, Ea0, Ea1, Eb0, Eb1);
-                }
-                DoubletVectorAssembler DVA{EE_Gs};
-                DVA.segment<4>(i * 4).write(EE, G);
-                TripletMatrixAssembler TMA{EE_Hs};
-                auto H_range = TMA.half_block<4>(i * SimplexFrictionalContact::EEHalfHessianSize);
-                if(hessian_is_psd)
-                    H_range.write_expression(EE, H);
-                else
-                {
-                    Vector12 eigen_values;
-                    selfadjoint_evd_fixed_bank_shared<12>(H, eigen_values);
-                    H_range.write_psd_from_eigendecomposition(EE, H, eigen_values);
-                }
-            }
+            const Float w[4] = {Float(1) - gamma[0], gamma[0], gamma[1] - Float(1), -gamma[1]};
+            assemble_kronecker_friction<GradientOnly, 4>(
+                EE, w, basis, tan_rel_dx, mu, f, eps_vh, mollified, EE_Gs, i * 4, EE_Hs, i * SimplexFrictionalContact::EEHalfHessianSize);
         }
         else if(idx < pp_offset)
         {
@@ -744,34 +754,17 @@ namespace
             const Vector3& E0      = Ps(PE[1]);
             const Vector3& E1      = Ps(PE[2]);
 
-            // closest point, tangent basis and normal force of this frame
             const FrictionLagged& L = lagged(idx);
-
-            Vector9 G;
-            if constexpr(GradientOnly)
-            {
-                PE_friction_gradient(G, L, mu, eps_v * dt, prev_P, prev_E0, prev_E1, P, E0, E1);
-                DoubletVectorAssembler DVA{PE_Gs};
-                DVA.segment<3>(i * 3).write(PE, G);
-            }
-            else
-            {
-                FixedBankSoAMap<9, SharedLanePitch> H(shared_h + threadIdx.x);
-                const bool hessian_is_psd = PE_friction_gradient_hessian(
-                    G, H, L, mu, eps_v * dt, prev_P, prev_E0, prev_E1, P, E0, E1);
-                DoubletVectorAssembler DVA{PE_Gs};
-                DVA.segment<3>(i * 3).write(PE, G);
-                TripletMatrixAssembler TMA{PE_Hs};
-                auto H_range = TMA.half_block<3>(i * SimplexFrictionalContact::PEHalfHessianSize);
-                if(hessian_is_psd)
-                    H_range.write_expression(PE, H);
-                else
-                {
-                    Vector9 eigen_values;
-                    selfadjoint_evd_fixed_bank_shared<9>(H, eigen_values);
-                    H_range.write_psd_from_eigendecomposition(PE, H, eigen_values);
-                }
-            }
+            Float                 f;
+            Vector2               w_lag;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, w_lag, basis);
+            const Float eta = w_lag[0];
+            Vector2     tan_rel_dx;
+            PE_friction_tan_rel_dx(tan_rel_dx, basis, eta, prev_P, prev_E0, prev_E1, P, E0, E1);
+            const Float w[3] = {Float(1), eta - Float(1), -eta};
+            assemble_kronecker_friction<GradientOnly, 3>(
+                PE, w, basis, tan_rel_dx, mu, f, eps_vh, false, PE_Gs, i * 3, PE_Hs, i * SimplexFrictionalContact::PEHalfHessianSize);
         }
         else
         {
@@ -787,34 +780,16 @@ namespace
             const Vector3& P0      = Ps(PP[0]);
             const Vector3& P1      = Ps(PP[1]);
 
-            // tangent basis and normal force of this frame
             const FrictionLagged& L = lagged(idx);
-
-            Vector6 G;
-            if constexpr(GradientOnly)
-            {
-                PP_friction_gradient(G, L, mu, eps_v * dt, prev_P0, prev_P1, P0, P1);
-                DoubletVectorAssembler DVA{PP_Gs};
-                DVA.segment<2>(i * 2).write(PP, G);
-            }
-            else
-            {
-                FixedBankSoAMap<6, SharedLanePitch> H(shared_h + threadIdx.x);
-                const bool hessian_is_psd = PP_friction_gradient_hessian(
-                    G, H, L, mu, eps_v * dt, prev_P0, prev_P1, P0, P1);
-                DoubletVectorAssembler DVA{PP_Gs};
-                DVA.segment<2>(i * 2).write(PP, G);
-                TripletMatrixAssembler TMA{PP_Hs};
-                auto H_range = TMA.half_block<2>(i * SimplexFrictionalContact::PPHalfHessianSize);
-                if(hessian_is_psd)
-                    H_range.write_expression(PP, H);
-                else
-                {
-                    Vector6 eigen_values;
-                    selfadjoint_evd_fixed_bank_shared<6>(H, eigen_values);
-                    H_range.write_psd_from_eigendecomposition(PP, H, eigen_values);
-                }
-            }
+            Float                 f;
+            Vector2               w_lag;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, w_lag, basis);
+            Vector2 tan_rel_dx;
+            PP_friction_tan_rel_dx(tan_rel_dx, basis, prev_P0, prev_P1, P0, P1);
+            const Float w[2] = {Float(1), Float(-1)};
+            assemble_kronecker_friction<GradientOnly, 2>(
+                PP, w, basis, tan_rel_dx, mu, f, eps_vh, false, PP_Gs, i * 2, PP_Hs, i * SimplexFrictionalContact::PPHalfHessianSize);
         }
     }
 
@@ -849,10 +824,8 @@ void launch_ipc_simplex_frictional_contact_assembly(const IPCSimplexFrictionalCo
     auto launch = [&]<bool GradientOnly>()
     {
         auto      k          = do_assemble_kernel<GradientOnly>;
-        const int block_size = GradientOnly ? cuda_tool::best_block_dim(k) : 12;
-        const int grid_size  = GradientOnly ?
-                                   cuda_tool::best_grid_dim(total, k) :
-                                   total / block_size + (total % block_size != 0);
+        const int block_size = cuda_tool::spread_block_dim;
+        const int grid_size  = cuda_tool::spread_grid_dim(total);
         k<<<grid_size, block_size, 0, info.stream>>>(info.contact_tabular.viewer(),
                                                      info.contact_element_ids.viewer(),
                                                      info.positions.viewer(),
@@ -911,8 +884,11 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
             return false;
         lagged_candidates_version = candidates_version;
         lagged_tabular_version    = tabular_version;
-        lagged.resize_discard(info.friction_PTs().size() + info.friction_EEs().size()
-                              + info.friction_PEs().size() + info.friction_PPs().size());
+        const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
+                            + info.friction_PEs().size() + info.friction_PPs().size();
+        if(total > lagged.capacity())
+            lagged.reserve_discard(static_cast<SizeT>(total * 1.5) + 64);
+        lagged.resize_discard(total);
         return true;
     }
 

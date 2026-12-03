@@ -66,7 +66,7 @@ namespace
     void loose_resize(cuda_tool::DeviceBuffer<T>& buffer, SizeT size, Float reserve_ratio)
     {
         if(buffer.capacity() < size)
-            buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio));
+            buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
         buffer.resize_discard(size);
     }
 

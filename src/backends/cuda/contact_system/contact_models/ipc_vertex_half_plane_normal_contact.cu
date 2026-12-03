@@ -226,8 +226,9 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
     {
         using namespace cuda_tool;
 
-        if(info.PHs().size() > 0)
-            do_compute_energy_kernel<<<cuda_tool::best_grid_dim((int)info.PHs().size(), do_compute_energy_kernel), cuda_tool::best_block_dim(do_compute_energy_kernel), 0, info.stream()>>>(
+        int n = (int)info.PHs().size();
+        if(n > 0)
+            do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 info.energies().viewer(),
                 info.PHs().viewer(),
                 half_plane->positions().viewer(),
@@ -239,16 +240,17 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
                 info.half_plane_vertex_offset(),
                 info.d_hats().viewer(),
                 info.dt(),
-                (int)info.PHs().size());
+                n);
     }
 
     virtual void do_assemble(ContactInfo& info) override
     {
         using namespace cuda_tool;
 
-        if(info.PHs().size())
+        int n = (int)info.PHs().size();
+        if(n > 0)
         {
-            do_assemble_kernel<<<cuda_tool::best_grid_dim((int)info.PHs().size(), do_assemble_kernel), cuda_tool::best_block_dim(do_assemble_kernel), 0, info.stream()>>>(
+            do_assemble_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 info.gradient_only(),
                 info.gradients().viewer(),
                 info.hessians().viewer(),
@@ -262,7 +264,7 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
                 info.d_hats().viewer(),
                 info.half_plane_vertex_offset(),
                 info.dt(),
-                (int)info.PHs().size());
+                n);
         }
     }
 
