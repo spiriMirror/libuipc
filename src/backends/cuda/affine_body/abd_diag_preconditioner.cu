@@ -295,8 +295,9 @@ class ABDDiagPreconditioner final : public LocalPreconditioner
         int n = (int)diag_inv.size();
         if(n > 0)
         {
-            auto k = abd_diag_preconditioner_do_apply_kernel;
-            k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
+            constexpr int block_dim = 32;
+            const int     grid      = (n + block_dim - 1) / block_dim;
+            abd_diag_preconditioner_do_apply_kernel<<<grid, block_dim, 0, info.stream()>>>(
                 info.r(), info.z(), converged.cviewer(), diag_inv.view(), n);
         }
     }
