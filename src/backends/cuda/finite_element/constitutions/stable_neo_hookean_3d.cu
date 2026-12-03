@@ -116,7 +116,8 @@ namespace
         auto Vdt2 = volumes(I) * dt * dt;
 
         Matrix3x3 dEdF;
-        SNH::dEdF(dEdF, mu, lambda, F);
+        Float     J;
+        SNH::dEdF_with_det(dEdF, J, mu, lambda, F);
         auto VecdEdF = flatten(dEdF);
         VecdEdF *= Vdt2;
 
@@ -146,89 +147,98 @@ namespace
         if(gradient_only)
             return;
 
-        // analytically SPD-projected 9x9 energy Hessian (Stiff SNK1);
-        // scaling by the positive Vdt2 commutes with the projection
-        Matrix9x9 ddEddF;
         if constexpr(ProjectHessian)
-            SNH::ddEddF_spd(ddEddF, mu, lambda, F);
-        else
-            ddEddF = tet_diff::exact_hessian(F, mu, lambda);
-        ddEddF *= Vdt2;
-
-        // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
-        // vertex is the one with the smaller global index (ties keep the local
-        // order), i.e. the lower rank below. Visiting the blocks by rank lets
-        // each left vertex form its products shape_gradient(k) *
-        // ddEddF(3k+a, 3l+b) once for all of its blocks; every block still
-        // adds the same terms in the same order as
-        // fem::project_F_hessian_block, so the result is bitwise unchanged.
-        int rank[StencilSize];
-#pragma unroll
-        for(int v = 0; v < StencilSize; ++v)
         {
-            rank[v] = 0;
-#pragma unroll
-            for(int u = 0; u < StencilSize; ++u)
+            auto write_block = [&](int a, int b, const Matrix3x3& H_ab)
             {
-                if(u != v && (tet(u) < tet(v) || (tet(u) == tet(v) && u < v)))
-                    ++rank[v];
-            }
+                const int lo   = min(a, b);
+                const int hi   = max(a, b);
+                const int slot = I * HalfHessianSize + lo * (7 - lo) / 2 + hi;
+                const int ta   = tet(a);
+                const int tb   = tet(b);
+                if(ta < tb || (ta == tb && a <= b))
+                    H3x3s(slot).write(ta, tb, H_ab);
+                else
+                    H3x3s(slot).write(tb, ta, H_ab.transpose());
+            };
+            SNH::project_tet_hessian_spd(mu, lambda, F, J, Vdt2, shape_gradients, write_block);
         }
-
-        int     local[StencilSize];  // local vertex of each rank
-        Vector3 G[StencilSize];      // its shape gradient
-#pragma unroll
-        for(int r = 0; r < StencilSize; ++r)
+        else
         {
-            local[r] = 0;
-            G[r]     = shape_gradients.col(0);
+            Matrix9x9 ddEddF = tet_diff::exact_hessian(F, mu, lambda);
+            ddEddF *= Vdt2;
+
+            // Block (i, j), i <= j, sits at offset i * (7 - i) / 2 + j and its left
+            // vertex is the one with the smaller global index (ties keep the local
+            // order), i.e. the lower rank below.
+            int rank[StencilSize];
 #pragma unroll
-            for(int v = 1; v < StencilSize; ++v)
+            for(int v = 0; v < StencilSize; ++v)
             {
-                if(rank[v] == r)
+                rank[v] = 0;
+#pragma unroll
+                for(int u = 0; u < StencilSize; ++u)
                 {
-                    local[r] = v;
-                    G[r]     = shape_gradients.col(v);
+                    if(u != v && (tet(u) < tet(v) || (tet(u) == tet(v) && u < v)))
+                        ++rank[v];
                 }
             }
-        }
 
+            int     local[StencilSize];  // local vertex of each rank
+            Vector3 G[StencilSize];      // its shape gradient
 #pragma unroll
-        for(int r = 0; r < StencilSize; ++r)
-        {
-            Matrix3x3 H[StencilSize];  // blocks (r, s), s >= r
-#pragma unroll
-            for(int s = r; s < StencilSize; ++s)
-                H[s].setZero();
-
-#pragma unroll
-            for(int a = 0; a < 3; ++a)
+            for(int r = 0; r < StencilSize; ++r)
             {
+                local[r] = 0;
+                G[r]     = shape_gradients.col(0);
 #pragma unroll
-                for(int b = 0; b < 3; ++b)
+                for(int v = 1; v < StencilSize; ++v)
                 {
-#pragma unroll
-                    for(int k = 0; k < 3; ++k)
+                    if(rank[v] == r)
                     {
-#pragma unroll
-                        for(int l = 0; l < 3; ++l)
-                        {
-                            Float product = G[r](k) * ddEddF(3 * k + a, 3 * l + b);
-#pragma unroll
-                            for(int s = r; s < StencilSize; ++s)
-                                H[s](a, b) += product * G[s](l);
-                        }
+                        local[r] = v;
+                        G[r]     = shape_gradients.col(v);
                     }
                 }
             }
 
 #pragma unroll
-            for(int s = r; s < StencilSize; ++s)
+            for(int r = 0; r < StencilSize; ++r)
             {
-                int lo = min(local[r], local[s]);
-                int hi = max(local[r], local[s]);
-                H3x3s(I * HalfHessianSize + lo * (7 - lo) / 2 + hi)
-                    .write(tet(local[r]), tet(local[s]), H[s]);
+                Matrix3x3 H[StencilSize];  // blocks (r, s), s >= r
+#pragma unroll
+                for(int s = r; s < StencilSize; ++s)
+                    H[s].setZero();
+
+#pragma unroll
+                for(int a = 0; a < 3; ++a)
+                {
+#pragma unroll
+                    for(int b = 0; b < 3; ++b)
+                    {
+#pragma unroll
+                        for(int k = 0; k < 3; ++k)
+                        {
+#pragma unroll
+                            for(int l = 0; l < 3; ++l)
+                            {
+                                Float product = G[r](k) * ddEddF(3 * k + a, 3 * l + b);
+#pragma unroll
+                                for(int s = r; s < StencilSize; ++s)
+                                    H[s](a, b) += product * G[s](l);
+                            }
+                        }
+                    }
+                }
+
+#pragma unroll
+                for(int s = r; s < StencilSize; ++s)
+                {
+                    int lo = min(local[r], local[s]);
+                    int hi = max(local[r], local[s]);
+                    H3x3s(I * HalfHessianSize + lo * (7 - lo) / 2 + hi)
+                        .write(tet(local[r]), tet(local[s]), H[s]);
+                }
             }
         }
     }
