@@ -72,12 +72,11 @@ namespace fixed_bank_soa_evd_detail
         }
         else
         {
-            const Float inv_mx = 1.0 / mx;
-            const Float xs     = x * inv_mx;
-            const Float zs     = z * inv_mx;
-            const Float inv_r  = rsqrt(fma(xs, xs, zs * zs));
-            c                  = xs * inv_r;
-            s                  = -zs * inv_r;
+            const Float xs    = x / mx;
+            const Float zs    = z / mx;
+            const Float inv_r = rsqrt(fma(xs, xs, zs * zs));
+            c                 = xs * inv_r;
+            s                 = -zs * inv_r;
         }
     }
 
@@ -426,24 +425,27 @@ UIPC_DEVICE bool selfadjoint_evd_fixed_bank_shared(Workspace& eigen_vectors,
     // SelfAdjointEigenSolver treats only the lower triangle as authoritative.
     Float scale    = 0.0;
     bool  all_zero = true;
+    bool  bad      = false;
     for(int col = 0; col < N; ++col)
     {
         for(int row = col; row < N; ++row)
         {
             const Float a = fabs(eigen_vectors(row, col));
+            if(!isfinite(a))
+                bad = true;
             if(a != 0.0)
                 all_zero = false;
             if(a > scale)
                 scale = a;
         }
     }
-    if(all_zero)
+    if(bad || all_zero)
     {
         eigen_values.setZero();
         for(int col = 0; col < N; ++col)
             for(int row = 0; row < N; ++row)
                 eigen_vectors(row, col) = (row == col) ? 1.0 : 0.0;
-        return true;
+        return !bad;
     }
     if(scale == 0.0)
         scale = 1.0;

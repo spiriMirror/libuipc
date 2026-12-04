@@ -116,6 +116,7 @@ void AffineBodyDynamics::init()
 
 void AffineBodyDynamics::Impl::init(WorldVisitor& world)
 {
+    cached_transform_slots.clear();
     _init_dof_info();
 
     _build_constitutions(world);

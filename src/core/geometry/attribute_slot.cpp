@@ -1,9 +1,26 @@
 #include <uipc/geometry/attribute_collection.h>
 #include <uipc/common/log.h>
 #include <uipc/geometry/attribute_debug_info.h>
+#include <atomic>
 
 namespace uipc::geometry
 {
+TimePoint next_attribute_time_point() noexcept
+{
+    static std::atomic<TimePoint::rep> last_rep{0};
+    const auto                         now_rep =
+        std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    auto prev = last_rep.load(std::memory_order_relaxed);
+    while(true)
+    {
+        const auto next = now_rep > prev ? now_rep : (prev + 1);
+        if(last_rep.compare_exchange_weak(prev, next, std::memory_order_relaxed, std::memory_order_relaxed))
+        {
+            return TimePoint{TimePoint::duration{next}};
+        }
+    }
+}
+
 std::string_view IAttributeSlot::name() const noexcept
 {
     return get_name();
@@ -84,7 +101,7 @@ void IAttributeSlot::share_from(const IAttributeSlot& other) noexcept
 {
     if(std::addressof(other) == this)
         return;
-    last_modified(std::chrono::high_resolution_clock::now());
+    last_modified(next_attribute_time_point());
     do_share_from(other);
 }
 
@@ -100,16 +117,16 @@ const IAttribute& IAttributeSlot::attribute() const noexcept
 
 void IAttributeSlot::rw_access()
 {
-    last_modified(std::chrono::high_resolution_clock::now());
+    last_modified(next_attribute_time_point());
     make_owned();
 }
 
 void check_view(const IAttributeSlot* slot)
 {
     UIPC_ASSERT_THROW(slot,
-                "You are trying to access a nullptr attribute slot, please check if the attribute name is correct.\n"
-                "The last attribute name (thread local) you tried to find is: {}",
-                AttributeDebugInfo::thread_local_last_not_found_name());
+                      "You are trying to access a nullptr attribute slot, please check if the attribute name is correct.\n"
+                      "The last attribute name (thread local) you tried to find is: {}",
+                      AttributeDebugInfo::thread_local_last_not_found_name());
 }
 
 void IAttributeSlot::last_modified(const TimePoint& tp)

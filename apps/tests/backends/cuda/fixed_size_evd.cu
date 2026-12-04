@@ -371,3 +371,53 @@ TEST_CASE("contact continuous layout rejects aggregate IndexT overflow", "[conta
                           IndexMax - 2, SizeT{1}, SizeT{1}, SizeT{1}),
                       uipc::Exception);
 }
+
+namespace
+{
+__global__ void subnormal_and_nonfinite_evd_kernel(int* out_ok)
+{
+    if(blockIdx.x * blockDim.x + threadIdx.x > 0)
+        return;
+
+    // 1) Subnormal fast_givens must not overflow 1/mx to +Inf -> NaN
+    Float c = 0.0, s = 0.0;
+    fixed_bank_soa_evd_detail::fast_givens(
+        std::numeric_limits<Float>::denorm_min(), Float(1e-310), c, s);
+    bool givens_ok = isfinite(c) && isfinite(s) && fabs(c * c + s * s - 1.0) < 1e-14;
+
+    // 2) Non-finite input to selfadjoint_evd_fixed_bank_shared<2> and <6> must
+    //    return false with zero eigenvalues and identity eigenvectors (no NaN leak).
+    __shared__ Float      smem2[2 * 2 * 1];
+    __shared__ Float      smem6[6 * 6 * 1];
+    FixedBankSoAMap<2, 1> w2(smem2);
+    w2(0, 0) = std::numeric_limits<Float>::infinity();
+    w2(1, 0) = Float(1.0);
+    w2(1, 1) = Float(2.0);
+    Vector<Float, 2> ev2;
+    bool ok2 = !selfadjoint_evd_fixed_bank_shared<2>(w2, ev2) && isfinite(ev2(0))
+               && isfinite(ev2(1)) && ev2.norm() == Float(0.0);
+
+    FixedBankSoAMap<6, 1> w6(smem6);
+    for(int c_i = 0; c_i < 6; ++c_i)
+        for(int r_i = 0; r_i < 6; ++r_i)
+            w6(r_i, c_i) = Float(0.0);
+    w6(2, 1) = std::numeric_limits<Float>::quiet_NaN();
+    Vector<Float, 6> ev6;
+    bool             ok6 = !selfadjoint_evd_fixed_bank_shared<6>(w6, ev6);
+    for(int k = 0; k < 6; ++k)
+        ok6 = ok6 && isfinite(ev6(k)) && ev6(k) == Float(0.0);
+
+    out_ok[0] = (givens_ok && ok2 && ok6) ? 1 : 0;
+}
+}  // namespace
+
+TEST_CASE("fixed_bank_soa_evd handles subnormal Givens and non-finite inputs without NaN",
+          "[fixed_size_evd]")
+{
+    DeviceAllocation<int> d_ok(1);
+    subnormal_and_nonfinite_evd_kernel<<<1, 1>>>(d_ok.data());
+    CUDA_TOOL_CHECK(cudaGetLastError());
+    int h_ok = 0;
+    CUDA_TOOL_CHECK(cudaMemcpy(&h_ok, d_ok.data(), sizeof(int), cudaMemcpyDeviceToHost));
+    REQUIRE(h_ok == 1);
+}

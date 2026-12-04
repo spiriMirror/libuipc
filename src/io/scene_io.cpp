@@ -435,6 +435,7 @@ class SceneSurfaceCache::Impl
         SlotStamp                 e_topo;
         SlotStamp                 f_is_surf;
         SlotStamp                 f_topo;
+        SlotStamp                 f_orient;
         SlotStamp                 thickness;
         SlotStamp                 pos;
         SlotStamp                 trans;
@@ -446,15 +447,16 @@ class SceneSurfaceCache::Impl
     Scene&                             m_scene;
     IndexT                             m_dim   = 2;
     bool                               m_valid = false;
-    U<geometry::SimplicialComplex>     m_surface;
-    vector<Vector3>                    m_positions;
+    S<geometry::SimplicialComplex>     m_surface;
+    S<vector<Vector3>>                 m_positions;
     vector<GeoEntry>                   m_entries;
     vector<detail::MatchedSurfaceSlot> m_matching;
 
     Impl(Scene& scene, IndexT dim)
         : m_scene(scene)
         , m_dim(dim)
-        , m_surface(uipc::make_unique<geometry::SimplicialComplex>())
+        , m_surface(uipc::make_shared<geometry::SimplicialComplex>())
+        , m_positions(uipc::make_shared<vector<Vector3>>())
     {
         UIPC_ASSERT_THROW(dim == -1 || dim == 0 || dim == 1 || dim == 2,
                           "Unsupported input dimension {} (expected dim=-1/0/1/2).",
@@ -490,14 +492,12 @@ class SceneSurfaceCache::Impl
         if(sc_dim >= 2)
         {
             if(!(e.f_is_surf == SlotStamp::capture(sc->triangles().find<IndexT>(builtin::is_surf)))
-               || !(e.f_topo == SlotStamp::capture(sc->triangles().find<Vector3i>(builtin::topo))))
+               || !(e.f_topo == SlotStamp::capture(sc->triangles().find<Vector3i>(builtin::topo)))
+               || !(e.f_orient == SlotStamp::capture(sc->triangles().find<IndexT>(builtin::orient))))
                 return false;
         }
-        if(sc_dim <= 1)
-        {
-            if(!(e.thickness == SlotStamp::capture(sc->vertices().find<Float>(builtin::thickness))))
-                return false;
-        }
+        if(!(e.thickness == SlotStamp::capture(sc->vertices().find<Float>(builtin::thickness))))
+            return false;
         return true;
     }
 
@@ -505,7 +505,7 @@ class SceneSurfaceCache::Impl
     {
         using namespace uipc::geometry;
 
-        m_surface = uipc::make_unique<SimplicialComplex>(
+        m_surface = uipc::make_shared<SimplicialComplex>(
             SceneIO{m_scene}.simplicial_surface(m_dim));
 
         m_entries.clear();
@@ -537,12 +537,11 @@ class SceneSurfaceCache::Impl
                     SlotStamp::capture(sc->triangles().find<IndexT>(builtin::is_surf));
                 e.f_topo =
                     SlotStamp::capture(sc->triangles().find<Vector3i>(builtin::topo));
+                e.f_orient =
+                    SlotStamp::capture(sc->triangles().find<IndexT>(builtin::orient));
             }
-            if(sc_dim <= 1)
-            {
-                e.thickness =
-                    SlotStamp::capture(sc->vertices().find<Float>(builtin::thickness));
-            }
+            e.thickness =
+                SlotStamp::capture(sc->vertices().find<Float>(builtin::thickness));
             e.pos   = SlotStamp::capture(&sc->positions());
             e.trans = SlotStamp::capture(&sc->transforms());
 
@@ -574,7 +573,16 @@ class SceneSurfaceCache::Impl
                     m_surface->vertices().size());
 
         auto pos_view = m_surface->positions().view();
-        m_positions.assign(pos_view.begin(), pos_view.end());
+        if(!m_positions || m_positions.use_count() > 1
+           || m_positions->capacity() < pos_view.size())
+        {
+            m_positions =
+                uipc::make_shared<vector<Vector3>>(pos_view.begin(), pos_view.end());
+        }
+        else
+        {
+            m_positions->assign(pos_view.begin(), pos_view.end());
+        }
         m_valid = true;
     }
 
@@ -627,7 +635,7 @@ class SceneSurfaceCache::Impl
 
             for(SizeT inst = 0; inst < e.instance_count; ++inst)
             {
-                Vector3* dst = m_positions.data() + e.dst_offset + inst * e.surf_v_count;
+                Vector3* dst = m_positions->data() + e.dst_offset + inst * e.surf_v_count;
                 const Matrix4x4& T = src_trans[inst];
                 if(T.isIdentity())
                 {
@@ -690,7 +698,17 @@ const geometry::SimplicialComplex& SceneSurfaceCache::surface() const noexcept
     return *m_impl->m_surface;
 }
 
+S<geometry::SimplicialComplex> SceneSurfaceCache::surface_shared() const noexcept
+{
+    return m_impl->m_surface;
+}
+
 span<const Vector3> SceneSurfaceCache::positions() const noexcept
+{
+    return *m_impl->m_positions;
+}
+
+S<const vector<Vector3>> SceneSurfaceCache::positions_buffer() const noexcept
 {
     return m_impl->m_positions;
 }

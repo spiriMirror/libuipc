@@ -763,9 +763,9 @@ void SimEngine::advance()
 
                     // newton/min_iter is a pure hard floor (default 0 = off);
                     // the semi-implicit Kmin lives in newton/semi_implicit/K_min
-                    bool converged =
-                        tol_converged
-                        || semi_implicit_converged(newton_iter, m_frame_last_line_search_alpha);
+                    const bool si_converged =
+                        semi_implicit_converged(newton_iter, m_frame_last_line_search_alpha);
+                    bool converged = tol_converged || si_converged;
                     bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
                     if(terminated)
                     {
@@ -802,8 +802,22 @@ void SimEngine::advance()
     }
     catch(const std::exception& e)
     {
-        logger::error("Engine Advance Error: {}", e.what());
-        status().push_back(core::EngineStatus::error(e.what()));
+        std::string msg = e.what();
+        if(m_global_linear_system)
+        {
+            try
+            {
+                (void)m_global_linear_system->last_solve_iterations();
+            }
+            catch(const std::exception& solver_err)
+            {
+                // Prefer the earlier linear-solver diagnostic when an async
+                // Mode 2 solve failed before line search synchronized.
+                msg = solver_err.what();
+            }
+        }
+        logger::error("Engine Advance Error: {}", msg);
+        status().push_back(core::EngineStatus::error(msg));
     }
 }
 }  // namespace uipc::backend::cuda

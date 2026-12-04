@@ -5,6 +5,7 @@ namespace uipc::backend::cuda
 {
 void SimEngine::do_sync()
 {
+    activate_device();
     try
     {
         // Sync the device

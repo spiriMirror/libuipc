@@ -30,6 +30,7 @@
 #include <cuda_tool/cuda_tool.h>
 #include <kernel_cout.h>
 #include <utils/codim_thickness.h>
+#include <utils/step_displacement.h>
 #include <pipeline/ipc_pipeline_flag.h>
 
 namespace uipc::backend::cuda
@@ -160,12 +161,39 @@ namespace
             // t > 0, moving towards the plane
 
 
-            Vector3 diff = P - x;
-            Float   t0   = -N.dot(diff) - thickness;
-            if(t0 <= 0)  // already at or behind the plane offset
+            const Float dst = (x - P).dot(N);
+            if(dst <= Float(0))  // already at or behind the plane
                 continue;
 
-            Float this_toi = t0 / t * (1 - eta);
+            const Float target_offset = (dst > thickness) ? thickness : Float(0);
+            const Float t0 = dst - target_offset;
+            if(t0 <= Float(0))
+                continue;
+
+            Float this_toi = (t0 / t) * (Float(1) - eta);
+
+            // Guard ~1-ULP rounding where x + displacements * (alpha * this_toi)
+            // rounds onto or behind target_offset, which would drop the active
+            // barrier in filter_active (D <= thickness^2) and allow tunneling.
+            const Float target_D      = target_offset * target_offset;
+            const bool  init_D_strict = (dst * dst > target_D);
+            bool        halved        = false;
+            while(this_toi > Float(0))
+            {
+                const Vector3 x_step =
+                    step_position(x, alpha * this_toi, displacements(vI));
+                const Float dst_step = (x_step - P).dot(N);
+                if(dst_step > target_offset
+                   && (!init_D_strict || dst_step * dst_step > target_D))
+                    break;
+                const Float next_toi = this_toi * Float(0.5);
+                if(next_toi <= Float(0) || next_toi == this_toi)
+                    break;
+                this_toi = next_toi;
+                halved   = true;
+            }
+            if(halved && this_toi * Float(0.5) > Float(0))
+                this_toi *= Float(0.5);
 
             min_toi = std::min(min_toi, this_toi);
         }

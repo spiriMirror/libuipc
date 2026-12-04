@@ -37,8 +37,8 @@ UIPC_DEVICE inline void warp_project_four_vertex_translation_free_psd(
     using namespace four_vertex_translation_free_spd_detail;
     using namespace translation_free_warp_spd_detail;
 
-    const Float input_scale     = warp_max_abs(H_full, 144, lane);
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = warp_max_abs(H_full, 144, lane);
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         warp_scale_inplace(H_full, 144, Float(1) / input_scale, lane);
 
@@ -130,8 +130,8 @@ UIPC_DEVICE inline void warp_project_three_vertex_translation_free_psd(
     using namespace four_vertex_translation_free_spd_detail;
     using namespace translation_free_warp_spd_detail;
 
-    const Float input_scale     = warp_max_abs(H_full, 81, lane);
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = warp_max_abs(H_full, 81, lane);
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         warp_scale_inplace(H_full, 81, Float(1) / input_scale, lane);
 
@@ -204,8 +204,8 @@ UIPC_DEVICE inline void warp_project_two_vertex_translation_free_psd(
 {
     using namespace translation_free_warp_spd_detail;
 
-    const Float input_scale     = warp_max_abs(H_full, 36, lane);
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = warp_max_abs(H_full, 36, lane);
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         warp_scale_inplace(H_full, 36, Float(1) / input_scale, lane);
 

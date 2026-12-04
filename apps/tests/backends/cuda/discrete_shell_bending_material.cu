@@ -346,3 +346,67 @@ TEST_CASE("discrete_shell_bending 8D local-frame PSD kernel matches full 12x12 E
         CHECK(rel_err < 1e-11);
     }
 }
+
+TEST_CASE("DiscreteShellBending subnormal derivatives do not overflow A8 rescale to NaN",
+          "[cuda][bending][subnormal]")
+{
+    using namespace uipc::backend::cuda_tool;
+
+    std::vector<Vector3> h_xs = {
+        Vector3(0.0, 1.0, 0.2),
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(0.5, -1.0, 0.3),
+    };
+    std::vector<Vector4i> h_stencils = {Vector4i{0, 1, 2, 3}};
+    std::vector<Float> h_kappas = {Float(1e-305)};  // Vdt2 * kappa ~ 1e-311 (subnormal)
+    std::vector<Float> h_theta_bars = {Float(0.0)};
+    std::vector<Float> h_h_bars     = {Float(1.0)};
+    std::vector<Float> h_V_bars     = {Float(1e-2)};
+    std::vector<Float> h_L0s        = {Float(1.0)};
+
+    DeviceBuffer<Vector3>  d_xs(4);
+    DeviceBuffer<Vector4i> d_stencils(1);
+    DeviceBuffer<Float> d_kappas(1), d_theta_bars(1), d_h_bars(1), d_V_bars(1), d_L0s(1);
+    d_xs.copy_from(h_xs);
+    d_stencils.copy_from(h_stencils);
+    d_kappas.copy_from(h_kappas);
+    d_theta_bars.copy_from(h_theta_bars);
+    d_h_bars.copy_from(h_h_bars);
+    d_V_bars.copy_from(h_V_bars);
+    d_L0s.copy_from(h_L0s);
+
+    DeviceDoubletVector<Float, 3> d_G;
+    d_G.reshape(4);
+    d_G.resize_doublets(4);
+    DeviceTripletMatrix<Float, 3> d_H;
+    d_H.reshape(4, 4);
+    d_H.resize_triplets(10);
+
+    BendingGradientHessianLaunchInfo info;
+    info.stencils        = d_stencils.view();
+    info.stiffnesses     = d_kappas.view();
+    info.theta_bars      = d_theta_bars.view();
+    info.h_bars          = d_h_bars.view();
+    info.volumes         = d_V_bars.view();
+    info.rest_lengths    = d_L0s.view();
+    info.positions       = d_xs.view();
+    info.gradients       = d_G.view();
+    info.hessians        = d_H.view();
+    info.dt              = Float(0.01);
+    info.gradient_only   = false;
+    info.project_hessian = true;
+
+    launch_discrete_shell_bending_gradient_hessian(info);
+    REQUIRE(cudaDeviceSynchronize() == cudaSuccess);
+
+    std::vector<Vector3>   h_g_val(4);
+    std::vector<Matrix3x3> h_vals(10);
+    d_G.values().copy_to(h_g_val.data());
+    d_H.values().copy_to(h_vals.data());
+
+    for(const auto& g : h_g_val)
+        REQUIRE(g.allFinite());
+    for(const auto& m : h_vals)
+        REQUIRE(m.allFinite());
+}
