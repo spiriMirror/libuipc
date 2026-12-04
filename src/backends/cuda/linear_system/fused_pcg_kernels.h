@@ -24,15 +24,17 @@
 
 namespace uipc::backend::cuda
 {
-// Block-diagonal fused update/apply/dot steps run on 32-thread blocks. Each
-// block updates x and r with alpha = rz / pAp, writes z = inv * r for its
-// rows and adds one partial r^T z to rz_new. The per-subsystem kernels and
-// the combined launch share these bodies.
-constexpr int FusedPcgBlockDiagThreads = 32;
+// Block-diagonal fused update/apply/dot steps run on 64-thread (2-warp) blocks.
+// Each block updates x and r with alpha = rz / pAp (computed once per warp),
+// writes z = inv * r, and reduces partial r^T z across the CTA into one global
+// atomicAdd to rz_new. The per-subsystem kernels and combined launch share these.
+constexpr int FusedPcgBlockDiagThreads = 64;
+constexpr int FusedPcgBlock12PerBlock = 4;  // 2 affine bodies per warp * 2 warps
 
-// One block per 12-DoF affine body; lanes 0..11 own the body's rows.
+// Four 12-DoF affine bodies per 64-thread block (2 bodies per warp:
+// lanes 0..11 and lanes 16..27).
 __device__ inline void fused_pcg_block12_update_apply_dot(
-    int                                 body,
+    int                                 block_idx,
     cuda_tool::CBufferView<Matrix12x12> diag_inv,
     cuda_tool::DenseVectorView<Float>   x,
     cuda_tool::CDenseVectorView<Float>  p,
@@ -44,41 +46,53 @@ __device__ inline void fused_pcg_block12_update_apply_dot(
     cuda_tool::Dense<Float>             rz_new,
     cuda_tool::CDense<IndexT>           converged)
 {
-    const int  body_count = (int)diag_inv.size();
-    const int  lane       = threadIdx.x & (FusedPcgBlockDiagThreads - 1);
-    const bool running    = *converged == 0;
-    const bool valid      = running && body < body_count && lane < 12;
+    if(*converged != 0)
+        return;
 
-    Float r_value = 0;
+    using BlockReduce = cub::BlockReduce<Float, FusedPcgBlockDiagThreads>;
+    __shared__ typename BlockReduce::TempStorage storage;
+
+    const int warp_id   = threadIdx.x >> 5;
+    const int lane      = threadIdx.x & 31;
+    const int sub_body  = lane >> 4;
+    const int row       = lane & 15;
+    const int shfl_base = sub_body << 4;
+    const int body = block_idx * FusedPcgBlock12PerBlock + (warp_id << 1) + sub_body;
+    const int  body_count = (int)diag_inv.size();
+    const bool valid      = body < body_count && row < 12;
+
+    Float alpha = Float{0};
+    if(lane == 0)
+        alpha = *rz / *pAp;
+    alpha = __shfl_sync(0xffffffffu, alpha, 0);
+
+    Float r_value = Float{0};
     if(valid)
     {
-        const int   i     = body * 12 + lane;
-        const Float alpha = *rz / *pAp;
+        const int i = body * 12 + row;
         x(i) += alpha * p(i);
         r_value = r(i) - alpha * Ap(i);
         r(i)    = r_value;
     }
 
-    Float z_value = 0;
+    Float z_value = Float{0};
 #pragma unroll
     for(int col = 0; col < 12; ++col)
     {
-        const Float r_col = __shfl_sync(0xffffffffu, r_value, col);
+        const Float r_col = __shfl_sync(0xffffffffu, r_value, shfl_base + col);
         if(valid)
-            z_value = fma(diag_inv(body)(lane, col), r_col, z_value);
+            z_value = fma(diag_inv(body)(row, col), r_col, z_value);
     }
     if(valid)
-        z(body * 12 + lane) = z_value;
+        z(body * 12 + row) = z_value;
 
-    Float dot = valid ? r_value * z_value : Float{0};
-#pragma unroll
-    for(int offset = 16; offset > 0; offset >>= 1)
-        dot += __shfl_down_sync(0xffffffffu, dot, offset);
-    if(lane == 0 && body < body_count && running && dot != Float{0})
-        atomicAdd(rz_new.data(), dot);
+    const Float dot       = valid ? r_value * z_value : Float{0};
+    const Float block_dot = BlockReduce(storage).Sum(dot);
+    if(threadIdx.x == 0 && block_dot != Float{0})
+        atomicAdd(rz_new.data(), block_dot);
 }
 
-// One block per 32 consecutive 3-DoF vertices.
+// One 64-thread block per 64 consecutive 3-DoF vertices.
 __device__ inline void fused_pcg_block3_update_apply_dot(
     int                                block,
     cuda_tool::CBufferView<Matrix3x3>  diag_inv,
@@ -92,16 +106,24 @@ __device__ inline void fused_pcg_block3_update_apply_dot(
     cuda_tool::Dense<Float>            rz_new,
     cuda_tool::CDense<IndexT>          converged)
 {
+    if(*converged != 0)
+        return;
+
     using BlockReduce = cub::BlockReduce<Float, FusedPcgBlockDiagThreads>;
     __shared__ typename BlockReduce::TempStorage storage;
 
+    const int lane  = threadIdx.x & 31;
+    Float     alpha = Float{0};
+    if(lane == 0)
+        alpha = *rz / *pAp;
+    alpha = __shfl_sync(0xffffffffu, alpha, 0);
+
     const int  vertex = block * FusedPcgBlockDiagThreads + threadIdx.x;
-    const bool valid  = vertex < (int)diag_inv.size() && *converged == 0;
-    Float      dot    = 0;
+    const bool valid  = vertex < (int)diag_inv.size();
+    Float      dot    = Float{0};
     if(valid)
     {
-        const Float alpha = *rz / *pAp;
-        Vector3     r_new;
+        Vector3 r_new;
 #pragma unroll
         for(int component = 0; component < 3; ++component)
         {
@@ -183,7 +205,8 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                                              cuda_tool::VarView<IndexT> state_out,
                                              int max_iter_minus_1,
                                              cudaGraphConditionalHandle handle,
-                                             cudaStream_t               stream);
+                                             cudaStream_t               stream,
+                                             bool stop_on_nonfinite_rz = false);
 #endif
 
 void launch_fused_pcg_abd_update_apply_dot(cuda_tool::CBufferView<Matrix12x12> diag_inv,

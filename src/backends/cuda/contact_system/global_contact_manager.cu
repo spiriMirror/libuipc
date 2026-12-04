@@ -478,6 +478,7 @@ void GlobalContactManager::Impl::_build_contact_tabular(WorldVisitor& world)
 
     contact_mask_tabular.resize(cuda_tool::Extent2D{N, N});
     contact_mask_tabular.view().copy_from(h_contact_mask_tabular.data());
+    ++contact_tabular_version;
 }
 
 void GlobalContactManager::Impl::_build_subscene_tabular(WorldVisitor& world)

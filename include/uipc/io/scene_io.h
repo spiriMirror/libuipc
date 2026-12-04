@@ -1,4 +1,5 @@
 #pragma once
+#include <uipc/common/smart_pointer.h>
 #include <uipc/core/scene.h>
 #include <uipc/common/exception.h>
 #include <uipc/geometry/simplicial_complex.h>
@@ -128,6 +129,60 @@ class UIPC_IO_API SceneIO
   private:
     Scene& m_scene;
     void   write_surface_obj(std::string_view filename);
+};
+
+class UIPC_IO_API SceneSurfaceCache
+{
+    class Impl;
+
+  public:
+    enum class UpdateStatus : IndexT
+    {
+        Unchanged        = 0,
+        PositionsUpdated = 1,
+        TopologyRebuilt  = 2,
+    };
+
+    SceneSurfaceCache(Scene& scene, IndexT dim = 2);
+    ~SceneSurfaceCache();
+    SceneSurfaceCache(SceneSurfaceCache&&) noexcept;
+    SceneSurfaceCache& operator=(SceneSurfaceCache&&) noexcept;
+    SceneSurfaceCache(const SceneSurfaceCache&)            = delete;
+    SceneSurfaceCache& operator=(const SceneSurfaceCache&) = delete;
+
+    /**
+     * @brief Synchronize cached surface positions and topology with the scene.
+     *
+     * Tracks geometry slot identity, instance/vertex/edge/triangle counts, and
+     * attribute modification timestamps (topo, is_surf, thickness). When
+     * topology is unchanged, only geometries with modified positions or
+     * transforms are re-gathered into the contiguous position buffer. When
+     * topology changes, the merged surface is rebuilt cleanly.
+     */
+    UpdateStatus update();
+
+    /**
+     * @brief Force a full surface and cache rebuild on the next update().
+     */
+    void invalidate() noexcept;
+
+    /**
+     * @brief Merged surface mesh from the latest topology rebuild.
+     */
+    [[nodiscard]] const geometry::SimplicialComplex& surface() const noexcept;
+
+    /**
+     * @brief Contiguous world-space surface vertex positions kept up to date by update().
+     */
+    [[nodiscard]] span<const Vector3> positions() const noexcept;
+
+    /**
+     * @brief Target simplex dimension (-1, 0, 1, or 2).
+     */
+    [[nodiscard]] IndexT dim() const noexcept;
+
+  private:
+    U<Impl> m_impl;
 };
 
 class UIPC_IO_API SceneIOError : public Exception

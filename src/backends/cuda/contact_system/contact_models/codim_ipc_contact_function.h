@@ -107,13 +107,20 @@ namespace sym::codim_ipc_contact
 
                 Float relDXNorm = std::sqrt(sq_norm);
 
-                // only need to project the inner 2x2 matrix to SPD
-                H2x2 = tan_rel_x * (f2_term_val / relDXNorm) * tan_rel_x.transpose();
-                H2x2.diagonal().array() += f1_div_rel_dx_norm_val;
-
-                make_spd(H2x2);
-
-                H2x2 *= mu * lambda;
+                // Analytic eigensystem of f1 * I + (f2 / ||u||) * u * u^T:
+                // eigenvalues are f1 (perp to u) and f1 + f2 * ||u|| (along u).
+                const Float lam_perp =
+                    (f1_div_rel_dx_norm_val < 0.0) ? 0.0 : f1_div_rel_dx_norm_val;
+                const Float lam_par_raw = f1_div_rel_dx_norm_val + f2_term_val * relDXNorm;
+                const Float lam_par = (lam_par_raw < 0.0) ? 0.0 : lam_par_raw;
+                const Float lam_diff =
+                    (lam_par_raw >= 0.0 && f1_div_rel_dx_norm_val >= 0.0) ?
+                        (f2_term_val * relDXNorm) :
+                        (lam_par - lam_perp);
+                const Vector2 u_hat = tan_rel_x / relDXNorm;
+                const Float   scale = mu * lambda;
+                H2x2 = u_hat * (scale * lam_diff) * u_hat.transpose();
+                H2x2.diagonal().array() += scale * lam_perp;
             }
         }
     }
@@ -163,11 +170,18 @@ namespace sym::codim_ipc_contact
 
                 Float relDXNorm = std::sqrt(sq_norm);
 
-                // only need to project the inner 2x2 matrix to SPD
-                R = tan_rel_x * (f2_term_val / relDXNorm) * tan_rel_x.transpose();
-                R.diagonal().array() += f1_div_rel_dx_norm_val;
-
-                make_spd(R);
+                // Analytic eigensystem of f1 * I + (f2 / ||u||) * u * u^T.
+                const Float lam_perp =
+                    (f1_div_rel_dx_norm_val < 0.0) ? 0.0 : f1_div_rel_dx_norm_val;
+                const Float lam_par_raw = f1_div_rel_dx_norm_val + f2_term_val * relDXNorm;
+                const Float lam_par = (lam_par_raw < 0.0) ? 0.0 : lam_par_raw;
+                const Float lam_diff =
+                    (lam_par_raw >= 0.0 && f1_div_rel_dx_norm_val >= 0.0) ?
+                        (f2_term_val * relDXNorm) :
+                        (lam_par - lam_perp);
+                const Vector2 u_hat = tan_rel_x / relDXNorm;
+                R                   = u_hat * lam_diff * u_hat.transpose();
+                R.diagonal().array() += lam_perp;
             }
         }
     }

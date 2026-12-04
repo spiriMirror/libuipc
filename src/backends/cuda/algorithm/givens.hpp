@@ -51,9 +51,13 @@ namespace math
             s         = T(0);
             if(d != T(0))
             {
+#ifdef __CUDA_ARCH__
+                const T t = rsqrt(d);
+#else
                 const T t = T(1) / std::sqrt(d);
-                c         = a * t;
-                s         = -b * t;
+#endif
+                c = a * t;
+                s = -b * t;
             }
         }
 
@@ -65,9 +69,13 @@ namespace math
             s         = T(1);
             if(d != T(0))
             {
+#ifdef __CUDA_ARCH__
+                const T t = rsqrt(d);
+#else
                 const T t = T(1) / std::sqrt(d);
-                s         = a * t;
-                c         = b * t;
+#endif
+                s = a * t;
+                c = b * t;
             }
         }
 
@@ -145,8 +153,8 @@ namespace math
  */
     template <typename MatH, typename MatU, typename MatV>
     UIPC_GENERIC constexpr void zero_chasing(Eigen::MatrixBase<MatH>& H,
-                                Eigen::MatrixBase<MatU>& U,
-                                Eigen::MatrixBase<MatV>& V)
+                                             Eigen::MatrixBase<MatU>& U,
+                                             Eigen::MatrixBase<MatV>& V)
     {
         //static_assert(is_3_by_3_eigen<MatH>(), "H must be 3x3");
         //static_assert(is_3_by_3_eigen<MatU>(), "U must be 3x3");
@@ -194,8 +202,8 @@ namespace math
  */
     template <typename MatH, typename MatU, typename MatV>
     UIPC_GENERIC constexpr void upper_bidiagonalize(Eigen::MatrixBase<MatH>& H,
-                                       Eigen::MatrixBase<MatU>& U,
-                                       Eigen::MatrixBase<MatV>& V)
+                                                    Eigen::MatrixBase<MatU>& U,
+                                                    Eigen::MatrixBase<MatV>& V)
     {
         U.derived().setIdentity();
         V.derived().setIdentity();

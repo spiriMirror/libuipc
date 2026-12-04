@@ -133,6 +133,15 @@ void SimSystemCollection::build_systems()
 
     built = true;
 }
+
+void SimSystemCollection::clear() noexcept
+{
+    m_valid_systems.clear();
+    m_registration_order.clear();
+    m_sim_system_map.clear();
+    m_invalid_systems.clear();
+    built = false;
+}
 }  // namespace uipc::backend
 
 namespace fmt

@@ -448,12 +448,8 @@ namespace
             const auto& V      = Vs(i);
             const auto& codimV = codimVs(j);
 
-            Vector2i cids = {contact_element_ids(V), contact_element_ids(codimV)};
-            Vector2i scids = {subscene_element_ids(V), subscene_element_ids(codimV)};
-
-            if(!allow_PP_contact(subscene_mask_tabular, scids))
-                return false;
-            if(!allow_PP_contact(contact_mask_tabular, cids))
+            if(info.bid_i == info.bid_j && info.bid_i != static_cast<IndexT>(-1)
+               && !body_self_collision(info.bid_i))
                 return false;
 
             bool V_is_codim = dimensions(V) <= 2;
@@ -461,8 +457,12 @@ namespace
             if(V_is_codim && V >= codimV)
                 return false;
 
-            if(info.bid_i == info.bid_j && info.bid_i != static_cast<IndexT>(-1)
-               && !body_self_collision(info.bid_i))
+            Vector2i scids = {subscene_element_ids(V), subscene_element_ids(codimV)};
+            if(!allow_PP_contact(subscene_mask_tabular, scids))
+                return false;
+
+            Vector2i cids = {contact_element_ids(V), contact_element_ids(codimV)};
+            if(!allow_PP_contact(contact_mask_tabular, cids))
                 return false;
 
             if(!geometry)
@@ -523,24 +523,23 @@ namespace
             const auto& codimV = codimVs(i);
             const auto& E      = Es(j);
 
-            Vector3i cids = {contact_element_ids(codimV),
-                             contact_element_ids(E[0]),
-                             contact_element_ids(E[1])};
-
-            Vector3i scids = {subscene_element_ids(codimV),
-                              subscene_element_ids(E[0]),
-                              subscene_element_ids(E[1])};
-
-            if(!allow_PE_contact(subscene_mask_tabular, scids))
-                return false;
-            if(!allow_PE_contact(contact_mask_tabular, cids))
-                return false;
-
             if(E[0] == codimV || E[1] == codimV)
                 return false;
 
             if(info.bid_i == info.bid_j && info.bid_i != static_cast<IndexT>(-1)
                && !body_self_collision(info.bid_i))
+                return false;
+
+            Vector3i scids = {subscene_element_ids(codimV),
+                              subscene_element_ids(E[0]),
+                              subscene_element_ids(E[1])};
+            if(!allow_PE_contact(subscene_mask_tabular, scids))
+                return false;
+
+            Vector3i cids = {contact_element_ids(codimV),
+                             contact_element_ids(E[0]),
+                             contact_element_ids(E[1])};
+            if(!allow_PE_contact(contact_mask_tabular, cids))
                 return false;
 
             if(!geometry)
@@ -598,7 +597,12 @@ namespace
         cuda_tool::CBufferView<float4> f32_steps;  // step displacement, thickness
         bool skip_position_free = false;  // stored pairs passed them at the refresh
 
-        __device__ bool operator()(InfoStacklessBVH::LeafPredInfo info) const
+        // Mode: 0 = TopologyOnly (grown stored-pair refresh, no geometry),
+        //       1 = CCD (alpha != 0.0, no DCD distance_flag/distance2),
+        //       2 = DCD (alpha == 0.0, exact distance_flag/distance2),
+        //       3 = Runtime (generic fallback).
+        template <int Mode = 3>
+        __device__ bool eval(InfoStacklessBVH::LeafPredInfo info) const
         {
             auto        i  = info.i;
             auto        j  = info.j;
@@ -607,93 +611,109 @@ namespace
 
             if(!skip_position_free)
             {
-                Vector4i cids = {contact_element_ids(E0[0]),
-                                 contact_element_ids(E0[1]),
-                                 contact_element_ids(E1[0]),
-                                 contact_element_ids(E1[1])};
-
-                Vector4i scids = {subscene_element_ids(E0[0]),
-                                  subscene_element_ids(E0[1]),
-                                  subscene_element_ids(E1[0]),
-                                  subscene_element_ids(E1[1])};
-
-                if(!allow_EE_contact(subscene_mask_tabular, scids))
-                    return false;
-                if(!allow_EE_contact(contact_mask_tabular, cids))
-                    return false;
-
                 if(E0[0] == E1[0] || E0[0] == E1[1] || E0[1] == E1[0] || E0[1] == E1[1])
                     return false;
 
                 if(info.bid_i == info.bid_j && info.bid_i != static_cast<IndexT>(-1)
                    && !body_self_collision(info.bid_i))
                     return false;
-            }
 
-            if(!geometry)
-                return true;
-
-            if(alpha != 0.0 && f32_positions.size() > 0
-               && distance::edge_edge_swept_farther_than_f32(f32_positions(E0[0]),
-                                                             f32_positions(E0[1]),
-                                                             f32_positions(E1[0]),
-                                                             f32_positions(E1[1]),
-                                                             f32_steps(E0[0]),
-                                                             f32_steps(E0[1]),
-                                                             f32_steps(E1[0]),
-                                                             f32_steps(E1[1]),
-                                                             static_cast<float>(skin)))
-                return false;
-
-            Vector3 E0_0 = Ps(E0[0]);
-            Vector3 E0_1 = Ps(E0[1]);
-
-            Vector3 E1_0 = Ps(E1[0]);
-            Vector3 E1_1 = Ps(E1[1]);
-
-            Float thickness = EE_thickness(thicknesses(E0[0]),
-                                           thicknesses(E0[1]),
-                                           thicknesses(E1[0]),
-                                           thicknesses(E1[1]));
-
-            Float d_hat =
-                EE_d_hat(d_hats(E0[0]), d_hats(E0[1]), d_hats(E1[0]), d_hats(E1[1]));
-
-            Float expand = d_hat + thickness;
-
-            if(alpha == 0.0)
-            {
-                // DCD detect pass: exact distance test (see PP pred); the
-                // plain EE distance is a correct superset of the mollified
-                // degenerate handling in filter_active. Most candidates are
-                // far apart, so a conservative FP32 bound rejects them first.
-                if(distance::edge_edge_farther_than(E0_0, E0_1, E1_0, E1_1, expand))
+                Vector4i scids = {subscene_element_ids(E0[0]),
+                                  subscene_element_ids(E0[1]),
+                                  subscene_element_ids(E1[0]),
+                                  subscene_element_ids(E1[1])};
+                if(!allow_EE_contact(subscene_mask_tabular, scids))
                     return false;
-                Float D2;
-                Vector4i flag = distance::edge_edge_distance_flag(E0_0, E0_1, E1_0, E1_1);
-                distance::edge_edge_distance2(flag, E0_0, E0_1, E1_0, E1_1, D2);
-                return D2 < expand * expand;
+
+                Vector4i cids = {contact_element_ids(E0[0]),
+                                 contact_element_ids(E0[1]),
+                                 contact_element_ids(E1[0]),
+                                 contact_element_ids(E1[1])};
+                if(!allow_EE_contact(contact_mask_tabular, cids))
+                    return false;
             }
 
-            Vector3 dE0_0 = step_displacement(alpha, dxs(E0[0]));
-            Vector3 dE0_1 = step_displacement(alpha, dxs(E0[1]));
-            Vector3 dE1_0 = step_displacement(alpha, dxs(E1[0]));
-            Vector3 dE1_1 = step_displacement(alpha, dxs(E1[1]));
+            if constexpr(Mode == 0)
+            {
+                return true;
+            }
+            else
+            {
+                if constexpr(Mode == 3)
+                {
+                    if(!geometry)
+                        return true;
+                }
 
-            // Most swept candidates stay far apart for the whole step; reject
-            // them with a conservative FP32 bound before the FP64 box test.
-            if(distance::edge_edge_swept_farther_than(
-                   E0_0, E0_1, E1_0, E1_1, dE0_0, dE0_1, dE1_0, dE1_1, expand + skin, thickness))
-                return false;
+                if constexpr(Mode == 1 || Mode == 3)
+                {
+                    if((Mode == 1 || alpha != 0.0) && f32_positions.size() > 0
+                       && distance::edge_edge_swept_farther_than_f32(
+                           f32_positions(E0[0]),
+                           f32_positions(E0[1]),
+                           f32_positions(E1[0]),
+                           f32_positions(E1[1]),
+                           f32_steps(E0[0]),
+                           f32_steps(E0[1]),
+                           f32_steps(E1[0]),
+                           f32_steps(E1[1]),
+                           static_cast<float>(skin)))
+                        return false;
+                }
 
-            // step_displacement matches step_forward bit for bit, so the accepted
-            // position (reused as the next iteration's DCD state) stays inside
-            // this swept box.
-            if(!distance::edge_edge_ccd_broadphase(
-                   E0_0, E0_1, E1_0, E1_1, dE0_0, dE0_1, dE1_0, dE1_1, expand + skin))
-                return false;
+                Vector3 E0_0 = Ps(E0[0]);
+                Vector3 E0_1 = Ps(E0[1]);
 
-            return true;
+                Vector3 E1_0 = Ps(E1[0]);
+                Vector3 E1_1 = Ps(E1[1]);
+
+                Float thickness = EE_thickness(thicknesses(E0[0]),
+                                               thicknesses(E0[1]),
+                                               thicknesses(E1[0]),
+                                               thicknesses(E1[1]));
+
+                Float d_hat =
+                    EE_d_hat(d_hats(E0[0]), d_hats(E0[1]), d_hats(E1[0]), d_hats(E1[1]));
+
+                Float expand = d_hat + thickness;
+
+                if constexpr(Mode == 2 || Mode == 3)
+                {
+                    if(Mode == 2 || alpha == 0.0)
+                    {
+                        if(distance::edge_edge_farther_than(E0_0, E0_1, E1_0, E1_1, expand))
+                            return false;
+                        Float    D2;
+                        Vector4i flag =
+                            distance::edge_edge_distance_flag(E0_0, E0_1, E1_0, E1_1);
+                        distance::edge_edge_distance2(flag, E0_0, E0_1, E1_0, E1_1, D2);
+                        return D2 < expand * expand;
+                    }
+                }
+
+                if constexpr(Mode == 1 || Mode == 3)
+                {
+                    Vector3 dE0_0 = step_displacement(alpha, dxs(E0[0]));
+                    Vector3 dE0_1 = step_displacement(alpha, dxs(E0[1]));
+                    Vector3 dE1_0 = step_displacement(alpha, dxs(E1[0]));
+                    Vector3 dE1_1 = step_displacement(alpha, dxs(E1[1]));
+
+                    if(distance::edge_edge_swept_farther_than(
+                           E0_0, E0_1, E1_0, E1_1, dE0_0, dE0_1, dE1_0, dE1_1, expand + skin, thickness))
+                        return false;
+
+                    if(!distance::edge_edge_ccd_broadphase(
+                           E0_0, E0_1, E1_0, E1_1, dE0_0, dE0_1, dE1_0, dE1_1, expand + skin))
+                        return false;
+
+                    return true;
+                }
+            }
+        }
+
+        __device__ bool operator()(InfoStacklessBVH::LeafPredInfo info) const
+        {
+            return eval<3>(info);
         }
     };
 
@@ -718,7 +738,12 @@ namespace
         cuda_tool::CBufferView<float4> f32_steps;
         bool                           skip_position_free = false;
 
-        __device__ bool operator()(InfoStacklessBVH::LeafPredInfo info) const
+        // Mode: 0 = TopologyOnly (grown stored-pair refresh, no geometry),
+        //       1 = CCD (alpha != 0.0, no DCD distance_flag/distance2),
+        //       2 = DCD (alpha == 0.0, exact distance_flag/distance2),
+        //       3 = Runtime (generic fallback).
+        template <int Mode = 3>
+        __device__ bool eval(InfoStacklessBVH::LeafPredInfo info) const
         {
             auto i = info.i;
             auto j = info.j;
@@ -727,89 +752,110 @@ namespace
 
             if(!skip_position_free)
             {
-                Vector4i cids = {contact_element_ids(V),
-                                 contact_element_ids(F[0]),
-                                 contact_element_ids(F[1]),
-                                 contact_element_ids(F[2])};
-
-                Vector4i scids = {subscene_element_ids(V),
-                                  subscene_element_ids(F[0]),
-                                  subscene_element_ids(F[1]),
-                                  subscene_element_ids(F[2])};
-
-                if(!allow_PT_contact(subscene_mask_tabular, scids))
-                    return false;
-                if(!allow_PT_contact(contact_mask_tabular, cids))
-                    return false;
-
                 if(F[0] == V || F[1] == V || F[2] == V)
                     return false;
 
                 if(info.bid_i == info.bid_j && info.bid_i != static_cast<IndexT>(-1)
                    && !body_self_collision(info.bid_i))
                     return false;
-            }
 
-            if(!geometry)
-                return true;
-
-            if(alpha != 0.0 && f32_positions.size() > 0
-               && distance::point_triangle_swept_farther_than_f32(
-                   f32_positions(V),
-                   f32_positions(F[0]),
-                   f32_positions(F[1]),
-                   f32_positions(F[2]),
-                   f32_steps(V),
-                   f32_steps(F[0]),
-                   f32_steps(F[1]),
-                   f32_steps(F[2]),
-                   static_cast<float>(skin)))
-                return false;
-
-            Vector3 P = Ps(V);
-
-            Vector3 F0 = Ps(F[0]);
-            Vector3 F1 = Ps(F[1]);
-            Vector3 F2 = Ps(F[2]);
-
-            Float thickness = PT_thickness(thicknesses(V),
-                                           thicknesses(F[0]),
-                                           thicknesses(F[1]),
-                                           thicknesses(F[2]));
-
-            Float d_hat = PT_d_hat(d_hats(V), d_hats(F[0]), d_hats(F[1]), d_hats(F[2]));
-
-            Float expand = d_hat + thickness;
-
-            if(alpha == 0.0)
-            {
-                // DCD detect pass: exact distance test (see PP pred), after
-                // the conservative FP32 rejection (see AllE-AllE pred)
-                if(distance::point_triangle_farther_than(P, F0, F1, F2, expand))
+                Vector4i scids = {subscene_element_ids(V),
+                                  subscene_element_ids(F[0]),
+                                  subscene_element_ids(F[1]),
+                                  subscene_element_ids(F[2])};
+                if(!allow_PT_contact(subscene_mask_tabular, scids))
                     return false;
-                Float D2;
-                Vector4i flag = distance::point_triangle_distance_flag(P, F0, F1, F2);
-                distance::point_triangle_distance2(flag, P, F0, F1, F2, D2);
-                return D2 < expand * expand;
+
+                Vector4i cids = {contact_element_ids(V),
+                                 contact_element_ids(F[0]),
+                                 contact_element_ids(F[1]),
+                                 contact_element_ids(F[2])};
+                if(!allow_PT_contact(contact_mask_tabular, cids))
+                    return false;
             }
 
-            Vector3 dP = step_displacement(alpha, dxs(V));
+            if constexpr(Mode == 0)
+            {
+                return true;
+            }
+            else
+            {
+                if constexpr(Mode == 3)
+                {
+                    if(!geometry)
+                        return true;
+                }
 
-            Vector3 dF0 = step_displacement(alpha, dxs(F[0]));
-            Vector3 dF1 = step_displacement(alpha, dxs(F[1]));
-            Vector3 dF2 = step_displacement(alpha, dxs(F[2]));
+                if constexpr(Mode == 1 || Mode == 3)
+                {
+                    if((Mode == 1 || alpha != 0.0) && f32_positions.size() > 0
+                       && distance::point_triangle_swept_farther_than_f32(
+                           f32_positions(V),
+                           f32_positions(F[0]),
+                           f32_positions(F[1]),
+                           f32_positions(F[2]),
+                           f32_steps(V),
+                           f32_steps(F[0]),
+                           f32_steps(F[1]),
+                           f32_steps(F[2]),
+                           static_cast<float>(skin)))
+                        return false;
+                }
 
-            // See the AllE-AllE pred: conservative swept FP32 rejection first.
-            if(distance::point_triangle_swept_farther_than(
-                   P, F0, F1, F2, dP, dF0, dF1, dF2, expand + skin, thickness))
-                return false;
+                Vector3 P = Ps(V);
 
-            // See the AllE-AllE pred: exact end state via step_displacement.
-            if(!distance::point_triangle_ccd_broadphase(
-                   P, F0, F1, F2, dP, dF0, dF1, dF2, expand + skin))
-                return false;
+                Vector3 F0 = Ps(F[0]);
+                Vector3 F1 = Ps(F[1]);
+                Vector3 F2 = Ps(F[2]);
 
-            return true;
+                Float thickness = PT_thickness(thicknesses(V),
+                                               thicknesses(F[0]),
+                                               thicknesses(F[1]),
+                                               thicknesses(F[2]));
+
+                Float d_hat =
+                    PT_d_hat(d_hats(V), d_hats(F[0]), d_hats(F[1]), d_hats(F[2]));
+
+                Float expand = d_hat + thickness;
+
+                if constexpr(Mode == 2 || Mode == 3)
+                {
+                    if(Mode == 2 || alpha == 0.0)
+                    {
+                        if(distance::point_triangle_farther_than(P, F0, F1, F2, expand))
+                            return false;
+                        Float    D2;
+                        Vector4i flag =
+                            distance::point_triangle_distance_flag(P, F0, F1, F2);
+                        distance::point_triangle_distance2(flag, P, F0, F1, F2, D2);
+                        return D2 < expand * expand;
+                    }
+                }
+
+                if constexpr(Mode == 1 || Mode == 3)
+                {
+                    Vector3 dP = step_displacement(alpha, dxs(V));
+
+                    Vector3 dF0 = step_displacement(alpha, dxs(F[0]));
+                    Vector3 dF1 = step_displacement(alpha, dxs(F[1]));
+                    Vector3 dF2 = step_displacement(alpha, dxs(F[2]));
+
+                    if(distance::point_triangle_swept_farther_than(
+                           P, F0, F1, F2, dP, dF0, dF1, dF2, expand + skin, thickness))
+                        return false;
+
+                    if(!distance::point_triangle_ccd_broadphase(
+                           P, F0, F1, F2, dP, dF0, dF1, dF2, expand + skin))
+                        return false;
+
+                    return true;
+                }
+            }
+        }
+
+        __device__ bool operator()(InfoStacklessBVH::LeafPredInfo info) const
+        {
+            return eval<3>(info);
         }
     };
 
@@ -936,10 +982,23 @@ namespace
         }
     }
 
+    // Compile-time mode adapter so TopologyOnly (grown refresh), CCD (alpha!=0),
+    // and DCD (alpha==0) each compile without dead-branch register bloat.
+    template <typename Pred, int Mode>
+    struct InfoStacklessBVHSimplexTrajectoryFilter_mode_pred
+    {
+        Pred            pred;
+        __device__ bool operator()(InfoStacklessBVH::LeafPredInfo info) const
+        {
+            return pred.template eval<Mode>(info);
+        }
+    };
+
     // A query edge of S_E meets leaf edge j. A leaf outside S_E is reached only
     // from this side; a pair inside S_E is reached from both edges and kept
     // from the smaller index. The pair is then judged exactly as the self-join
     // judges it, as (min, max).
+    template <int Mode = 3>
     struct InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred
     {
         cuda_tool::CBufferView<IndexT> query_edges;
@@ -953,15 +1012,28 @@ namespace
             if(!pred.skip_position_free && (i == j || (j < i && edge_is_query(j))))
                 return false;
             if(i < j)
-                return pred(InfoStacklessBVH::LeafPredInfo{
-                    i, j, info.bid_i, info.cid_i, info.bid_j, info.cid_j});
-            return pred(InfoStacklessBVH::LeafPredInfo{
-                j, i, info.bid_j, info.cid_j, info.bid_i, info.cid_i});
+            {
+                info.i = i;
+                info.j = j;
+            }
+            else
+            {
+                const IndexT bid_i = info.bid_i;
+                const IndexT cid_i = info.cid_i;
+                info.i             = j;
+                info.j             = i;
+                info.bid_i         = info.bid_j;
+                info.cid_i         = info.cid_j;
+                info.bid_j         = bid_i;
+                info.cid_j         = cid_i;
+            }
+            return pred.template eval<Mode>(info);
         }
     };
 
     // Points map back from their compacted query list and, in the cover tree,
     // triangles from its compacted leaves.
+    template <int Mode = 3>
     struct InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred
     {
         cuda_tool::CBufferView<IndexT> query_points;
@@ -973,7 +1045,7 @@ namespace
             info.i = query_points(info.i);
             if(leaf_triangles.size() > 0)
                 info.j = leaf_triangles(info.j);
-            return pred(info);
+            return pred.template eval<Mode>(info);
         }
     };
 
@@ -1151,7 +1223,7 @@ namespace
             cuda_tool::CBufferView<Vector2i> pairs,
             cuda_tool::CBufferView<AABB>     query_aabbs,
             cuda_tool::CBufferView<AABB>     leaf_aabbs,
-            InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred cover,
+            InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred<3> cover,
             cuda_tool::BufferView<int>    flags,
             cuda_tool::BufferView<IndexT> tile_counts,
             int                           n)
@@ -1407,7 +1479,8 @@ namespace
             {
                 const int4 s = queue.pairs[t];
                 i            = s.x;
-                k = pred(InfoStacklessBVH::LeafPredInfo{s.y, s.z, none, none, none, none});
+                k            = pred.template eval<1>(
+                    InfoStacklessBVH::LeafPredInfo{s.y, s.z, none, none, none, none});
             }
             else if constexpr(Cover)
             {
@@ -1415,7 +1488,8 @@ namespace
                 {
                     const int4 s = queue.pairs[queue.n - 1 - (t - r0)];
                     i            = s.x;
-                    k = pred(InfoStacklessBVH::LeafPredInfo{s.z, s.y, none, none, none, none});
+                    k            = pred.template eval<1>(
+                        InfoStacklessBVH::LeafPredInfo{s.z, s.y, none, none, none, none});
                 }
             }
             if(i >= 0)
@@ -2636,6 +2710,17 @@ void launch_trajectory_prefix(const TrajectoryPrefix& prefix, cudaStream_t strea
         k<<<blocks, bd, 0, stream>>>(prefix);
 }
 
+namespace
+{
+    template <typename T>
+    void loose_resize_discard(cuda_tool::DeviceBuffer<T>& buffer, SizeT size)
+    {
+        if(size > buffer.capacity())
+            buffer.reserve_discard(static_cast<SizeT>(size * 1.5) + 64);
+        buffer.resize_discard(size);
+    }
+}  // namespace
+
 void InfoStacklessBVHSimplexTrajectoryFilter::do_build(BuildInfo&)
 {
     auto& config = world().scene().config();
@@ -2934,15 +3019,15 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // d_hat. That slack exceeds DetectInfo::skin() (at most d_hat / 2, see
     // GlobalTrajectoryFilter::reuse_candidates), which therefore widens only
     // the leaf tests.
-    point_aabbs.resize(Vs.size());
-    triangle_aabbs.resize(Fs.size());
-    edge_aabbs.resize(Es.size());
-    point_bids.resize(Vs.size());
-    triangle_bids.resize(Fs.size());
-    edge_bids.resize(Es.size());
-    point_cids.resize(Vs.size());
-    triangle_cids.resize(Fs.size());
-    edge_cids.resize(Es.size());
+    point_aabbs.resize_discard(Vs.size());
+    triangle_aabbs.resize_discard(Fs.size());
+    edge_aabbs.resize_discard(Es.size());
+    point_bids.resize_discard(Vs.size());
+    triangle_bids.resize_discard(Fs.size());
+    edge_bids.resize_discard(Es.size());
+    point_cids.resize_discard(Vs.size());
+    triangle_cids.resize_discard(Fs.size());
+    edge_cids.resize_discard(Es.size());
 
     // While the cover split stays, one prefix of two launches
     // (vertex_prep_kernel, prefix_kernel) writes the boxes, the cover
@@ -2953,9 +3038,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
     // build AABBs for codim vertices
     if(codimVs.size() > 0)
     {
-        codim_point_aabbs.resize(codimVs.size());
-        codim_point_bids.resize(codimVs.size());
-        codim_point_cids.resize(codimVs.size());
+        codim_point_aabbs.resize_discard(codimVs.size());
+        codim_point_bids.resize_discard(codimVs.size());
+        codim_point_cids.resize_discard(codimVs.size());
 
         int  n = static_cast<int>(codimVs.size());
         auto k = InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel;
@@ -3317,61 +3402,102 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         };
         auto launch_alle_alle = [&](bool rebuild_query)
         {
-            if(!cover_EE)
+            auto dispatch = [&]<int Mode>()
             {
-                lbvh_E.launch_detect(cmts, node_pred, ee_pred, out_EE);
-                return;
-            }
-            auto& E = cover_edges;
-            lbvh_E.launch_query(SE_aabbs,
-                                E.bids,
-                                E.cids,
-                                cmts,
-                                node_pred,
-                                InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
-                                    E.ids.view(0, E.count), E.is_query.view(), ee_pred},
-                                out_EE,
-                                rebuild_query,
-                                reuse_cover);
+                if(!cover_EE)
+                {
+                    lbvh_E.launch_detect(
+                        cmts,
+                        node_pred,
+                        InfoStacklessBVHSimplexTrajectoryFilter_mode_pred<decltype(ee_pred), Mode>{ee_pred},
+                        out_EE);
+                    return;
+                }
+                auto& E = cover_edges;
+                lbvh_E.launch_query(
+                    SE_aabbs,
+                    E.bids,
+                    E.cids,
+                    cmts,
+                    node_pred,
+                    InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred<Mode>{
+                        E.ids.view(0, E.count), E.is_query.view(), ee_pred},
+                    out_EE,
+                    rebuild_query,
+                    reuse_cover);
+            };
+            if(grown)
+                dispatch.template operator()<0>();
+            else if(alpha != 0.0)
+                dispatch.template operator()<1>();
+            else
+                dispatch.template operator()<2>();
         };
         auto launch_allp_allt = [&](bool rebuild_query, cudaStream_t stream)
         {
-            if(!cover_PT)
+            auto dispatch = [&]<int Mode>()
             {
-                lbvh_T.launch_query(
-                    P_aabbs, point_bids, point_cids, cmts, node_pred, pt_pred, out_PT, rebuild_query, keep_topology, stream);
-                return;
-            }
-            auto& P = cover_points;
-            lbvh_T.launch_query(SP_aabbs.view(0, P.count),
-                                P.bids.view(0, P.count),
-                                P.cids.view(0, P.count),
-                                cmts,
-                                node_pred,
-                                InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred{
-                                    P.ids.view(0, P.count), {}, pt_pred},
-                                out_PT,
-                                rebuild_query,
-                                reuse_cover,
-                                stream);
+                if(!cover_PT)
+                {
+                    lbvh_T.launch_query(
+                        P_aabbs,
+                        point_bids,
+                        point_cids,
+                        cmts,
+                        node_pred,
+                        InfoStacklessBVHSimplexTrajectoryFilter_mode_pred<decltype(pt_pred), Mode>{pt_pred},
+                        out_PT,
+                        rebuild_query,
+                        keep_topology,
+                        stream);
+                    return;
+                }
+                auto& P = cover_points;
+                lbvh_T.launch_query(SP_aabbs.view(0, P.count),
+                                    P.bids.view(0, P.count),
+                                    P.cids.view(0, P.count),
+                                    cmts,
+                                    node_pred,
+                                    InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred<Mode>{
+                                        P.ids.view(0, P.count), {}, pt_pred},
+                                    out_PT,
+                                    rebuild_query,
+                                    reuse_cover,
+                                    stream);
+            };
+            if(grown)
+                dispatch.template operator()<0>();
+            else if(alpha != 0.0)
+                dispatch.template operator()<1>();
+            else
+                dispatch.template operator()<2>();
         };
         // Points outside S_P can only meet the triangles of S_P.
         auto launch_allp_covert = [&](bool rebuild_query, cudaStream_t stream)
         {
-            auto& P = cover_points;
-            auto& T = cover_triangles;
-            lbvh_T_cover.launch_query(
-                SP_aabbs.view(P.count),
-                P.bids.view(P.count),
-                P.cids.view(P.count),
-                cmts,
-                node_pred,
-                InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred{
-                    P.ids.view(P.count), T.ids.view(0, T.count), pt_pred},
-                out_PcT,
-                rebuild_query,
-                reuse_cover,
-                stream);
+            auto& P        = cover_points;
+            auto& T        = cover_triangles;
+            auto  dispatch = [&]<int Mode>()
+            {
+                lbvh_T_cover.launch_query(
+                    SP_aabbs.view(P.count),
+                    P.bids.view(P.count),
+                    P.cids.view(P.count),
+                    cmts,
+                    node_pred,
+                    InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred<Mode>{
+                        P.ids.view(P.count), T.ids.view(0, T.count), pt_pred},
+                    out_PcT,
+                    rebuild_query,
+                    reuse_cover,
+                    stream);
+            };
+            if(grown)
+                dispatch.template operator()<0>();
+            else if(alpha != 0.0)
+                dispatch.template operator()<1>();
+            else
+                dispatch.template operator()<2>();
         };
 
         if(codimVs.size() > 0)
@@ -3462,9 +3588,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             pairs += n;
             tiles += (n + JudgeTile - 1) / JudgeTile;
         }
-        stored_flags.resize_discard(pairs);
-        judge_tile_counts.resize_discard(tiles);
-        judge_tile_offsets.resize_discard(tiles);
+        loose_resize_discard(stored_flags, pairs);
+        loose_resize_discard(judge_tile_counts, tiles);
+        loose_resize_discard(judge_tile_offsets, tiles);
 
         // Judge list l with leaf_pred; the stored pairs already passed the
         // position-free checks (see the judge kernel).
@@ -3513,7 +3639,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
                 if(ee_pred.alpha != 0.0 && ee_pred.f32_positions.size() > 0)
                 {
-                    judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                    loose_resize_discard(judge_ee_queue, 2 * static_cast<SizeT>(L.n));
                     const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
                         judge_ee_queue.data(),
                         judge_ee_queue.data() + L.n,
@@ -3539,8 +3665,9 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 }
                 else
                 {
-                    const auto cover = InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred{
-                        E.ids.view(0, E.count), E.is_query.view(), ee_pred};
+                    const auto cover =
+                        InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllE_AllE_pred<3>{
+                            E.ids.view(0, E.count), E.is_query.view(), ee_pred};
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_cover_ee_kernel<<<list_tiles, JudgeTile>>>(
                         stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, L.n);
                 }
@@ -3559,7 +3686,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 const auto flags =
                     stored_flags.view(L.flags - stored_flags.data(), L.n);
                 const auto counts = judge_tile_counts.view(L.first_tile, list_tiles);
-                judge_ee_queue.resize_discard(2 * static_cast<SizeT>(L.n));
+                loose_resize_discard(judge_ee_queue, 2 * static_cast<SizeT>(L.n));
                 const InfoStacklessBVHSimplexTrajectoryFilter_judge_ee_queue queue{
                     judge_ee_queue.data(),
                     judge_ee_queue.data() + L.n,
@@ -3581,26 +3708,41 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         {
             judge(2, edge_aabbs, edge_aabbs, ee_pred);
         }
-        if(cover_PT)
+        auto dispatch_judge_pt = [&]<int Mode>()
         {
-            auto& P = cover_points;
-            auto& T = cover_triangles;
-            judge(3,
-                  P.aabbs.view(0, P.count),
-                  triangle_aabbs,
-                  InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred{
-                      P.ids.view(0, P.count), {}, pt_pred});
-            judge(4,
-                  P.aabbs.view(P.count),
-                  T.aabbs,
-                  InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred{
-                      P.ids.view(P.count), T.ids.view(0, T.count), pt_pred});
-        }
+            if(cover_PT)
+            {
+                auto& P = cover_points;
+                auto& T = cover_triangles;
+                judge(3,
+                      P.aabbs.view(0, P.count),
+                      triangle_aabbs,
+                      InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred<Mode>{
+                          P.ids.view(0, P.count), {}, pt_pred});
+                judge(4,
+                      P.aabbs.view(P.count),
+                      T.aabbs,
+                      InfoStacklessBVHSimplexTrajectoryFilter_detect_cover_AllP_AllT_pred<Mode>{
+                          P.ids.view(P.count), T.ids.view(0, T.count), pt_pred});
+            }
+            else
+            {
+                judge(3,
+                      point_aabbs,
+                      triangle_aabbs,
+                      InfoStacklessBVHSimplexTrajectoryFilter_mode_pred<decltype(pt_pred), Mode>{
+                          pt_pred});
+                judge(4,
+                      {},
+                      {},
+                      InfoStacklessBVHSimplexTrajectoryFilter_mode_pred<decltype(pt_pred), Mode>{
+                          pt_pred});  // empty
+            }
+        };
+        if(alpha != 0.0)
+            dispatch_judge_pt.template operator()<1>();
         else
-        {
-            judge(3, point_aabbs, triangle_aabbs, pt_pred);
-            judge(4, {}, {}, pt_pred);  // empty
-        }
+            dispatch_judge_pt.template operator()<2>();
 
         judged_counts.resize_discard(8);
         InfoStacklessBVHSimplexTrajectoryFilter_judge_scan_kernel<<<1, JudgeScanThreads>>>(
@@ -3781,7 +3923,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             auto fit = [](ThisBVH::QueryBuffer& out, SizeT need)
             {
                 if(out.m_pairs.size() < need)
-                    out.reserve(static_cast<SizeT>(need * 1.2) + 1);
+                    out.reserve(static_cast<SizeT>(need * 1.5) + 64);
             };
             fit(candidate_AllP_CodimP_pairs, stored_counts[0]);
             fit(candidate_CodimP_AllE_pairs, stored_counts[1]);
@@ -3854,11 +3996,11 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     SizeT N_PTs     = candidate_AllP_AllT_pairs.size();
     SizeT N_EEs     = candidate_AllE_AllE_pairs.size();
 
-    temp_PPs.resize_discard(N_PCoimP + N_CodimPE + N_PTs + N_EEs);
-    temp_PEs.resize_discard(N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PPs, N_PCoimP + N_CodimPE + N_PTs + N_EEs);
+    loose_resize_discard(temp_PEs, N_CodimPE + N_PTs + N_EEs);
 
-    temp_PTs.resize_discard(N_PTs);
-    temp_EEs.resize_discard(N_EEs);
+    loose_resize_discard(temp_PTs, N_PTs);
+    loose_resize_discard(temp_EEs, N_EEs);
 
     SizeT temp_PP_offset = 0;
     SizeT temp_PE_offset = 0;
@@ -3952,10 +4094,10 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
     UIPC_ASSERT(temp_PE_offset == temp_PEs.size(), "size mismatch");
 
     {
-        PPs.resize_discard(temp_PPs.size());
-        PEs.resize_discard(temp_PEs.size());
-        PTs.resize_discard(temp_PTs.size());
-        EEs.resize_discard(temp_EEs.size());
+        loose_resize_discard(PPs, temp_PPs.size());
+        loose_resize_discard(PEs, temp_PEs.size());
+        loose_resize_discard(PTs, temp_PTs.size());
+        loose_resize_discard(EEs, temp_EEs.size());
 
         // One launch for the four lists; DeviceSelect::If for longer lists.
         static_assert(sizeof(Vector2i) == 2 * sizeof(IndexT)
@@ -4097,7 +4239,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
         candidate_AllP_CodimP_pairs.size() + candidate_CodimP_AllE_pairs.size()
         + candidate_AllP_AllT_pairs.size() + candidate_AllE_AllE_pairs.size();
 
-    tois.resize_discard(toi_size);
+    loose_resize_discard(tois, toi_size);
 
     auto offset  = 0;
     auto PP_tois = tois.view(offset, candidate_AllP_CodimP_pairs.size());

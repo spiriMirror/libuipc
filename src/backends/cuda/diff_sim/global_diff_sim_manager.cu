@@ -313,6 +313,14 @@ void GlobalDiffSimManager::Impl::validate_configuration() const
         for(Float value : resistance->view())
             UIPC_ASSERT_THROW(std::isfinite(value) && value >= 0,
                               "Differentiation requires fixed contact stiffness; negative resistance enables unsupported adaptive kappa. Set a finite nonnegative resistance explicitly");
+        const auto friction_rate =
+            scene.contact_tabular().contact_models().find<Float>("friction_rate");
+        if(friction_rate)
+        {
+            for(Float value : friction_rate->view())
+                UIPC_ASSERT_THROW(std::isfinite(value) && value >= 0,
+                                  "Differentiable friction rate must be finite and nonnegative");
+        }
     }
 }
 

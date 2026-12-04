@@ -298,7 +298,7 @@ namespace
             };
 
             // Flat / zero-gradient fast-path: Hessian is purely rank-1 ddEddtheta_s * g * g^T.
-            if(dEdtheta_s == Float(0) && (!ProjectHessian || ddEddtheta_s >= Float(0)))
+            if(dEdtheta_s == Float(0))
             {
                 const Float coeff =
                     ProjectHessian && ddEddtheta_s < Float(0) ? Float(0) : ddEddtheta_s;
@@ -318,11 +318,12 @@ namespace
                 return;
             }
 
-            // General path: reuse geom intermediates to build the 10 Hessian blocks.
-            Matrix3x3 H_blocks[10];
-            dihedral_angle_hess_blocks(geom, H_blocks);
-
+            if constexpr(!ProjectHessian)
             {
+                // General unprojected path: reuse geom intermediates to build the 10 Hessian blocks.
+                Matrix3x3 H_blocks[10];
+                dihedral_angle_hess_blocks(geom, H_blocks);
+
                 int slot = 0;
 #pragma unroll
                 for(int a = 0; a < 4; ++a)
@@ -332,23 +333,11 @@ namespace
                     for(int b = a; b < 4; ++b)
                     {
                         const Vector3 gb = dthetadx.template segment<3>(3 * b);
-                        H_blocks[slot]   = dEdtheta_s * H_blocks[slot]
-                                         + ddEddtheta_s * (ga * gb.transpose());
-                        ++slot;
-                    }
-                }
-            }
-
-            if constexpr(!ProjectHessian)
-            {
-                int slot = 0;
-#pragma unroll
-                for(int a = 0; a < 4; ++a)
-                {
-#pragma unroll
-                    for(int b = a; b < 4; ++b)
-                    {
-                        write_block(a, b, slot, H_blocks[slot]);
+                        write_block(a,
+                                    b,
+                                    slot,
+                                    dEdtheta_s * H_blocks[slot]
+                                        + ddEddtheta_s * (ga * gb.transpose()));
                         ++slot;
                     }
                 }
@@ -356,176 +345,259 @@ namespace
             }
             else
             {
-                using namespace four_vertex_translation_free_spd_detail;
-
-                // 9x9 reduced Hadamard workspace (20.7 KB vs 36.9 KB for 12x12 -> 2x occupancy).
+                // Exact 8D local-frame PSD projection.
+                // Both g and H_theta vanish identically on the 3 global translations
+                // AND on uniform scaling along the hinge axis e0 (4 exact zero modes).
+                // In the local orthonormal frame R = [t1, t2, e0h] with
+                // t1 = n1 / ||n1||, e0h = e0 / ||e0||, t2 = e0h x t1, and the
+                // sparse translation-free vertex basis
+                //   v0 = [0, 1, -1, 0]/sqrt(2), v1 = [1, 0, 0, -1]/sqrt(2),
+                //   v2 = [1, -1, -1, 1]/2,
+                // every term of H = alpha * H_theta + beta * g * g^T lives in the
+                // exact 8D orthonormal subspace:
+                //   0..2: V3 (x) t1,  3..5: V3 (x) t2,  6..7: (V3 * [u0, u1]) (x) e0h,
+                // where (u0, u1) is an orthonormal basis of span(V3^T q1, V3^T q2).
+                // This avoids materializing H_blocks[10], eliminates 6 cross products,
+                // reduces SMEM from 9x9 (20.7 KB, 4 warps/SM) to 8x8 (16.4 KB, 6 warps/SM),
+                // and writes each projected 3x3 block once cleanly.
                 constexpr int    SharedLanePitch = 32;
-                __shared__ Float shared_h[9 * 9 * SharedLanePitch];
-                FixedBankSoAMap<9, SharedLanePitch> A9(shared_h + threadIdx.x);
+                __shared__ Float shared_h[8 * 8 * SharedLanePitch];
+                FixedBankSoAMap<8, SharedLanePitch> A8(shared_h + threadIdx.x);
 
-                // Extreme-range overflow guard before the Hadamard transform.
-                Float input_scale = Float(0);
-#pragma unroll
-                for(int s = 0; s < 10; ++s)
-                    input_scale = fmax(input_scale, H_blocks[s].cwiseAbs().maxCoeff());
-                const bool  normalize_input = input_scale > DBL_MAX / 8.0;
-                const Float pre_scale =
-                    normalize_input ? Float(0.25) / input_scale : Float(0.25);
+                const Float   inv_n1 = sqrt(geom.inv_n1Sq);
+                const Float   inv_n2 = sqrt(geom.inv_n2Sq);
+                const Vector3 e0h    = geom.e0 * geom.inv_e0;
+                const Vector3 t1     = geom.n1 * inv_n1;
+                const Vector3 t2     = e0h.cross(t1);
+                const Vector3 n2h    = geom.n2 * inv_n2;
+                const Float   c      = n2h.dot(t1);
+                const Float   s      = n2h.dot(t2);
 
-                // Map upper-triangle block (a, b) with a <= b to slot index.
-                auto block_entry = [&](int a, int b, int r, int c) -> Float
+                const Float q10 = -geom.e0norm * inv_n1;
+                const Float q11 = geom.d03 * geom.inv_e0 * inv_n1;
+                const Float q12 = geom.d01 * geom.inv_e0 * inv_n1;
+                const Float q21 = geom.d04 * geom.inv_e0 * inv_n2;
+                const Float q22 = geom.d02 * geom.inv_e0 * inv_n2;
+                const Float q23 = -geom.e0norm * inv_n2;
+
+                constexpr Float InvSqrt2 = Float(0.70710678118654752440);
+                constexpr Float Sqrt2    = Float(1.41421356237309504880);
+
+                // Exact V3^T q1 and V3^T q2 using q10+q11+q12 = 0 and q21+q22+q23 = 0.
+                Vector3 tq1((q11 - q12) * InvSqrt2, q10 * InvSqrt2, q10);
+                Vector3 tq2((q21 - q22) * InvSqrt2, -q23 * InvSqrt2, q23);
+
+                // Orthonormal basis (u0, u1) of span(tq1, tq2) with one re-orthogonalization
+                // pass for sliver-triangle precision.
+                Float   r11 = tq1.norm();
+                Vector3 u0  = tq1 / r11;
+                Float   r12 = u0.dot(tq2);
+                Vector3 w2  = tq2 - r12 * u0;
                 {
-                    if(a <= b)
-                        return H_blocks[a * (7 - a) / 2 + b](r, c);
-                    return H_blocks[b * (7 - b) / 2 + a](c, r);
+                    const Float corr = u0.dot(w2);
+                    w2 -= corr * u0;
+                    r12 += corr;
+                }
+                Float         r22      = w2.norm();
+                const Vector3 u1       = w2 / r22;
+                const Float   tq2_norm = tq2.norm();
+
+                // Overflow/underflow guard before forming quadratic products in A8.
+                const Float ab_max = fmax(fabs(dEdtheta_s), fabs(ddEddtheta_s));
+                const Float q_max  = fmax(fmax(r11, tq2_norm), geom.inv_e0);
+                const bool  need_rescale =
+                    (ab_max > Float(1e100)) || (ab_max < Float(1e-100))
+                    || (q_max > Float(1e100)) || (q_max < Float(1e-100));
+
+                Float alpha    = dEdtheta_s;
+                Float beta     = ddEddtheta_s;
+                Float inv_e0_s = geom.inv_e0;
+                if(need_rescale)
+                {
+                    const Float inv_ab = Float(1) / ab_max;
+                    const Float inv_q  = Float(1) / q_max;
+                    alpha *= inv_ab;
+                    beta *= inv_ab;
+                    tq1 *= inv_q;
+                    tq2 *= inv_q;
+                    inv_e0_s *= inv_q;
+                    r11 *= inv_q;
+                    r12 *= inv_q;
+                    r22 *= inv_q;
+                }
+
+                const Float cs       = c * s;
+                const Float c2       = c * c;
+                const Float s2       = s * s;
+                const Float inv_e0Sq = inv_e0_s * inv_e0_s;
+
+                const Float w_11_q1 = beta;
+                const Float w_11_q2 = beta * c2 - Float(2) * alpha * cs;
+                const Float w_11_12 = beta * c;
+                const Float w_21_q1 = -alpha;
+                const Float w_21_q2 = beta * cs - alpha * (s2 - c2);
+                const Float w_21_21 = beta * s;
+                const Float w_22_q2 = beta * s2 + Float(2) * alpha * cs;
+
+                // Populate exact lower triangle of 8x8 symmetric matrix A8.
+                // (0..2, 0..2): (t1, t1)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+#pragma unroll
+                    for(int i = j; i < 3; ++i)
+                    {
+                        Float v = w_11_q1 * tq1(i) * tq1(j) + w_11_q2 * tq2(i) * tq2(j)
+                                  + w_11_12 * (tq1(i) * tq2(j) + tq2(i) * tq1(j));
+                        if(i == 0 && j == 0)
+                            v -= Float(2) * alpha * cs * inv_e0Sq;
+                        A8(i, j) = v;
+                    }
+                }
+                // (3..5, 0..2): (t2, t1)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+#pragma unroll
+                    for(int i = 0; i < 3; ++i)
+                    {
+                        Float v = w_21_q1 * tq1(i) * tq1(j) + w_21_q2 * tq2(i) * tq2(j)
+                                  + w_21_21 * tq2(i) * tq1(j);
+                        if(i == 0 && j == 0)
+                            v -= Float(2) * alpha * s2 * inv_e0Sq;
+                        A8(3 + i, j) = v;
+                    }
+                }
+                // (3..5, 3..5): (t2, t2)
+#pragma unroll
+                for(int j = 0; j < 3; ++j)
+                {
+#pragma unroll
+                    for(int i = j; i < 3; ++i)
+                    {
+                        Float v = w_22_q2 * tq2(i) * tq2(j);
+                        if(i == 0 && j == 0)
+                            v += Float(2) * alpha * cs * inv_e0Sq;
+                        A8(3 + i, 3 + j) = v;
+                    }
+                }
+                // (6..7, 0..7): only 4 nonzero entries in the entire 2x8 tail.
+                const Float fac = Sqrt2 * alpha * inv_e0_s;
+                A8(6, 0)        = fac * (r11 + c * r12);
+                A8(6, 1)        = Float(0);
+                A8(6, 2)        = Float(0);
+                A8(6, 3)        = fac * (s * r12);
+                A8(6, 4)        = Float(0);
+                A8(6, 5)        = Float(0);
+                A8(6, 6)        = Float(0);
+                A8(7, 0)        = fac * (c * r22);
+                A8(7, 1)        = Float(0);
+                A8(7, 2)        = Float(0);
+                A8(7, 3)        = fac * (s * r22);
+                A8(7, 4)        = Float(0);
+                A8(7, 5)        = Float(0);
+                A8(7, 6)        = Float(0);
+                A8(7, 7)        = Float(0);
+
+                Vector<Float, 8> eigen_values;
+                selfadjoint_evd_fixed_bank_shared<8, false>(A8, eigen_values);
+
+                if(need_rescale)
+                {
+                    if((ab_max > Float(1) && q_max < Float(1))
+                       || (ab_max < Float(1) && q_max > Float(1)))
+                    {
+                        const Float mixed = ab_max * q_max;
+#pragma unroll
+                        for(int k = 0; k < 8; ++k)
+                            eigen_values(k) = (eigen_values(k) * mixed) * q_max;
+                    }
+                    else
+                    {
+#pragma unroll
+                        for(int k = 0; k < 8; ++k)
+                            eigen_values(k) = ((eigen_values(k) * ab_max) * q_max) * q_max;
+                    }
+                }
+
+                // Reconstruct the 6 unique 3x3 blocks W_ij = R * S_ij * R^T of the
+                // 9D V3 (x) R representation, then algebraically lift to all 10
+                // world-space 3x3 vertex blocks with zero extra multiplies.
+                auto compute_P = [&](int row, int col) -> Float
+                {
+                    Float acc = Float(0);
+#pragma unroll
+                    for(int k = 0; k < 8; ++k)
+                        acc = fma(A8(row, k), eigen_values(k) * A8(col, k), acc);
+                    return acc;
                 };
 
-                // Direct 10-block -> 9x9 lower-triangle Hadamard reduction: A9 = Q^T * H * Q.
-                for(int r = 0; r < 3; ++r)
-                {
-                    for(int c = 0; c < 3; ++c)
-                    {
-                        Float t0[3], t1[3], t2[3], t3[3];
-                        four_to_relative(block_entry(0, 0, r, c),
-                                         block_entry(0, 1, r, c),
-                                         block_entry(0, 2, r, c),
-                                         block_entry(0, 3, r, c),
-                                         t0[0],
-                                         t0[1],
-                                         t0[2]);
-                        four_to_relative(block_entry(1, 0, r, c),
-                                         block_entry(1, 1, r, c),
-                                         block_entry(1, 2, r, c),
-                                         block_entry(1, 3, r, c),
-                                         t1[0],
-                                         t1[1],
-                                         t1[2]);
-                        four_to_relative(block_entry(2, 0, r, c),
-                                         block_entry(2, 1, r, c),
-                                         block_entry(2, 2, r, c),
-                                         block_entry(2, 3, r, c),
-                                         t2[0],
-                                         t2[1],
-                                         t2[2]);
-                        four_to_relative(block_entry(3, 0, r, c),
-                                         block_entry(3, 1, r, c),
-                                         block_entry(3, 2, r, c),
-                                         block_entry(3, 3, r, c),
-                                         t3[0],
-                                         t3[1],
-                                         t3[2]);
+                const Float pee00 = compute_P(6, 6);
+                const Float pee01 = compute_P(6, 7);
+                const Float pee11 = compute_P(7, 7);
 
+                Float pe1[2][3];
+                Float pe2[2][3];
 #pragma unroll
-                        for(int q = 0; q < 3; ++q)
-                        {
-                            Float a0, a1, a2;
-                            four_to_relative(t0[q], t1[q], t2[q], t3[q], a0, a1, a2);
-                            const int col = 3 * q + c;
-                            if(r >= col)
-                                A9(r, col) = pre_scale * a0;
-                            if(3 + r >= col)
-                                A9(3 + r, col) = pre_scale * a1;
-                            if(6 + r >= col)
-                                A9(6 + r, col) = pre_scale * a2;
-                        }
-                    }
+                for(int i = 0; i < 3; ++i)
+                {
+                    pe1[0][i] = compute_P(6, i);
+                    pe1[1][i] = compute_P(7, i);
+                    pe2[0][i] = compute_P(6, 3 + i);
+                    pe2[1][i] = compute_P(7, 3 + i);
                 }
 
-                Vector9 eigen_values;
-                selfadjoint_evd_fixed_bank_shared<9, false>(A9, eigen_values);
+                Matrix3x3 R;
+                R.col(0) = t1;
+                R.col(1) = t2;
+                R.col(2) = e0h;
 
-                const Float out_scale =
-                    normalize_input ? Float(0.25) * input_scale : Float(0.25);
-
-                // Write triplet row/col indices once, then stream all 6 (r, c) axis pairs
-                // via 405-FMA symmetric P reconstruction + exact Hadamard lift.
-                const int2 sub_off  = H3x3s.submatrix_offset();
-                auto       row_view = H3x3s.row_indices();
-                auto       col_view = H3x3s.col_indices();
-                auto       val_view = H3x3s.values();
+                auto build_scaled_W = [&](int i, int j, Float scale) -> Matrix3x3
                 {
-                    int slot = 0;
-#pragma unroll
-                    for(int a = 0; a < 4; ++a)
+                    Matrix3x3 S;
+                    S(0, 0) = compute_P(i, j);
+                    S(1, 1) = compute_P(3 + i, 3 + j);
+                    S(1, 0) = compute_P(3 + i, j);
+                    S(0, 1) = (i == j) ? S(1, 0) : compute_P(i, 3 + j);
+
+                    const Float s20 = u0(i) * pe1[0][j] + u1(i) * pe1[1][j];
+                    const Float s21 = u0(i) * pe2[0][j] + u1(i) * pe2[1][j];
+                    S(2, 0)         = s20;
+                    S(2, 1)         = s21;
+                    if(i == j)
                     {
-#pragma unroll
-                        for(int b = a; b < 4; ++b)
-                        {
-                            const int sa = stencil[a];
-                            const int sb = stencil[b];
-                            row_view(base_slot + slot) = sub_off.x + (sa <= sb ? sa : sb);
-                            col_view(base_slot + slot) = sub_off.y + (sa <= sb ? sb : sa);
-                            ++slot;
-                        }
+                        S(0, 2) = s20;
+                        S(1, 2) = s21;
                     }
-                }
-
-                for(int r = 0; r < 3; ++r)
-                {
-                    for(int c = r; c < 3; ++c)
+                    else
                     {
-                        Float p[3][3];
-                        for(int q = 0; q < 3; ++q)
-                        {
-                            const int p_start = (r == c) ? q : 0;
-                            for(int pi = p_start; pi < 3; ++pi)
-                            {
-                                Float acc = Float(0);
-                                for(int k = 0; k < 9; ++k)
-                                {
-                                    const Float wv = eigen_values(k) * A9(3 * q + c, k);
-                                    acc = fma(A9(3 * pi + r, k), wv, acc);
-                                }
-                                p[pi][q] = acc;
-                                if(r == c && pi != q)
-                                    p[q][pi] = acc;
-                            }
-                        }
-
-                        Float w[4][3];
-#pragma unroll
-                        for(int q = 0; q < 3; ++q)
-                            relative_to_four(
-                                p[0][q], p[1][q], p[2][q], w[0][q], w[1][q], w[2][q], w[3][q]);
-
-                        Float h[4][4];
-#pragma unroll
-                        for(int a = 0; a < 4; ++a)
-                        {
-                            Float h0, h1, h2, h3;
-                            relative_to_four(w[a][0], w[a][1], w[a][2], h0, h1, h2, h3);
-                            h[a][0] = out_scale * h0;
-                            h[a][1] = out_scale * h1;
-                            h[a][2] = out_scale * h2;
-                            h[a][3] = out_scale * h3;
-                        }
-
-                        int slot = 0;
-#pragma unroll
-                        for(int a = 0; a < 4; ++a)
-                        {
-#pragma unroll
-                            for(int b = a; b < 4; ++b)
-                            {
-                                const bool swap_ab = stencil[a] > stencil[b];
-                                Matrix3x3& M       = val_view(base_slot + slot);
-                                if(!swap_ab)
-                                {
-                                    M(r, c) = h[a][b];
-                                    if(r < c)
-                                        M(c, r) = h[b][a];
-                                }
-                                else
-                                {
-                                    M(r, c) = h[b][a];
-                                    if(r < c)
-                                        M(c, r) = h[a][b];
-                                }
-                                ++slot;
-                            }
-                        }
+                        S(0, 2) = u0(j) * pe1[0][i] + u1(j) * pe1[1][i];
+                        S(1, 2) = u0(j) * pe2[0][i] + u1(j) * pe2[1][i];
                     }
-                }
+                    S(2, 2) = u0(i) * (pee00 * u0(j) + pee01 * u1(j))
+                              + u1(i) * (pee01 * u0(j) + pee11 * u1(j));
+
+                    return scale * (R * S * R.transpose());
+                };
+
+                constexpr Float HalfInvSqrt2 = Float(0.5) * InvSqrt2;
+                const Matrix3x3 A00          = build_scaled_W(0, 0, Float(0.5));
+                const Matrix3x3 A11          = build_scaled_W(1, 1, Float(0.5));
+                const Matrix3x3 A22 = build_scaled_W(2, 2, Float(0.25));
+                const Matrix3x3 A01 = build_scaled_W(0, 1, Float(0.5));
+                const Matrix3x3 A02 = build_scaled_W(0, 2, HalfInvSqrt2);
+                const Matrix3x3 A12 = build_scaled_W(1, 2, HalfInvSqrt2);
+
+                write_block(0, 0, 0, A11 + A22 + (A12 + A12.transpose()));
+                write_block(0, 1, 1, A01.transpose() - A12 + A02.transpose() - A22);
+                write_block(0, 2, 2, -A01.transpose() - A12 - A02.transpose() - A22);
+                write_block(0, 3, 3, -A11 + A22 + (A12 - A12.transpose()));
+                write_block(1, 1, 4, A00 + A22 - (A02 + A02.transpose()));
+                write_block(1, 2, 5, -A00 + A22 - (A02 - A02.transpose()));
+                write_block(1, 3, 6, -A01 + A02 + A12.transpose() - A22);
+                write_block(2, 2, 7, A00 + A22 + (A02 + A02.transpose()));
+                write_block(2, 3, 8, A01 - A02 + A12.transpose() - A22);
+                write_block(3, 3, 9, A11 + A22 - (A12 + A12.transpose()));
             }
         }
     }

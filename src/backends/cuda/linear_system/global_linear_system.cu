@@ -233,7 +233,8 @@ namespace
         cuda_tool::Dense<Float>               rz_new,
         cuda_tool::CDense<IndexT>             converged)
     {
-        const int body_blocks = (int)block12.diag_inv.size();
+        const int body_blocks =
+            ((int)block12.diag_inv.size() + FusedPcgBlock12PerBlock - 1) / FusedPcgBlock12PerBlock;
         if((int)blockIdx.x < body_blocks)
             fused_pcg_block12_update_apply_dot(blockIdx.x,
                                                block12.diag_inv,
@@ -328,9 +329,11 @@ void launch_fused_pcg_block_diag_update_apply_dot(
                 block12.diag_inv.size(),
                 block3.diag_inv.size());
 
+    const int body_blocks =
+        (int)((block12.diag_inv.size() + FusedPcgBlock12PerBlock - 1) / FusedPcgBlock12PerBlock);
     const int vertex_blocks =
         (int)((block3.diag_inv.size() + FusedPcgBlockDiagThreads - 1) / FusedPcgBlockDiagThreads);
-    const int grid_size = (int)block12.diag_inv.size() + vertex_blocks;
+    const int grid_size = body_blocks + vertex_blocks;
     if(grid_size > 0)
     {
         fused_pcg_block_diag_update_apply_dot_kernel<<<grid_size, FusedPcgBlockDiagThreads, 0, stream>>>(
@@ -849,7 +852,7 @@ bool GlobalLinearSystem::Impl::_update_subsystem_extent()
 
     if(triplet_A.triplet_capacity() < total_triplet)
     {
-        auto reserve_count = total_triplet * reserve_ratio;
+        auto reserve_count = static_cast<SizeT>(total_triplet * reserve_ratio) + 64;
         if(in_place_written)
         {
             // keep the in-place prefix (the first triplets): copy it once
@@ -909,7 +912,7 @@ void GlobalLinearSystem::Impl::_assemble_late()
         // keep the other blocks: copy them once they are written
         wait_in_place();
         assembly_streams.join();
-        auto reserve_count = total * reserve_ratio;
+        auto reserve_count = static_cast<SizeT>(total * reserve_ratio) + 64;
         triplet_A.reserve_triplets(reserve_count);
         bcoo_A.reserve_triplets_discard(reserve_count);
         assembly_streams.fork();
@@ -1535,7 +1538,7 @@ auto GlobalLinearSystem::PrelaunchInfo::in_place_hessians(SizeT count) -> Triple
     // reallocation synchronizes), and the global extent update keeps the
     // prefix when it grows the matrix after this.
     if(I.triplet_A.triplet_capacity() < count)
-        I.triplet_A.reserve_triplets_discard(count * I.reserve_ratio);
+        I.triplet_A.reserve_triplets_discard(static_cast<SizeT>(count * I.reserve_ratio) + 64);
     if(I.triplet_A.triplet_count() < count)
         I.triplet_A.resize_triplets_discard(count);
     I.in_place_written = true;

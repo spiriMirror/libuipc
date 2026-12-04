@@ -193,7 +193,7 @@ class SimplexNormalContact : public ContactReporter
         {
             if(size > buffer.capacity())
             {
-                buffer.reserve(size * reserve_ratio);
+                buffer.reserve(static_cast<SizeT>(size * reserve_ratio) + 64);
             }
             buffer.resize(size);
         }

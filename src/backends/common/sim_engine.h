@@ -32,6 +32,7 @@ class SimEngine : public core::IEngine
      * If some SimSystems are invalid, any SimSystems that depend on them will also be invalidated.
      */
     void build_systems();
+    void destroy_systems() noexcept;
 
     /**
      * @brief Dump the system information to "systems.json" in engine working directory.

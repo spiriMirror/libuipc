@@ -220,6 +220,12 @@ class AffineBodyDynamics : public SimSystem
 
         // core invariant data
         vector<GeoInfo> geo_infos;
+        struct CachedTransformSlot
+        {
+            const geometry::Geometry*           geo  = nullptr;
+            geometry::AttributeSlot<Matrix4x4>* slot = nullptr;
+        };
+        vector<CachedTransformSlot> cached_transform_slots;
         unordered_map<U64, IndexT> geo_id_to_geo_info_index;  // uid -> geo_info index
         unordered_map<U64, IndexT> constitution_uid_to_index;
         vector<ConstitutionInfo>   constitution_infos;

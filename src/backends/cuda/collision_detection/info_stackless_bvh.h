@@ -137,7 +137,7 @@ class InfoStacklessBVH
     class Config
     {
       public:
-        Float reserve_ratio = 1.2;
+        Float reserve_ratio = 1.5;
         // Other queries share each warp's queries among its lanes and batch
         // their leaf predicates. false selects the per-lane traversal, which
         // yields the same pair multiset in another order (kept as the

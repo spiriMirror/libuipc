@@ -178,3 +178,40 @@ def test_cuda_loss_and_parameter_map_with_native_gpu_simulation(tmp_path):
         torch.tensor([3.0, 0.12], dtype=torch.float64, device="cuda"),
         atol=1e-9, rtol=1e-9,
     )
+
+
+def test_diff_sim_lr_tracks_external_u_mutation_and_close(tmp_path):
+    engine, world, parameter, module = particle_module(tmp_path, 2)
+    optimizer = torch.optim.SGD(module.parameters(), lr=0.1)
+    scheduler = DiffSimLR(module, optimizer)
+
+    # Externally warm-start U after DiffSimLR construction, then run forward.
+    warm_start = torch.tensor([0.5, -0.25], dtype=torch.float64)
+    with torch.no_grad():
+        module.U.copy_(warm_start)
+    module().sum().backward()
+
+    # A failing optimizer step must roll back to the warm-started U, not the stale initial U.
+    parameter.U().grad = torch.tensor([float("nan"), 0.0], dtype=torch.float64)
+    with pytest.raises(RuntimeError, match="No feasible mapped parameter update"):
+        optimizer.step()
+    torch.testing.assert_close(module.U, warm_start)
+
+    # A valid step advances from the warm-started U.
+    parameter.U().grad = torch.tensor([0.1, 0.1], dtype=torch.float64)
+    optimizer.step()
+    expected = warm_start - 0.1 * torch.tensor([0.1, 0.1], dtype=torch.float64)
+    torch.testing.assert_close(module.U, expected)
+
+    # Advance to frame 2, close the scheduler (idempotently), and verify the hook is detached.
+    module()
+    assert world.frame() == 2
+    scheduler.close()
+    scheduler.close()
+    parameter.U().grad = torch.tensor([0.1, 0.1], dtype=torch.float64)
+    optimizer.step()
+    assert world.frame() == 2
+    torch.testing.assert_close(
+        module.U,
+        expected - 0.1 * torch.tensor([0.1, 0.1], dtype=torch.float64),
+    )

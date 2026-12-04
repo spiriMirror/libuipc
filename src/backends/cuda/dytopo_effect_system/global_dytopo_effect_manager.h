@@ -285,7 +285,7 @@ class GlobalDyTopoEffectManager final : public SimSystem
         {
             if(size > buffer.capacity())
             {
-                buffer.reserve_discard(size * reserve_ratio);
+                buffer.reserve_discard(static_cast<SizeT>(size * reserve_ratio) + 64);
             }
             buffer.resize_discard(size);
         }

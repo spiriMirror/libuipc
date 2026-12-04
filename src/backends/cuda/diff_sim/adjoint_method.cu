@@ -418,6 +418,12 @@ void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,
         UIPC_ASSERT_THROW(std::isfinite(initial_measure) && initial_measure >= 0,
                           "Invalid initial preconditioned adjoint residual");
     }
+    if(initial_measure == Float{0})
+    {
+        const Float rhs_norm_sq =
+            system.ctx.dot(m_impl.frame_rhs.cview(), m_impl.frame_rhs.cview());
+        UIPC_ASSERT_THROW(rhs_norm_sq == 0, "Invalid zero initial preconditioned adjoint residual for nonzero RHS");
+    }
     const Float tolerance =
         world().scene().config().find<Float>("diff_sim/linear_system/tol_rate")->view()[0];
     const Float target = tolerance * initial_measure;
