@@ -251,98 +251,112 @@ __host__ __device__ Eigen::Matrix<T, 3, 3> conjugate_U_Ht_UT_sym(
 
 // Compact out-of-line 3x3 symmetric Jacobi PSD projection so the >99% Sylvester
 // PD fast-path pays zero register/stack footprint and wide-block launch bounds
-// (<=128 regs/thread) remain satisfied without Eigen::SelfAdjointEigenSolver.
+// (<=128 regs/thread) remain satisfied across all SM architectures and CUDA toolkits.
 template <typename T>
 #if defined(__CUDACC__)
 __noinline__
 #endif
     __host__ __device__ void
-    snk1_stretch_psd_evd_fallback(
-        T A00, T A11, T A22, T A01, T A02, T A12, T Vdt2, T& P00, T& P11, T& P22, T& P01, T& P02, T& P12)
+    snk1_stretch_psd_evd_fallback(const T a_in[6], T Vdt2, T p_out[6])
 {
-    const T scale = fmax(fmax(fmax(fabs(A00), fabs(A11)), fmax(fabs(A22), fabs(A01))),
-                         fmax(fabs(A02), fabs(A12)));
+    T scale = T(0);
+#pragma unroll 1
+    for(int i = 0; i < 6; ++i)
+        scale = fmax(scale, fabs(a_in[i]));
     if(scale == T(0))
     {
-        P00 = P11 = P22 = P01 = P02 = P12 = T(0);
+#pragma unroll 1
+        for(int i = 0; i < 6; ++i)
+            p_out[i] = T(0);
         return;
     }
 
     const T inv_s = T(1) / scale;
-    T       a00   = A00 * inv_s;
-    T       a11   = A11 * inv_s;
-    T       a22   = A22 * inv_s;
-    T       a01   = A01 * inv_s;
-    T       a02   = A02 * inv_s;
-    T       a12   = A12 * inv_s;
+    // a_in layout: [A00, A11, A22, A01, A02, A12]
+    T A[3][3];
+    A[0][0] = a_in[0] * inv_s;
+    A[1][1] = a_in[1] * inv_s;
+    A[2][2] = a_in[2] * inv_s;
+    A[0][1] = A[1][0] = a_in[3] * inv_s;
+    A[0][2] = A[2][0] = a_in[4] * inv_s;
+    A[1][2] = A[2][1] = a_in[5] * inv_s;
 
-    T q00 = T(1), q01 = T(0), q02 = T(0);
-    T q10 = T(0), q11 = T(1), q12 = T(0);
-    T q20 = T(0), q21 = T(0), q22 = T(1);
+    T Q[3][3];
+#pragma unroll 1
+    for(int r = 0; r < 3; ++r)
+#pragma unroll 1
+        for(int c = 0; c < 3; ++c)
+            Q[r][c] = (r == c) ? T(1) : T(0);
 
     constexpr T tol     = (sizeof(T) == 4) ? T(1e-7) : T(1e-16);
     constexpr T stop_sq = (sizeof(T) == 4) ? T(1e-13) : T(1e-30);
 
-    auto jacobi_rot =
-        [&](T& app, T& aqq, T& apq, T& apr, T& aqr, T& q0p, T& q1p, T& q2p, T& q0q, T& q1q, T& q2q)
-    {
-        if(fabs(apq) <= tol)
-            return;
-        const T td    = T(0.5) * (aqq - app);
-        const T h     = sqrt(fma(td, td, apq * apq));
-        const T denom = td >= T(0) ? (td + h) : (td - h);
-        const T t     = apq / denom;
-#ifdef __CUDA_ARCH__
-        const T c = rsqrt(fma(t, t, T(1)));
-#else
-        const T c = T(1) / sqrt(fma(t, t, T(1)));
-#endif
-        const T s = t * c;
-        app       = fma(-t, apq, app);
-        aqq       = fma(t, apq, aqq);
-        apq       = T(0);
-
-        const T napr = fma(c, apr, -s * aqr);
-        const T naqr = fma(s, apr, c * aqr);
-        apr          = napr;
-        aqr          = naqr;
-
-        const T n0p = fma(c, q0p, -s * q0q);
-        const T n0q = fma(s, q0p, c * q0q);
-        q0p         = n0p;
-        q0q         = n0q;
-
-        const T n1p = fma(c, q1p, -s * q1q);
-        const T n1q = fma(s, q1p, c * q1q);
-        q1p         = n1p;
-        q1q         = n1q;
-
-        const T n2p = fma(c, q2p, -s * q2q);
-        const T n2q = fma(s, q2p, c * q2q);
-        q2p         = n2p;
-        q2q         = n2q;
-    };
-
 #pragma unroll 1
     for(int sweep = 0; sweep < 12; ++sweep)
     {
-        if(a01 * a01 + a02 * a02 + a12 * a12 <= stop_sq)
+        const T off_sq = A[0][1] * A[0][1] + A[0][2] * A[0][2] + A[1][2] * A[1][2];
+        if(off_sq <= stop_sq)
             break;
-        jacobi_rot(a00, a11, a01, a02, a12, q00, q10, q20, q01, q11, q21);
-        jacobi_rot(a00, a22, a02, a01, a12, q00, q10, q20, q02, q12, q22);
-        jacobi_rot(a11, a22, a12, a01, a02, q01, q11, q21, q02, q12, q22);
+#pragma unroll 1
+        for(int pair = 0; pair < 3; ++pair)
+        {
+            const int p   = (pair == 2) ? 1 : 0;
+            const int q   = (pair == 0) ? 1 : 2;
+            const int k   = 3 - p - q;
+            const T   apq = A[p][q];
+            if(fabs(apq) <= tol)
+                continue;
+            const T app   = A[p][p];
+            const T aqq   = A[q][q];
+            const T td    = T(0.5) * (aqq - app);
+            const T h     = sqrt(fma(td, td, apq * apq));
+            const T denom = td >= T(0) ? (td + h) : (td - h);
+            const T t     = apq / denom;
+#ifdef __CUDA_ARCH__
+            const T c = rsqrt(fma(t, t, T(1)));
+#else
+            const T c = T(1) / sqrt(fma(t, t, T(1)));
+#endif
+            const T s = t * c;
+            A[p][p]   = fma(-t, apq, app);
+            A[q][q]   = fma(t, apq, aqq);
+            A[p][q] = A[q][p] = T(0);
+
+            const T apk = A[p][k];
+            const T aqk = A[q][k];
+            A[p][k] = A[k][p] = fma(c, apk, -s * aqk);
+            A[q][k] = A[k][q] = fma(s, apk, c * aqk);
+
+#pragma unroll 1
+            for(int r = 0; r < 3; ++r)
+            {
+                const T qrp = Q[r][p];
+                const T qrq = Q[r][q];
+                Q[r][p]     = fma(c, qrp, -s * qrq);
+                Q[r][q]     = fma(s, qrp, c * qrq);
+            }
+        }
     }
 
     const T sV = scale * Vdt2;
-    const T w0 = fmax(T(0), a00) * sV;
-    const T w1 = fmax(T(0), a11) * sV;
-    const T w2 = fmax(T(0), a22) * sV;
-    P00        = w0 * q00 * q00 + w1 * q01 * q01 + w2 * q02 * q02;
-    P11        = w0 * q10 * q10 + w1 * q11 * q11 + w2 * q12 * q12;
-    P22        = w0 * q20 * q20 + w1 * q21 * q21 + w2 * q22 * q22;
-    P01        = w0 * q00 * q10 + w1 * q01 * q11 + w2 * q02 * q12;
-    P02        = w0 * q00 * q20 + w1 * q01 * q21 + w2 * q02 * q22;
-    P12        = w0 * q10 * q20 + w1 * q11 * q21 + w2 * q12 * q22;
+    T       w[3];
+#pragma unroll 1
+    for(int c = 0; c < 3; ++c)
+        w[c] = fmax(T(0), A[c][c]) * sV;
+
+    constexpr int rows[6] = {0, 1, 2, 0, 0, 1};
+    constexpr int cols[6] = {0, 1, 2, 1, 2, 2};
+#pragma unroll 1
+    for(int m = 0; m < 6; ++m)
+    {
+        const int r = rows[m];
+        const int c = cols[m];
+        T         v = T(0);
+#pragma unroll 1
+        for(int k = 0; k < 3; ++k)
+            v = fma(w[k] * Q[r][k], Q[c][k], v);
+        p_out[m] = v;
+    }
 }
 
 // Compact out-of-line exact one-sided Hestenes Jacobi 3x3 signed SVD fallback
@@ -748,8 +762,15 @@ __host__ __device__ void project_tet_hessian_spd(const T& mu,
     }
     else
     {
-        snk1_stretch_psd_evd_fallback(
-            A00, A11, A22, A01, A02, A12, Vdt2, P00, P11, P22, P01, P02, P12);
+        const T a_in[6] = {A00, A11, A22, A01, A02, A12};
+        T       p_out[6];
+        snk1_stretch_psd_evd_fallback(a_in, Vdt2, p_out);
+        P00 = p_out[0];
+        P11 = p_out[1];
+        P22 = p_out[2];
+        P01 = p_out[3];
+        P02 = p_out[4];
+        P12 = p_out[5];
     }
 
     // Pick pivot vertex p with largest ||G_v||^2 so recovering H_{p,s} = -sum_{q!=p} H_{q,s}
