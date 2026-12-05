@@ -126,7 +126,7 @@ class ABDToleranceChecker final : public NewtonToleranceChecker
             CUDA_TOOL_CHECK(cudaStreamSynchronize(cuda_tool::default_stream()));
         }
 
-        bool h_success = h_success_copy[0];
+        h_success = h_success_copy[0];
         info.converged(h_success);
     }
 

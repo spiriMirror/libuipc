@@ -11,10 +11,33 @@
 namespace pyuipc
 {
 using namespace uipc;
+
+namespace
+{
+    struct ResidentThreadDeleter
+    {
+        void operator()(ResidentThread* p) const noexcept
+        {
+            if(!p)
+                return;
+            if(Py_IsInitialized() && PyGILState_Check())
+            {
+                py::gil_scoped_release release;
+                delete p;
+            }
+            else
+            {
+                delete p;
+            }
+        }
+    };
+}  // namespace
+
 PyResidentThread::PyResidentThread(py::module& m)
 {
-    auto class_ResidentThread = py::class_<ResidentThread>(
-        m, "ResidentThread", R"(Resident thread for executing Python callables in a separate thread.)");
+    auto class_ResidentThread =
+        py::class_<ResidentThread, std::unique_ptr<ResidentThread, ResidentThreadDeleter>>(
+            m, "ResidentThread", R"(Resident thread for executing Python callables in a separate thread.)");
     class_ResidentThread.def(py::init<>(), R"(Create a new resident thread.)");
     class_ResidentThread.def(
         "post",

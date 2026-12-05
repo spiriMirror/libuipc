@@ -123,22 +123,46 @@ class _SceneGUISplit:
         self.trimeshes: dict[int, tuple[SimplicialComplexSlot, ps.SurfaceMesh]] = {}
         self.linemeshes: dict[int, tuple[SimplicialComplexSlot, ps.CurveNetwork]] = {}
         self.pointclouds: dict[int, tuple[SimplicialComplexSlot, ps.PointCloud]] = {}
-        self._topo_sig: dict[int, tuple[int, int, int, int]] = {}
+        self._topo_sig: dict[int, tuple] = {}
         self._edge_width: float | None = None
 
     @staticmethod
-    def _geo_sig(geo: SimplicialComplex) -> tuple[int, int, int, int]:
+    def _slot_stamp(slot) -> int:
+        return slot.modified_nanoseconds() if slot is not None else -1
+
+    @classmethod
+    def _geo_sig(cls, geo: SimplicialComplex) -> tuple:
         dim = geo.dim()
-        n_cells = (
-            geo.tetrahedra().size()
-            if dim == 3
-            else (
-                geo.triangles().size()
-                if dim == 2
-                else (geo.edges().size() if dim == 1 else geo.vertices().size())
-            )
+        if dim == 3:
+            n_cells = geo.tetrahedra().size()
+            is_surf = geo.tetrahedra().find(builtin.is_surf)
+            topo_stamp = cls._slot_stamp(geo.tetrahedra().topo())
+        elif dim == 2:
+            n_cells = geo.triangles().size()
+            is_surf = geo.triangles().find(builtin.is_surf)
+            topo_stamp = cls._slot_stamp(geo.triangles().topo())
+        elif dim == 1:
+            n_cells = geo.edges().size()
+            is_surf = geo.edges().find(builtin.is_surf)
+            topo_stamp = cls._slot_stamp(geo.edges().topo())
+        else:
+            n_cells = geo.vertices().size()
+            is_surf = geo.vertices().find(builtin.is_surf)
+            topo_stamp = -1
+        thickness_stamp = (
+            cls._slot_stamp(geo.vertices().find(builtin.thickness))
+            if dim <= 1
+            else -1
         )
-        return (dim, geo.instances().size(), geo.vertices().size(), n_cells)
+        return (
+            dim,
+            geo.instances().size(),
+            geo.vertices().size(),
+            n_cells,
+            cls._slot_stamp(is_surf),
+            topo_stamp,
+            thickness_stamp,
+        )
 
     @staticmethod
     def _transformed_positions(geo: SimplicialComplex) -> np.ndarray:
@@ -164,6 +188,8 @@ class _SceneGUISplit:
 
     def _register_slot(self, geo_slot: SimplicialComplexSlot) -> None:
         geo: SimplicialComplex = geo_slot.geometry()
+        if geo.instances().size() == 0:
+            return
         if geo.dim() == 3:
             self._register_tetmesh(geo_slot)
         elif geo.dim() == 2:
@@ -271,30 +297,59 @@ class _SceneGUISplit:
             if gid not in self._topo_sig:
                 self._register_slot(geo_slot)
 
-        for gid, (geo_slot, ps_mesh) in list(self.tetmeshes.items()):
-            geo = geo_slot.geometry()
-            if self._geo_sig(geo) != self._topo_sig.get(gid):
-                self._register_tetmesh(geo_slot)
-            else:
-                ps_mesh.update_vertex_positions(self._transformed_positions(geo))
-        for gid, (geo_slot, ps_mesh) in list(self.trimeshes.items()):
-            geo = geo_slot.geometry()
-            if self._geo_sig(geo) != self._topo_sig.get(gid):
-                self._register_trimesh(geo_slot)
-            else:
-                ps_mesh.update_vertex_positions(self._transformed_positions(geo))
-        for gid, (geo_slot, ps_mesh) in list(self.linemeshes.items()):
-            geo = geo_slot.geometry()
-            if self._geo_sig(geo) != self._topo_sig.get(gid):
-                self._register_linemesh(geo_slot)
-            else:
-                ps_mesh.update_node_positions(self._transformed_positions(geo))
-        for gid, (geo_slot, ps_mesh) in list(self.pointclouds.items()):
-            geo = geo_slot.geometry()
-            if self._geo_sig(geo) != self._topo_sig.get(gid):
-                self._register_pointcloud(geo_slot)
-            else:
-                ps_mesh.update_point_positions(self._transformed_positions(geo))
+        for expected_dim, store, remover, reg_fn, updater_attr in (
+            (
+                3,
+                self.tetmeshes,
+                ps.remove_volume_mesh,
+                self._register_tetmesh,
+                'update_vertex_positions',
+            ),
+            (
+                2,
+                self.trimeshes,
+                ps.remove_surface_mesh,
+                self._register_trimesh,
+                'update_vertex_positions',
+            ),
+            (
+                1,
+                self.linemeshes,
+                ps.remove_curve_network,
+                self._register_linemesh,
+                'update_node_positions',
+            ),
+            (
+                0,
+                self.pointclouds,
+                ps.remove_point_cloud,
+                self._register_pointcloud,
+                'update_point_positions',
+            ),
+        ):
+            for gid, (_, ps_mesh) in list(store.items()):
+                geo_slot = current_slots.get(gid)
+                if geo_slot is None:
+                    continue
+                geo = geo_slot.geometry()
+                sig = self._geo_sig(geo)
+                has_surf = sig[4] != -1
+                if (
+                    geo.dim() != expected_dim
+                    or geo.instances().size() == 0
+                    or not has_surf
+                ):
+                    remover(f'{gid}', error_if_absent=False)
+                    del store[gid]
+                    self._topo_sig.pop(gid, None)
+                    self._register_slot(geo_slot)
+                elif sig != self._topo_sig.get(gid):
+                    reg_fn(geo_slot)
+                else:
+                    store[gid] = (geo_slot, ps_mesh)
+                    getattr(ps_mesh, updater_attr)(
+                        self._transformed_positions(geo)
+                    )
 
     def set_edge_width(self, width):
         self._edge_width = width

@@ -701,7 +701,7 @@ void Spmv::rbk_sym_spmv_dot_pipelined(Float                                a,
     int       block_count = std::min(cap_blocks, max_blocks);
 
     // Keep the clear contract valid for an empty-capacity matrix as well.
-    if(block_count == 0 && next_y.size() != 0)
+    if(block_count == 0)
         block_count = 1;
 
     if(block_count > 0)

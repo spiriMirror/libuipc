@@ -567,3 +567,118 @@ def test_fused_pcg_max_iter_1_consistent_across_graph_modes(tmp_path):
     assert residuals[0] < 0.1
     assert residuals[0] == pytest.approx(residuals[1], rel=1e-12, abs=1e-12)
     assert residuals[0] == pytest.approx(residuals[2], rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.cuda
+@requires_cuda
+def test_half_plane_1ulp_and_subthickness_ccd_no_tunneling(tmp_path):
+    """Half-plane CCD prevents tunneling on 1-ULP gaps at large coordinates and sub-thickness offsets."""
+    Logger.set_level(Logger.Level.Warn)
+
+    # 1) Zero-thickness particle 1 ULP above plane y = 100.0 moving downward fast
+    cfg = Scene.default_config()
+    cfg["dt"] = 0.02
+    cfg["contact"]["enable"] = True
+    cfg["contact"]["d_hat"] = 0.01
+    cfg["contact"]["d_hat_relative"] = 0.0
+    cfg["sanity_check"]["enable"] = False
+    cfg["gravity"] = [[0.0], [-50.0], [0.0]]
+    scene = Scene(cfg)
+    scene.contact_tabular().default_model(0.0, 1e5)
+
+    y_plane = 100.0
+    y0_1ulp = y_plane + np.ldexp(1.0, -46)  # 1 ULP above 100.0
+    p1 = pointcloud(np.array([[0.0, y0_1ulp, 0.0]], dtype=np.float64))
+    label_surface(p1)
+    Particle().apply_to(p1, 1e3, 0.0)
+    p1.vertices().create("mass", 1.0)
+    view(p1.vertices().find(builtin.velocity)).reshape(3)[:] = [0.0, -50.0, 0.0]
+
+    obj = scene.objects().create("p1")
+    slot1, _ = obj.geometries().create(p1)
+    obj.geometries().create(ground(y_plane))
+
+    engine = Engine("cuda", str(tmp_path / "ws_hp_1ulp"))
+    world = World(engine)
+    world.init(scene)
+    for _ in range(3):
+        world.advance()
+        assert world.is_valid()
+        world.retrieve()
+        y_cur = float(view(slot1.geometry().positions()).reshape(-1, 3)[0, 1])
+        assert y_cur > y_plane, f"Particle tunneled through half-plane: y={y_cur}"
+
+    # 2) Positive-thickness particle starting inside 0 < dst <= thickness still stays above y_plane
+    scene2 = Scene(cfg)
+    scene2.contact_tabular().default_model(0.0, 1e5)
+    p2 = pointcloud(np.array([[0.0, y_plane + 0.002, 0.0]], dtype=np.float64))
+    label_surface(p2)
+    Particle().apply_to(p2, 1e3, 0.005)  # dst = 0.002 < thickness = 0.005
+    p2.vertices().create("mass", 1.0)
+    view(p2.vertices().find(builtin.velocity)).reshape(3)[:] = [0.0, -50.0, 0.0]
+    obj2 = scene2.objects().create("p2")
+    slot2, _ = obj2.geometries().create(p2)
+    obj2.geometries().create(ground(y_plane))
+
+    engine2 = Engine("cuda", str(tmp_path / "ws_hp_subthick"))
+    world2 = World(engine2)
+    world2.init(scene2)
+    world2.advance()
+    assert world2.is_valid()
+    world2.retrieve()
+    y_cur2 = float(view(slot2.geometry().positions()).reshape(-1, 3)[0, 1])
+    assert y_cur2 > y_plane, f"Sub-thickness particle tunneled below plane: y={y_cur2}"
+
+
+@pytest.mark.cuda
+@requires_cuda
+def test_fused_pcg_while_mode_nonfinite_throws_without_poisoning_cuda(tmp_path):
+    """Mode 2 (GraphWhile) non-finite rz0 reports Engine error cleanly without CUDA __trap()."""
+    Logger.set_level(Logger.Level.Warn)
+
+    cfg = Scene.default_config()
+    cfg["dt"] = 0.01
+    cfg["contact"]["enable"] = False
+    cfg["sanity_check"]["enable"] = False
+    cfg["linear_system"]["solver"] = "fused_pcg"
+    cfg["linear_system"]["use_cuda_graph"] = 2
+    scene = Scene(cfg)
+
+    m = make_tet_cube(0.2, (0.0, 0.5, 0.0))
+    StableNeoHookean().apply_to(m, ElasticModuli.lame(1e5, 1e5), 1e3)
+    FiniteElementExternalForce().apply_to(m, Vector3.Zero())
+    view(m.vertices().find("is_fixed"))[:2] = 1
+    obj = scene.objects().create("bad_fem")
+    obj.geometries().create(m)
+
+    inject_nan = {"active": True}
+
+    def anim(info):
+        for slot in info.geo_slots():
+            g = slot.geometry()
+            if info.frame() == 2 and inject_nan["active"]:
+                inject_nan["active"] = False
+                view(g.vertices().find("external_force"))[:] = np.full((3, 1), np.nan)
+            else:
+                view(g.vertices().find("external_force"))[:] = np.zeros((3, 1))
+
+    scene.animator().insert(obj, anim)
+
+    engine = Engine("cuda", str(tmp_path / "ws_pcg_nan"))
+    world = World(engine)
+    world.init(scene)
+    assert world.dump()
+    world.advance()
+    assert world.is_valid()
+    assert world.dump()
+
+    # Frame 2 injects NaN external_force -> Mode 2 setup sees rz0=NaN and throws
+    # catchable uipc::Exception instead of __trap() poisoning the CUDA context.
+    world.advance()
+    assert not world.is_valid()
+
+    # Recovering to Frame 1 and advancing again in the SAME process succeeds cleanly.
+    assert world.recover(1)
+    assert world.is_valid()
+    world.advance()
+    assert world.is_valid() and engine.frame_stats()["converged"]

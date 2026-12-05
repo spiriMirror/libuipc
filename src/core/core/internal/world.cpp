@@ -147,10 +147,13 @@ bool World::recover(SizeT aim_frame)
 
     auto engine = lock(m_engine);
 
-    if(!m_valid)
+    Json       prev_status;
+    const bool was_invalid = !m_valid;
+    if(was_invalid)
     {
         logger::warn("World is invalid, clearing engine status and attempting to recover to frame {}.",
                      aim_frame);
+        prev_status = engine->status().to_json();
         engine->status().clear();
     }
 
@@ -169,6 +172,15 @@ bool World::recover(SizeT aim_frame)
         auto& diff_sim = m_scene->diff_sim();
         if(diff_sim.parameters().size() > 0)
             diff_sim.parameters().broadcast();
+    }
+    else if(was_invalid)
+    {
+        for(const auto& msg : prev_status["infos"])
+            engine->status().push_back(core::EngineStatus::info(msg.get<std::string>()));
+        for(const auto& msg : prev_status["warnings"])
+            engine->status().push_back(core::EngineStatus::warning(msg.get<std::string>()));
+        for(const auto& msg : prev_status["errors"])
+            engine->status().push_back(core::EngineStatus::error(msg.get<std::string>()));
     }
 
     return success && !has_error;

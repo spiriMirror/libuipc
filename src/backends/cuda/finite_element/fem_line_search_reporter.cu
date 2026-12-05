@@ -32,6 +32,7 @@
 #include <cuda_tool/cub.h>
 #include <cuda_tool/cuda_tool.h>
 #include <kernel_cout.h>
+#include <utils/step_displacement.h>
 
 namespace uipc::backend::cuda
 {
@@ -47,7 +48,9 @@ namespace
         int i = blockIdx.x * blockDim.x + threadIdx.x;
         if(i >= n)
             return;
-        xs(i) = x_temps(i) + alpha * dxs(i);
+        // Match GlobalVertexManager::step_forward bit-for-bit so fem().xs and
+        // GlobalVertexManager::positions never drift apart across Newton steps.
+        xs(i) = step_position(x_temps(i), alpha, dxs(i));
     }
 
     __global__ void FEMLineSearchReporter_combine_energy_kernel(

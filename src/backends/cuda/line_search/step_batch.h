@@ -33,7 +33,7 @@ namespace details
     {
         StepPositions = 0,  // Vector3: x = step_position(x0, alpha, dx)
         StepDofs12    = 1,  // Vector12: q = q0 + alpha * dq, fixed bodies kept
-        StepDofs3     = 2,  // Vector3: x = x0 + alpha * dx
+        StepDofs3     = 2,  // Vector3: x = step_position(x0, alpha, dx)
     };
     struct StepBatchRanges
     {
@@ -85,7 +85,7 @@ namespace details
                 auto*       x  = static_cast<Vector3*>(r.dst[k]);
                 const auto* x0 = static_cast<const Vector3*>(r.start[k]);
                 const auto* dx = static_cast<const Vector3*>(r.disp[k]);
-                x[j]           = x0[j] + r.alpha * dx[j];
+                x[j]           = step_position(x0[j], r.alpha, dx[j]);
                 break;
             }
         }

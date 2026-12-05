@@ -234,20 +234,36 @@ UIPC_GENERIC bool point_triangle_ccd(Eigen::Vector<T, 3> p,
     T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
+
+    const Eigen::Vector<T, 3> p_init    = p;
+    const Eigen::Vector<T, 3> t0_init   = t0;
+    const Eigen::Vector<T, 3> t1_init   = t1;
+    const Eigen::Vector<T, 3> t2_init   = t2;
+    T                         last_step = T(0);
+
     while(true)
     {
         if(max_iter >= 0)
         {
             if(--max_iter < 0)
-                return true;
+                break;
         }
 
         T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
+        last_step = tocLowerBound;
+        if(tocLowerBound <= T(0))
+            break;
 
-        p += tocLowerBound * dp;
-        t0 += tocLowerBound * dt0;
-        t1 += tocLowerBound * dt1;
-        t2 += tocLowerBound * dt2;
+        const Eigen::Vector<T, 3> p_next  = p + tocLowerBound * dp;
+        const Eigen::Vector<T, 3> t0_next = t0 + tocLowerBound * dt0;
+        const Eigen::Vector<T, 3> t1_next = t1 + tocLowerBound * dt1;
+        const Eigen::Vector<T, 3> t2_next = t2 + tocLowerBound * dt2;
+        if(p_next == p && t0_next == t0 && t1_next == t1 && t2_next == t2)
+            break;
+        p    = p_next;
+        t0   = t0_next;
+        t1   = t1_next;
+        t2   = t2_next;
         flag = point_triangle_distance_flag(p, t0, t1, t2);
         point_triangle_distance2(flag, p, t0, t1, t2, dist2_cur);
         dFunc = dist2_cur - thickness * thickness;
@@ -266,6 +282,37 @@ UIPC_GENERIC bool point_triangle_ccd(Eigen::Vector<T, 3> p,
         {
             return false;
         }
+    }
+
+    if(toc <= T(1e-8))
+    {
+        const Eigen::Vector<T, 3> dp_w  = dp + mov;
+        const Eigen::Vector<T, 3> dt0_w = dt0 + mov;
+        const Eigen::Vector<T, 3> dt1_w = dt1 + mov;
+        const Eigen::Vector<T, 3> dt2_w = dt2 + mov;
+
+        T step = toc > T(0) ?
+                     toc :
+                     (last_step > T(0) ? last_step : std::numeric_limits<T>::min());
+        while(true)
+        {
+            const Eigen::Vector<T, 3> pw  = p_init + step * dp_w;
+            const Eigen::Vector<T, 3> t0w = t0_init + step * dt0_w;
+            const Eigen::Vector<T, 3> t1w = t1_init + step * dt1_w;
+            const Eigen::Vector<T, 3> t2w = t2_init + step * dt2_w;
+            auto fw = point_triangle_distance_flag(pw, t0w, t1w, t2w);
+            T    d2w;
+            point_triangle_distance2(fw, pw, t0w, t1w, t2w, d2w);
+            if(d2w - thickness * thickness > T(0))
+                break;
+            const T next_step = step * T(0.5);
+            if(next_step <= T(0) || next_step == step)
+                break;
+            step = next_step;
+        }
+        toc = step;
+        if(toc > toc_prev)
+            return false;
     }
 
     return true;
@@ -300,7 +347,8 @@ UIPC_GENERIC bool edge_edge_ccd(Eigen::Vector<T, 3> ea0,
     T    dist2_cur;
     auto flag = edge_edge_distance_flag(ea0, ea1, eb0, eb1);
     edge_edge_distance2(flag, ea0, ea1, eb0, eb1, dist2_cur);
-    T dFunc = dist2_cur - thickness * thickness;
+    T          dFunc       = dist2_cur - thickness * thickness;
+    const bool raw_init_ok = dFunc > T(0);
     if(dFunc <= 0)
     {
         // since we ensured other place that all dist smaller than dHat are positive,
@@ -321,20 +369,36 @@ UIPC_GENERIC bool edge_edge_ccd(Eigen::Vector<T, 3> ea0,
     T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
+
+    const Eigen::Vector<T, 3> ea0_init  = ea0;
+    const Eigen::Vector<T, 3> ea1_init  = ea1;
+    const Eigen::Vector<T, 3> eb0_init  = eb0;
+    const Eigen::Vector<T, 3> eb1_init  = eb1;
+    T                         last_step = T(0);
+
     while(true)
     {
         if(max_iter >= 0)
         {
             if(--max_iter < 0)
-                return true;
+                break;
         }
 
         T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
+        last_step = tocLowerBound;
+        if(tocLowerBound <= T(0))
+            break;
 
-        ea0 += tocLowerBound * dea0;
-        ea1 += tocLowerBound * dea1;
-        eb0 += tocLowerBound * deb0;
-        eb1 += tocLowerBound * deb1;
+        const Eigen::Vector<T, 3> ea0_next = ea0 + tocLowerBound * dea0;
+        const Eigen::Vector<T, 3> ea1_next = ea1 + tocLowerBound * dea1;
+        const Eigen::Vector<T, 3> eb0_next = eb0 + tocLowerBound * deb0;
+        const Eigen::Vector<T, 3> eb1_next = eb1 + tocLowerBound * deb1;
+        if(ea0_next == ea0 && ea1_next == ea1 && eb0_next == eb0 && eb1_next == eb1)
+            break;
+        ea0       = ea0_next;
+        ea1       = ea1_next;
+        eb0       = eb0_next;
+        eb1       = eb1_next;
         auto flag = edge_edge_distance_flag(ea0, ea1, eb0, eb1);
         edge_edge_distance2(flag, ea0, ea1, eb0, eb1, dist2_cur);
         dFunc = dist2_cur - thickness * thickness;
@@ -364,6 +428,46 @@ UIPC_GENERIC bool edge_edge_ccd(Eigen::Vector<T, 3> ea0,
         {
             return false;
         }
+    }
+
+    if(toc <= T(1e-8))
+    {
+        const Eigen::Vector<T, 3> dea0_w = dea0 + mov;
+        const Eigen::Vector<T, 3> dea1_w = dea1 + mov;
+        const Eigen::Vector<T, 3> deb0_w = deb0 + mov;
+        const Eigen::Vector<T, 3> deb1_w = deb1 + mov;
+
+        T step = toc > T(0) ?
+                     toc :
+                     (last_step > T(0) ? last_step : std::numeric_limits<T>::min());
+        while(true)
+        {
+            const Eigen::Vector<T, 3> ea0w = ea0_init + step * dea0_w;
+            const Eigen::Vector<T, 3> ea1w = ea1_init + step * dea1_w;
+            const Eigen::Vector<T, 3> eb0w = eb0_init + step * deb0_w;
+            const Eigen::Vector<T, 3> eb1w = eb1_init + step * deb1_w;
+            auto fw = edge_edge_distance_flag(ea0w, ea1w, eb0w, eb1w);
+            T    d2w;
+            edge_edge_distance2(fw, ea0w, ea1w, eb0w, eb1w, d2w);
+            T dfw = d2w - thickness * thickness;
+            if(!raw_init_ok && dfw <= T(0))
+            {
+                Eigen::Array4<T> dists{(ea0w - eb0w).squaredNorm(),
+                                       (ea0w - eb1w).squaredNorm(),
+                                       (ea1w - eb0w).squaredNorm(),
+                                       (ea1w - eb1w).squaredNorm()};
+                dfw = dists.minCoeff() - thickness * thickness;
+            }
+            if(dfw > T(0))
+                break;
+            const T next_step = step * T(0.5);
+            if(next_step <= T(0) || next_step == step)
+                break;
+            step = next_step;
+        }
+        toc = step;
+        if(toc > toc_prev)
+            return false;
     }
 
     return true;
@@ -404,19 +508,33 @@ UIPC_GENERIC bool point_edge_ccd(Eigen::Vector<T, 3> p,
     T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
+
+    const Eigen::Vector<T, 3> p_init    = p;
+    const Eigen::Vector<T, 3> e0_init   = e0;
+    const Eigen::Vector<T, 3> e1_init   = e1;
+    T                         last_step = T(0);
+
     while(true)
     {
         if(max_iter >= 0)
         {
             if(--max_iter < 0)
-                return true;
+                break;
         }
 
         T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
+        last_step = tocLowerBound;
+        if(tocLowerBound <= T(0))
+            break;
 
-        p += tocLowerBound * dp;
-        e0 += tocLowerBound * de0;
-        e1 += tocLowerBound * de1;
+        const Eigen::Vector<T, 3> p_next  = p + tocLowerBound * dp;
+        const Eigen::Vector<T, 3> e0_next = e0 + tocLowerBound * de0;
+        const Eigen::Vector<T, 3> e1_next = e1 + tocLowerBound * de1;
+        if(p_next == p && e0_next == e0 && e1_next == e1)
+            break;
+        p    = p_next;
+        e0   = e0_next;
+        e1   = e1_next;
         flag = point_edge_distance_flag(p, e0, e1);
         point_edge_distance2(flag, p, e0, e1, dist2_cur);
         dFunc = dist2_cur - thickness * thickness;
@@ -435,6 +553,35 @@ UIPC_GENERIC bool point_edge_ccd(Eigen::Vector<T, 3> p,
         {
             return false;
         }
+    }
+
+    if(toc <= T(1e-8))
+    {
+        const Eigen::Vector<T, 3> dp_w  = dp + mov;
+        const Eigen::Vector<T, 3> de0_w = de0 + mov;
+        const Eigen::Vector<T, 3> de1_w = de1 + mov;
+
+        T step = toc > T(0) ?
+                     toc :
+                     (last_step > T(0) ? last_step : std::numeric_limits<T>::min());
+        while(true)
+        {
+            const Eigen::Vector<T, 3> pw  = p_init + step * dp_w;
+            const Eigen::Vector<T, 3> e0w = e0_init + step * de0_w;
+            const Eigen::Vector<T, 3> e1w = e1_init + step * de1_w;
+            auto fw = point_edge_distance_flag(pw, e0w, e1w);
+            T    d2w;
+            point_edge_distance2(fw, pw, e0w, e1w, d2w);
+            if(d2w - thickness * thickness > T(0))
+                break;
+            const T next_step = step * T(0.5);
+            if(next_step <= T(0) || next_step == step)
+                break;
+            step = next_step;
+        }
+        toc = step;
+        if(toc > toc_prev)
+            return false;
     }
 
     return true;
@@ -472,18 +619,30 @@ UIPC_GENERIC bool point_point_ccd(Eigen::Vector<T, 3> p0,
     T gap      = eta * dFunc / (dist_cur + thickness);
     T toc_prev = toc;
     toc        = 0;
+
+    const Eigen::Vector<T, 3> p0_init   = p0;
+    const Eigen::Vector<T, 3> p1_init   = p1;
+    T                         last_step = T(0);
+
     while(true)
     {
         if(max_iter >= 0)
         {
             if(--max_iter < 0)
-                return true;
+                break;
         }
 
         T tocLowerBound = (1 - eta) * dFunc / ((dist_cur + thickness) * maxDispMag);
+        last_step = tocLowerBound;
+        if(tocLowerBound <= T(0))
+            break;
 
-        p0 += tocLowerBound * dp0;
-        p1 += tocLowerBound * dp1;
+        const Eigen::Vector<T, 3> p0_next = p0 + tocLowerBound * dp0;
+        const Eigen::Vector<T, 3> p1_next = p1 + tocLowerBound * dp1;
+        if(p0_next == p0 && p1_next == p1)
+            break;
+        p0   = p0_next;
+        p1   = p1_next;
         flag = point_point_distance_flag(p0, p1);
         point_point_distance2(flag, p0, p1, dist2_cur);
         dFunc = dist2_cur - thickness * thickness;
@@ -502,6 +661,33 @@ UIPC_GENERIC bool point_point_ccd(Eigen::Vector<T, 3> p0,
         {
             return false;
         }
+    }
+
+    if(toc <= T(1e-8))
+    {
+        const Eigen::Vector<T, 3> dp0_w = dp0 + mov;
+        const Eigen::Vector<T, 3> dp1_w = dp1 + mov;
+
+        T step = toc > T(0) ?
+                     toc :
+                     (last_step > T(0) ? last_step : std::numeric_limits<T>::min());
+        while(true)
+        {
+            const Eigen::Vector<T, 3> p0w = p0_init + step * dp0_w;
+            const Eigen::Vector<T, 3> p1w = p1_init + step * dp1_w;
+            auto                      fw  = point_point_distance_flag(p0w, p1w);
+            T                         d2w;
+            point_point_distance2(fw, p0w, p1w, d2w);
+            if(d2w - thickness * thickness > T(0))
+                break;
+            const T next_step = step * T(0.5);
+            if(next_step <= T(0) || next_step == step)
+                break;
+            step = next_step;
+        }
+        toc = step;
+        if(toc > toc_prev)
+            return false;
     }
 
     return true;

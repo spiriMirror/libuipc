@@ -262,7 +262,15 @@ __noinline__
     T scale = T(0);
 #pragma unroll 1
     for(int i = 0; i < 6; ++i)
-        scale = fmax(scale, fabs(a_in[i]));
+    {
+        const T v = fabs(a_in[i]);
+        if(!isfinite(v))
+        {
+            scale = T(0);
+            break;
+        }
+        scale = fmax(scale, v);
+    }
     if(scale == T(0))
     {
 #pragma unroll 1
@@ -376,11 +384,19 @@ __noinline__
     T scale = T(0);
 #pragma unroll 1
     for(int c = 0; c < 3; ++c)
+    {
 #pragma unroll 1
         for(int r = 0; r < 3; ++r)
-            scale = fmax(scale, fabs(F(r, c)));
+        {
+            const T v = fabs(F(r, c));
+            if(!isfinite(v))
+                scale = T(-1);
+            else if(scale >= T(0))
+                scale = fmax(scale, v);
+        }
+    }
 
-    if(!isfinite(scale) || scale == T(0))
+    if(!(scale > T(0)))
     {
         S.setZero();
         U.setIdentity();

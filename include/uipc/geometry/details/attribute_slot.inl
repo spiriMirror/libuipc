@@ -6,7 +6,7 @@ namespace uipc::geometry
 {
 template <typename T>
 AttributeSlot<T>::AttributeSlot(std::string_view name, S<Attribute<T>> attribute, bool allow_destroy_)
-    : AttributeSlot{name, attribute, allow_destroy_, std::chrono::high_resolution_clock::now()}
+    : AttributeSlot{name, attribute, allow_destroy_, next_attribute_time_point()}
 {
 }
 
