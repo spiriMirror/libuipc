@@ -262,6 +262,11 @@ Returns:
              R"(Get the size of the attribute.
 Returns:
     int: Number of elements.)")
+        .def(
+            "modified_nanoseconds",
+            [](const IAttributeSlot& self) -> std::int64_t
+            { return self.last_modified().time_since_epoch().count(); },
+            R"(Get the monotonic modification stamp of the attribute slot in nanoseconds.)")
         // view pure virtual
         .def(
             "view",

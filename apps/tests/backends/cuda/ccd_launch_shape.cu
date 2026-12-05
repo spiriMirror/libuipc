@@ -150,3 +150,100 @@ TEST_CASE("CCD filters give the same bits with one-warp blocks", "[cuda][collisi
         ++seed;
     }
 }
+
+namespace
+{
+__global__ void ccd_1ulp_gap_kernel(Float eta, Float thickness, Float* out_tois, int* out_ok)
+{
+    if(blockIdx.x * blockDim.x + threadIdx.x > 0)
+        return;
+
+    const Float base_z = Float(100.0) + thickness;
+    const Float gap_z = base_z + ::ldexp(Float(1.0), -46);  // ~1 ULP above base_z
+
+    // 1) PT
+    {
+        Vector3 p{0.0, 0.0, gap_z};
+        Vector3 t0{-1.0, -1.0, 100.0}, t1{1.0, -1.0, 100.0}, t2{0.0, 1.0, 100.0};
+        Vector3 dp{0.0, 0.0, -1.0}, z0 = Vector3::Zero();
+        Float   toc = 1.0;
+        bool    hit = distance::point_triangle_ccd(
+            p, t0, t1, t2, dp, z0, z0, z0, eta, thickness, 1000, toc);
+        Vector3 pw   = p + toc * dp;
+        auto    flag = distance::point_triangle_distance_flag(pw, t0, t1, t2);
+        Float   d2   = 0.0;
+        distance::point_triangle_distance2(flag, pw, t0, t1, t2, d2);
+        out_tois[0] = toc;
+        out_ok[0]   = (hit && toc > 0.0 && d2 > thickness * thickness) ? 1 : 0;
+    }
+    // 2) EE
+    {
+        Vector3 ea0{-1.0, 0.0, gap_z}, ea1{1.0, 0.0, gap_z};
+        Vector3 eb0{0.0, -1.0, 100.0}, eb1{0.0, 1.0, 100.0};
+        Vector3 dea{0.0, 0.0, -1.0}, z0 = Vector3::Zero();
+        Float   toc = 1.0;
+        bool    hit = distance::edge_edge_ccd(
+            ea0, ea1, eb0, eb1, dea, dea, z0, z0, eta, thickness, 1000, toc);
+        Vector3 ea0w = ea0 + toc * dea, ea1w = ea1 + toc * dea;
+        auto    flag = distance::edge_edge_distance_flag(ea0w, ea1w, eb0, eb1);
+        Float   d2   = 0.0;
+        distance::edge_edge_distance2(flag, ea0w, ea1w, eb0, eb1, d2);
+        out_tois[1] = toc;
+        out_ok[1]   = (hit && toc > 0.0 && d2 > thickness * thickness) ? 1 : 0;
+    }
+    // 3) PE
+    {
+        Vector3 p{0.0, 0.0, gap_z};
+        Vector3 e0{-1.0, 0.0, 100.0}, e1{1.0, 0.0, 100.0};
+        Vector3 dp{0.0, 0.0, -1.0}, z0 = Vector3::Zero();
+        Float   toc = 1.0;
+        bool    hit =
+            distance::point_edge_ccd(p, e0, e1, dp, z0, z0, eta, thickness, 1000, toc);
+        Vector3 pw   = p + toc * dp;
+        auto    flag = distance::point_edge_distance_flag(pw, e0, e1);
+        Float   d2   = 0.0;
+        distance::point_edge_distance2(flag, pw, e0, e1, d2);
+        out_tois[2] = toc;
+        out_ok[2]   = (hit && toc > 0.0 && d2 > thickness * thickness) ? 1 : 0;
+    }
+    // 4) PP
+    {
+        Vector3 p0{0.0, 0.0, gap_z}, p1{0.0, 0.0, 100.0};
+        Vector3 dp0{0.0, 0.0, -1.0}, z0 = Vector3::Zero();
+        Float   toc = 1.0;
+        bool hit = distance::point_point_ccd(p0, p1, dp0, z0, eta, thickness, 1000, toc);
+        Vector3 p0w  = p0 + toc * dp0;
+        auto    flag = distance::point_point_distance_flag(p0w, p1);
+        Float   d2   = 0.0;
+        distance::point_point_distance2(flag, p0w, p1, d2);
+        out_tois[3] = toc;
+        out_ok[3]   = (hit && toc > 0.0 && d2 > thickness * thickness) ? 1 : 0;
+    }
+}
+}  // namespace
+
+TEST_CASE("ACCD routines keep positive TOI and separation on 1-ULP boundary gaps",
+          "[cuda][collision detection][ccd]")
+{
+    cuda_tool::DeviceBuffer<Float> d_tois(4);
+    cuda_tool::DeviceBuffer<int>   d_ok(4);
+    for(Float eta : {Float(0.1), Float(0.4)})
+    {
+        for(Float thickness : {Float(0.0), Float(0.5)})
+        {
+            CAPTURE(eta, thickness);
+            ccd_1ulp_gap_kernel<<<1, 1>>>(eta, thickness, d_tois.data(), d_ok.data());
+            CUDA_TOOL_CHECK(cudaGetLastError());
+            std::vector<Float> h_tois;
+            std::vector<int>   h_ok;
+            d_tois.copy_to(h_tois);
+            d_ok.copy_to(h_ok);
+            for(int k = 0; k < 4; ++k)
+            {
+                CAPTURE(k, h_tois[k]);
+                REQUIRE(h_tois[k] > 0.0);
+                REQUIRE(h_ok[k] == 1);
+            }
+        }
+    }
+}

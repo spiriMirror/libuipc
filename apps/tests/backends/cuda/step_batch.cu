@@ -63,7 +63,7 @@ __global__ void step_batch_test_dofs3_kernel(
 {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if(i < n)
-        x[i] = x0[i] + alpha * dx[i];
+        x[i] = uipc::backend::cuda::step_position(x0[i], alpha, dx[i]);
 }
 
 template <typename T>

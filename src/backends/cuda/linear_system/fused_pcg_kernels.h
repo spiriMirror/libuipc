@@ -186,7 +186,7 @@ void launch_fused_pcg_publish_update_direction(cuda_tool::DenseVectorView<Float>
 // count to iter_next (and iter_out), so every block computes beta and the
 // decision from the same scalars itself and only block 0 writes the shared
 // state. It publishes Converged (|rz_new| <= rz_tol), Stopped (the
-// max_iter_minus_1-th iteration without convergence) or Running, also to
+// max_iter-th iteration without convergence), NonFinite or Running, also to
 // state_out (next to iter_out, the caller can read both with one copy), and
 // sets `handle` to keep the WHILE node going only while Running.
 void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p,
@@ -203,10 +203,11 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                                              cuda_tool::VarView<IndexT> iter_next,
                                              cuda_tool::VarView<IndexT> iter_out,
                                              cuda_tool::VarView<IndexT> state_out,
-                                             int max_iter_minus_1,
+                                             int max_iter,
                                              cudaGraphConditionalHandle handle,
                                              cudaStream_t               stream,
-                                             bool stop_on_nonfinite_rz = false);
+                                             bool stop_on_nonfinite_rz = false,
+                                             Float* x_sanitize = nullptr);
 #endif
 
 void launch_fused_pcg_abd_update_apply_dot(cuda_tool::CBufferView<Matrix12x12> diag_inv,

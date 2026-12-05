@@ -131,16 +131,21 @@ Returns:
     class_SceneSurfaceCache.def("invalidate",
                                 &SceneSurfaceCache::invalidate,
                                 R"(Force a full topology and surface rebuild on the next update().)");
-    class_SceneSurfaceCache.def("surface",
-                                &SceneSurfaceCache::surface,
-                                py::return_value_policy::reference_internal,
-                                R"(Get the merged SimplicialComplex from the latest topology rebuild.)");
+    class_SceneSurfaceCache.def(
+        "surface",
+        [](const SceneSurfaceCache& self) { return self.surface_shared(); },
+        R"(Get the merged SimplicialComplex from the latest topology rebuild.)");
     class_SceneSurfaceCache.def(
         "positions",
-        [](py::object self_obj)
+        [](const SceneSurfaceCache& self)
         {
-            auto& self = self_obj.cast<const SceneSurfaceCache&>();
-            return as_numpy(self.positions(), self_obj);
+            auto                buf = self.positions_buffer();
+            span<const Vector3> s   = *buf;
+            py::capsule owner(new S<const vector<Vector3>>(std::move(buf)),
+                              [](void* p) {
+                                  delete static_cast<S<const vector<Vector3>>*>(p);
+                              });
+            return as_numpy(s, owner);
         },
         R"(Get a read-only zero-copy NumPy view of the live surface vertex positions.)");
     class_SceneSurfaceCache.def("dim", &SceneSurfaceCache::dim, R"(Get the target simplex dimension tracked by this cache.)");

@@ -170,11 +170,13 @@ class UIPC_IO_API SceneSurfaceCache
      * @brief Merged surface mesh from the latest topology rebuild.
      */
     [[nodiscard]] const geometry::SimplicialComplex& surface() const noexcept;
+    [[nodiscard]] S<geometry::SimplicialComplex> surface_shared() const noexcept;
 
     /**
      * @brief Contiguous world-space surface vertex positions kept up to date by update().
      */
-    [[nodiscard]] span<const Vector3> positions() const noexcept;
+    [[nodiscard]] span<const Vector3>      positions() const noexcept;
+    [[nodiscard]] S<const vector<Vector3>> positions_buffer() const noexcept;
 
     /**
      * @brief Target simplex dimension (-1, 0, 1, or 2).

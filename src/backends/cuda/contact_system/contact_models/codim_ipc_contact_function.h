@@ -128,11 +128,13 @@ namespace sym::codim_ipc_contact
     inline __device__ Float normal_force(Float kappa, Float d_hat, Float thickness, Float D)
     {
         using namespace distance;
+        if(!(D > thickness * thickness))
+            return Float(0);
         Float d = std::sqrt(D);
         Float dBdD;
         dKappaBarrierdD(dBdD, kappa, D, d_hat, thickness);
         Float dBdd = dBdD * 2.0 * d;
-        return -dBdd;  // > 0
+        return -dBdd > Float(0) ? -dBdd : Float(0);
     }
 
 

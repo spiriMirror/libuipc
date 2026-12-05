@@ -111,7 +111,9 @@ namespace sym::ipc_vertex_half_contact
 
         Float prev_D;
         HalfPlaneD(prev_D, prev_v, P, N);
-        Float f = normal_force(kappa, d_hat, thickness, prev_D);
+        Float f = (prev_v - P).dot(N) > thickness ?
+                      normal_force(kappa, d_hat, thickness, prev_D) :
+                      Float(0);
 
         Vector3 dV = v - prev_v;
 
@@ -142,7 +144,9 @@ namespace sym::ipc_vertex_half_contact
 
         Float prev_D;
         HalfPlaneD(prev_D, prev_v, P, N);
-        Float f = normal_force(kappa, d_hat, thickness, prev_D);
+        Float f = (prev_v - P).dot(N) > thickness ?
+                      normal_force(kappa, d_hat, thickness, prev_D) :
+                      Float(0);
 
         Vector3 dV = v - prev_v;
 
@@ -182,7 +186,9 @@ namespace sym::ipc_vertex_half_contact
 
         Float prev_D;
         HalfPlaneD(prev_D, prev_v, P, N);
-        Float f = normal_force(kappa, d_hat, thickness, prev_D);
+        Float f = (prev_v - P).dot(N) > thickness ?
+                      normal_force(kappa, d_hat, thickness, prev_D) :
+                      Float(0);
 
         Vector3 dV = v - prev_v;
 

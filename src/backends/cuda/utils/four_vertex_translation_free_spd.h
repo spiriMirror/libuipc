@@ -82,8 +82,8 @@ UIPC_DEVICE bool selfadjoint_evd_four_vertex_translation_free_fixed_bank(Workspa
     // Across both transforms the largest intermediate is bounded by eight
     // times the largest input coefficient. Normalize only the extreme range:
     // the ordinary contact path keeps its existing floating-point operations.
-    const Float input_scale     = H.cwiseAbs().maxCoeff();
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = H.cwiseAbs().maxCoeff();
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         H /= input_scale;
 
@@ -188,8 +188,8 @@ UIPC_DEVICE bool selfadjoint_evd_three_vertex_translation_free_fixed_bank(Worksp
 {
     using namespace four_vertex_translation_free_spd_detail;
 
-    const Float input_scale     = H.cwiseAbs().maxCoeff();
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = H.cwiseAbs().maxCoeff();
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         H /= input_scale;
 
@@ -280,8 +280,8 @@ UIPC_DEVICE bool selfadjoint_evd_two_vertex_translation_free_fixed_bank(Workspac
 {
     using namespace four_vertex_translation_free_spd_detail;
 
-    const Float input_scale     = H.cwiseAbs().maxCoeff();
-    const bool  normalize_input = input_scale > DBL_MAX / 8.0;
+    const Float input_scale = H.cwiseAbs().maxCoeff();
+    const bool normalize_input = isfinite(input_scale) && input_scale > DBL_MAX / 8.0;
     if(normalize_input)
         H /= input_scale;
 

@@ -132,6 +132,8 @@ class UIPC_CORE_API Scene final
         void build_from(const AttributeCollection& ac)
             requires(!IsConst)
         {
+            if(ac.size() == 0)
+                return;
             AttributeCollection defaults = m_attributes;
             m_attributes                 = ac;
             if(m_attributes.size() == defaults.size())

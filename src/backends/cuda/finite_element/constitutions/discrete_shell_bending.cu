@@ -405,7 +405,17 @@ namespace
                 // Overflow/underflow guard before forming quadratic products in A8.
                 const Float ab_max = fmax(fabs(dEdtheta_s), fabs(ddEddtheta_s));
                 const Float q_max  = fmax(fmax(r11, tq2_norm), geom.inv_e0);
-                const bool  need_rescale =
+                if(!(r11 > Float(0) && r22 > Float(0) && isfinite(ab_max)
+                     && isfinite(q_max) && ab_max > Float(0) && q_max > Float(0)))
+                {
+                    int slot = 0;
+#pragma unroll
+                    for(int a = 0; a < 4; ++a)
+                        for(int b = a; b < 4; ++b)
+                            write_block(a, b, slot++, Matrix3x3::Zero());
+                    return;
+                }
+                const bool need_rescale =
                     (ab_max > Float(1e100)) || (ab_max < Float(1e-100))
                     || (q_max > Float(1e100)) || (q_max < Float(1e-100));
 
@@ -414,16 +424,16 @@ namespace
                 Float inv_e0_s = geom.inv_e0;
                 if(need_rescale)
                 {
-                    const Float inv_ab = Float(1) / ab_max;
-                    const Float inv_q  = Float(1) / q_max;
-                    alpha *= inv_ab;
-                    beta *= inv_ab;
-                    tq1 *= inv_q;
-                    tq2 *= inv_q;
-                    inv_e0_s *= inv_q;
-                    r11 *= inv_q;
-                    r12 *= inv_q;
-                    r22 *= inv_q;
+                    // Divide directly by ab_max / q_max instead of multiplying by
+                    // 1 / ab_max, which overflows DBL_MAX on subnormal derivatives.
+                    alpha /= ab_max;
+                    beta /= ab_max;
+                    tq1 /= q_max;
+                    tq2 /= q_max;
+                    inv_e0_s /= q_max;
+                    r11 /= q_max;
+                    r12 /= q_max;
+                    r22 /= q_max;
                 }
 
                 const Float cs       = c * s;

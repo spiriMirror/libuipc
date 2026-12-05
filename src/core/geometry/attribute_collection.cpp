@@ -179,7 +179,7 @@ void AttributeCollection::copy_from(const AttributeCollection& other,
         }
         else  // the name is found in the current collection
         {
-            this_it->second->make_owned();
+            this_it->second->rw_access();
             // apply copy
             this_it->second->attribute().copy_from(other_slot->attribute(), copy);
         }

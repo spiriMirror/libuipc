@@ -81,25 +81,40 @@ namespace details
             CUDA_TOOL_CHECK(cudaGetDevice(&dev));
             out_device = dev;
 
-            const size_t rounded = round_up_size(bytes);
+            const bool         capturing = is_any_capture_active();
+            const size_t       rounded   = round_up_size(bytes);
+            std::vector<void*> deferred_to_free;
+            void*              reused_ptr = nullptr;
             if(rounded <= kMaxPooledBlockBytes)
             {
                 std::lock_guard lock(m_mutex);
                 auto&           dp = m_devices[dev];
+                if(!capturing && !dp.deferred_frees.empty())
+                    deferred_to_free.swap(dp.deferred_frees);
                 drain_pending_locked(dp);
 
                 auto it = dp.ready.lower_bound(rounded);
                 if(it != dp.ready.end() && it->first <= rounded + rounded / 2)
                 {
-                    void* ptr = it->second.back();
+                    reused_ptr = it->second.back();
                     it->second.pop_back();
                     out_alloc_bytes = it->first;
-                    m_cached_bytes -= out_alloc_bytes;
+                    dp.cached_bytes -= out_alloc_bytes;
                     if(it->second.empty())
                         dp.ready.erase(it);
-                    return ptr;
                 }
             }
+            else if(!capturing)
+            {
+                std::lock_guard lock(m_mutex);
+                auto            it = m_devices.find(dev);
+                if(it != m_devices.end() && !it->second.deferred_frees.empty())
+                    deferred_to_free.swap(it->second.deferred_frees);
+            }
+
+            free_raw_list(deferred_to_free, dev);
+            if(reused_ptr)
+                return reused_ptr;
 
             out_alloc_bytes = rounded;
             void*       ptr = nullptr;
@@ -118,18 +133,27 @@ namespace details
         {
             if(!ptr)
                 return;
-            if(alloc_bytes == 0 || alloc_bytes > kMaxPooledBlockBytes)
-            {
-                cudaFree(ptr);
-                return;
-            }
 
             int cur_dev = 0;
             if(cudaGetDevice(&cur_dev) != cudaSuccess)
-                return;  // CUDA runtime unloading
-            if(device >= 0 && device != cur_dev)
             {
-                cudaFree(ptr);
+                (void)cudaGetLastError();
+                return;  // CUDA runtime unloading
+            }
+            const int owner_dev = device >= 0 ? device : cur_dev;
+
+            // Never record pool events onto a capturing stream or issue synchronous
+            // cudaFree while thread-local stream capture is active.
+            if(is_stream_capturing(s) || is_any_capture_active())
+            {
+                std::lock_guard lock(m_mutex);
+                m_devices[owner_dev].deferred_frees.push_back(ptr);
+                return;
+            }
+
+            if(alloc_bytes == 0 || alloc_bytes > kMaxPooledBlockBytes || owner_dev != cur_dev)
+            {
+                free_one_raw(ptr, owner_dev);
                 return;
             }
             const int dev = cur_dev;
@@ -139,6 +163,8 @@ namespace details
             {
                 std::lock_guard lock(m_mutex);
                 auto&           dp = m_devices[dev];
+                if(!dp.deferred_frees.empty())
+                    to_free.swap(dp.deferred_frees);
 
                 cudaEvent_t ev = nullptr;
                 if(!dp.free_events.empty())
@@ -150,52 +176,66 @@ namespace details
                 {
                     if(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming) != cudaSuccess)
                     {
+                        (void)cudaGetLastError();
                         ev = nullptr;
                     }
                 }
 
                 if(!ev)
                 {
-                    cudaFree(ptr);
-                    return;
+                    to_free.push_back(ptr);
                 }
-
-                cudaError_t rec_err = cudaEventRecord(ev, s);
-                if(rec_err != cudaSuccess)
+                else
                 {
-                    dp.free_events.push_back(ev);
-                    if(rec_err != cudaErrorCudartUnloading)
-                        cudaFree(ptr);
-                    return;
-                }
+                    cudaError_t rec_err = cudaEventRecord(ev, s);
+                    if(rec_err != cudaSuccess)
+                    {
+                        (void)cudaGetLastError();
+                        dp.free_events.push_back(ev);
+                        if(rec_err != cudaErrorCudartUnloading)
+                            to_free.push_back(ptr);
+                    }
+                    else
+                    {
+                        dp.pending.push_back(PendingEntry{ptr, alloc_bytes, ev});
+                        dp.cached_bytes += alloc_bytes;
+                        drain_pending_locked(dp);
 
-                dp.pending.push_back(PendingEntry{ptr, alloc_bytes, ev});
-                m_cached_bytes += alloc_bytes;
-                drain_pending_locked(dp);
-
-                if(m_cached_bytes > kMaxCachedBytes)
-                {
-                    evict_ready_locked(dp, to_free);
-                    evict_pending_locked(dp, pending_to_free);
+                        if(dp.cached_bytes > kMaxCachedBytes)
+                        {
+                            evict_ready_locked(dp, to_free);
+                            evict_pending_locked(dp, pending_to_free);
+                        }
+                    }
                 }
             }
 
-            for(void* p : to_free)
-                cudaFree(p);
+            free_raw_list(to_free, dev);
             for(auto& e : pending_to_free)
             {
                 if(e.ev)
                 {
-                    cudaEventSynchronize(e.ev);
-                    cudaEventDestroy(e.ev);
+                    if(cudaEventSynchronize(e.ev) != cudaSuccess)
+                        (void)cudaGetLastError();
+                    if(cudaEventDestroy(e.ev) != cudaSuccess)
+                        (void)cudaGetLastError();
                 }
                 if(e.ptr)
-                    cudaFree(e.ptr);
+                    free_one_raw(e.ptr, dev);
             }
         }
 
         void trim_device(int dev) noexcept
         {
+            int cur_dev = -1;
+            if(cudaGetDevice(&cur_dev) != cudaSuccess)
+            {
+                (void)cudaGetLastError();
+                return;
+            }
+            if(is_any_capture_active())
+                return;
+
             std::vector<void*>        ready_to_free;
             std::vector<PendingEntry> pending_to_free;
             std::vector<cudaEvent_t>  events_to_destroy;
@@ -205,38 +245,46 @@ namespace details
                 if(it == m_devices.end())
                     return;
                 auto& dp = it->second;
+                ready_to_free.swap(dp.deferred_frees);
                 for(auto& [sz, list] : dp.ready)
                 {
                     for(void* p : list)
                     {
                         ready_to_free.push_back(p);
-                        m_cached_bytes -= sz;
                     }
                 }
                 dp.ready.clear();
-                for(auto& e : dp.pending)
-                {
-                    pending_to_free.push_back(e);
-                    m_cached_bytes -= e.bytes;
-                }
-                dp.pending.clear();
+                pending_to_free.swap(dp.pending);
+                dp.cached_bytes = 0;
                 events_to_destroy.swap(dp.free_events);
             }
 
-            for(void* p : ready_to_free)
-                cudaFree(p);
+            const bool switched =
+                (dev >= 0 && dev != cur_dev && cudaSetDevice(dev) == cudaSuccess);
+            if(!switched)
+                (void)cudaGetLastError();
+
+            free_raw_list(ready_to_free, dev);
             for(auto& e : pending_to_free)
             {
                 if(e.ev)
                 {
-                    cudaEventSynchronize(e.ev);
-                    cudaEventDestroy(e.ev);
+                    if(cudaEventSynchronize(e.ev) != cudaSuccess)
+                        (void)cudaGetLastError();
+                    if(cudaEventDestroy(e.ev) != cudaSuccess)
+                        (void)cudaGetLastError();
                 }
                 if(e.ptr)
-                    cudaFree(e.ptr);
+                    free_one_raw(e.ptr, dev);
             }
             for(auto ev : events_to_destroy)
-                cudaEventDestroy(ev);
+            {
+                if(cudaEventDestroy(ev) != cudaSuccess)
+                    (void)cudaGetLastError();
+            }
+
+            if(switched && cudaSetDevice(cur_dev) != cudaSuccess)
+                (void)cudaGetLastError();
         }
 
         void trim_current_device() noexcept
@@ -244,6 +292,8 @@ namespace details
             int dev = 0;
             if(cudaGetDevice(&dev) == cudaSuccess)
                 trim_device(dev);
+            else
+                (void)cudaGetLastError();
         }
 
       private:
@@ -259,7 +309,49 @@ namespace details
             std::map<size_t, std::vector<void*>> ready;
             std::vector<PendingEntry>            pending;
             std::vector<cudaEvent_t>             free_events;
+            std::vector<void*>                   deferred_frees;
+            size_t                               cached_bytes = 0;
         };
+
+        static bool is_stream_capturing(cudaStream_t s) noexcept
+        {
+            cudaStreamCaptureStatus st  = cudaStreamCaptureStatusNone;
+            const cudaError_t       err = cudaStreamIsCapturing(s, &st);
+            if(err == cudaSuccess)
+                return st != cudaStreamCaptureStatusNone;
+            (void)cudaGetLastError();
+            // Querying the legacy default stream while a blocking stream on the
+            // same device is capturing returns cudaErrorStreamCaptureImplicit
+            // without invalidating the active capture.
+            return err == cudaErrorStreamCaptureImplicit;
+        }
+
+        static bool is_any_capture_active() noexcept
+        {
+            return is_stream_capturing(nullptr) || is_stream_capturing(cudaStreamPerThread);
+        }
+
+        void free_one_raw(void* ptr, int dev) noexcept
+        {
+            if(!ptr)
+                return;
+            cudaError_t err = cudaFree(ptr);
+            if(err != cudaSuccess)
+            {
+                (void)cudaGetLastError();
+                if(err == cudaErrorStreamCaptureUnsupported)
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_devices[dev].deferred_frees.push_back(ptr);
+                }
+            }
+        }
+
+        void free_raw_list(const std::vector<void*>& list, int dev) noexcept
+        {
+            for(void* p : list)
+                free_one_raw(p, dev);
+        }
 
         static size_t round_up_size(size_t bytes) noexcept
         {
@@ -301,12 +393,12 @@ namespace details
 
         void evict_ready_locked(DevicePool& dp, std::vector<void*>& to_free) noexcept
         {
-            while(m_cached_bytes > kMaxCachedBytes / 2 && !dp.ready.empty())
+            while(dp.cached_bytes > kMaxCachedBytes / 2 && !dp.ready.empty())
             {
                 auto  it  = std::prev(dp.ready.end());
                 void* ptr = it->second.back();
                 it->second.pop_back();
-                m_cached_bytes -= it->first;
+                dp.cached_bytes -= it->first;
                 to_free.push_back(ptr);
                 if(it->second.empty())
                     dp.ready.erase(it);
@@ -316,10 +408,10 @@ namespace details
         void evict_pending_locked(DevicePool& dp, std::vector<PendingEntry>& pending_to_free) noexcept
         {
             size_t drop = 0;
-            while(m_cached_bytes > kMaxCachedBytes && drop < dp.pending.size())
+            while(dp.cached_bytes > kMaxCachedBytes && drop < dp.pending.size())
             {
                 auto& e = dp.pending[drop++];
-                m_cached_bytes -= e.bytes;
+                dp.cached_bytes -= e.bytes;
                 pending_to_free.push_back(e);
             }
             if(drop > 0)
@@ -329,7 +421,6 @@ namespace details
 
         std::mutex                          m_mutex;
         std::unordered_map<int, DevicePool> m_devices;
-        size_t                              m_cached_bytes = 0;
     };
 
     // Immortal singleton: avoids static destruction order fiasco with
@@ -603,12 +694,12 @@ class DeviceVector
         reallocate(amortized_capacity(required), false, s);
     }
     void clear() { m_size = 0; }
-    void release()
+    // Release onto an explicit live stream owned by the caller.
+    void release(cudaStream_t s)
     {
         if(m_data)
         {
-            details::device_buffer_pool().deallocate(
-                m_data, m_alloc_bytes, m_device, default_stream());
+            details::device_buffer_pool().deallocate(m_data, m_alloc_bytes, m_device, s);
             details::bump_device_allocation_epoch();
         }
         m_data        = nullptr;
@@ -617,6 +708,10 @@ class DeviceVector
         m_alloc_bytes = 0;
         m_device      = -1;
     }
+    // Never cache raw cudaStream_t handles across calls: side streams may be
+    // destroyed via cudaStreamDestroy before ~DeviceVector() runs, and passing
+    // a freed CUstream_st* to the CUDA driver causes an access violation.
+    void release() { release(default_stream()); }
 
     // views
     BufferView<T> view(size_t offset = 0, size_t count = ~0ull)

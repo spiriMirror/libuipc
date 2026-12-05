@@ -54,10 +54,37 @@ namespace details
     // cudaMalloc/cudaFree per call not only costs ~10-100us each, it also
     // serializes with the device -- measurable per frame with dozens of cub
     // calls (trajectory filters, matrix conversion).
+    struct CubWorkspaceKey
+    {
+        int          device                                    = 0;
+        cudaStream_t stream                                    = nullptr;
+        bool operator==(const CubWorkspaceKey&) const noexcept = default;
+    };
+
+    struct CubWorkspaceKeyHash
+    {
+        size_t operator()(const CubWorkspaceKey& k) const noexcept
+        {
+            return std::hash<int>{}(k.device)
+                   ^ (std::hash<const void*>{}(reinterpret_cast<const void*>(k.stream)) << 1);
+        }
+    };
+
+    inline auto& cub_workspace_map()
+    {
+        static thread_local std::unordered_map<CubWorkspaceKey, DeviceVector<std::byte>, CubWorkspaceKeyHash> workspaces;
+        return workspaces;
+    }
+
     inline DeviceVector<std::byte>& cub_workspace(cudaStream_t stream)
     {
-        static thread_local std::unordered_map<cudaStream_t, DeviceVector<std::byte>> workspaces;
-        return workspaces[stream];
+        int dev = 0;
+        if(cudaGetDevice(&dev) != cudaSuccess)
+        {
+            (void)cudaGetLastError();
+            dev = 0;
+        }
+        return cub_workspace_map()[CubWorkspaceKey{dev, stream}];
     }
 
     inline std::byte* cub_temp_storage(size_t bytes, cudaStream_t stream)
@@ -92,6 +119,24 @@ namespace details
         CUDA_TOOL_CHECK(fn(temp, temp_bytes, stream));  // run
     }
 }  // namespace details
+
+inline void release_current_device_cub_workspaces() noexcept
+{
+    int dev = 0;
+    if(cudaGetDevice(&dev) != cudaSuccess)
+    {
+        (void)cudaGetLastError();
+        return;
+    }
+    auto& map = details::cub_workspace_map();
+    for(auto it = map.begin(); it != map.end();)
+    {
+        if(it->first.device == dev)
+            it = map.erase(it);
+        else
+            ++it;
+    }
+}
 
 // Thin raw-CUDA wrappers over cub. Each returns a small builder bound to a stream,
 // mirroring the cuda_tool::Device* API shape used across the backend.

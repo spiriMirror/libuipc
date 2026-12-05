@@ -27,6 +27,7 @@
 #include <time_integrator/time_integrator_manager.h>
 #include <uipc/common/log.h>
 #include <cuda_tool/cuda_tool.h>
+#include <cuda_tool/cub.h>
 #include <kernel_cout.h>
 #include <backends/common/module.h>
 #include <global_geometry/global_vertex_manager.h>
@@ -82,6 +83,7 @@ SimEngine::SimEngine(EngineCreateInfo* info)
         }
 
         CUDA_TOOL_CHECK(cudaSetDevice(device_id));
+        m_device_id = static_cast<int>(device_id);
 
         cudaDeviceProp prop;
         CUDA_TOOL_CHECK(cudaGetDeviceProperties(&prop, device_id));
@@ -108,16 +110,24 @@ SimEngine::SimEngine(EngineCreateInfo* info)
 
 SimEngine::~SimEngine()
 {
+    activate_device();
     cuda_tool::wait_device();
     // Destroy all SimSystems (and their FrameHistory/device buffers) before
-    // trimming the pool so freed allocations are released back to CUDA.
+    // releasing CUB scratch buffers and trimming the pool back to CUDA.
     destroy_systems();
+    cuda_tool::release_current_device_cub_workspaces();
     cuda_tool::trim_device_buffer_pool();
 
     // remove the sync callback
     cuda_tool::Debug::set_sync_callback(nullptr);
 
     logger::info("Cuda Backend Shutdown Success.");
+}
+
+void SimEngine::activate_device() const noexcept
+{
+    if(m_device_id >= 0 && cudaSetDevice(m_device_id) != cudaSuccess)
+        (void)cudaGetLastError();
 }
 
 SimEngineState SimEngine::state() const noexcept
@@ -299,16 +309,19 @@ namespace uipc::backend::cuda
 {
 bool SimEngine::do_dump(DumpInfo& info)
 {
+    activate_device();
     return m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
 bool SimEngine::do_try_recover(RecoverInfo& info)
 {
+    activate_device();
     return m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
 void SimEngine::do_apply_recover(RecoverInfo& info)
 {
+    activate_device();
     // If success, set the current frame to the recovered frame
     m_current_frame = info.frame();
     reset_frame_stats();

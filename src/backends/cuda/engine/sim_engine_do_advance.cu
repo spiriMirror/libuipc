@@ -16,6 +16,7 @@ void SimEngine::record_adjoint_state()
 
 void SimEngine::do_advance()
 {
+    activate_device();
     m_time_integrator_manager->validate_time_step();
     if(m_global_diff_sim_manager)
         m_global_diff_sim_manager->validate_configuration();

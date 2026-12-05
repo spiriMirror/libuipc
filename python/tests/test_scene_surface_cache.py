@@ -199,3 +199,100 @@ def test_scene_gui_merge_fast_path_and_topology_rebuild():
         scene.objects().destroy(extra_obj.id())
         sgui.update()
         rem_mesh.assert_called_once_with("trimesh", error_if_absent=False)
+
+
+def test_surface_cache_lifetime_across_rebuilds_and_orient_thickness_stamps():
+    import gc
+    from uipc import builtin
+
+    scene = Scene(Scene.default_config())
+    tri_obj = scene.objects().create("tri")
+    tri_sc = _make_tri_sheet()
+    tri_sc.triangles().create(builtin.orient, 1)
+    tri_sc.vertices().create(builtin.thickness, 0.01)
+    tri_slot, _ = tri_obj.geometries().create(tri_sc)
+
+    cache = SceneSurfaceCache(scene, 2)
+    status = SceneSurfaceCache.UpdateStatus
+    assert cache.update() == status.TopologyRebuilt
+
+    # Hold Python references to surface() and positions() across topology growth
+    held_surf = cache.surface()
+    held_pos = cache.positions()
+    orig_pos_copy = held_pos.copy()
+
+    # Mutating orient or thickness on dim=2 triggers TopologyRebuilt
+    view(tri_slot.geometry().triangles().find(builtin.orient))[0] = -1
+    assert cache.update() == status.TopologyRebuilt
+    view(tri_slot.geometry().vertices().find(builtin.thickness))[0] = 0.05
+    assert cache.update() == status.TopologyRebuilt
+
+    # Grow scene significantly so cache reallocates m_positions & replaces m_surface
+    for idx in range(8):
+        extra = scene.objects().create(f"extra_{idx}")
+        extra.geometries().create(_make_tet_cube())
+    assert cache.update() == status.TopologyRebuilt
+
+    # Drop cache altogether while held_surf and held_pos remain live
+    del cache
+    gc.collect()
+
+    assert held_surf.vertices().size() == 4
+    np.testing.assert_array_equal(held_pos, orig_pos_copy)
+
+
+def test_scene_gui_split_zero_instances_and_topology_mutation():
+    scene = Scene(Scene.default_config())
+    # 0-instance geometry should be skipped cleanly without crashing update()
+    zero_sc = _make_tri_sheet()
+    zero_sc.instances().resize(0)
+    scene.objects().create("zero").geometries().create(zero_sc)
+
+    live_obj = scene.objects().create("live")
+    live_slot, _ = live_obj.geometries().create(_make_tri_sheet())
+
+    mock_mesh = MagicMock()
+    with (
+        patch("uipc.gui.ps.set_ground_plane_mode"),
+        patch("uipc.gui.ps.register_surface_mesh", return_value=mock_mesh) as reg_mesh,
+        patch("uipc.gui.ps.remove_surface_mesh"),
+    ):
+        sgui = SceneGUI(scene, surf_type="split")
+        sgui.register()
+        assert reg_mesh.call_count == 1
+
+        # Normal position update calls update_vertex_positions
+        sgui.update()
+        assert reg_mesh.call_count == 1
+        assert mock_mesh.update_vertex_positions.call_count == 1
+
+        # Same-count connectivity edit triggers re-registration in split mode
+        topo_v = view(live_slot.geometry().triangles().topo())
+        topo_v[0] = np.array([0, 2, 1], dtype=np.int32).reshape(3, 1)
+        sgui.update()
+        assert reg_mesh.call_count == 2
+
+
+def test_resident_thread_destroy_while_python_callback_running():
+    import gc
+    import threading
+    import time
+    from uipc._native.pyuipc import ResidentThread
+
+    entered = threading.Event()
+    finished = threading.Event()
+
+    rt = ResidentThread()
+
+    def worker_cb():
+        entered.set()
+        time.sleep(0.03)
+        finished.set()
+
+    assert rt.post(worker_cb)
+    assert entered.wait(timeout=2.0)
+    # Destroying rt on the main thread while holding the GIL must release the GIL
+    # during worker.join() so worker_cb (and its py::function deleter) never deadlock.
+    del rt
+    gc.collect()
+    assert finished.is_set()

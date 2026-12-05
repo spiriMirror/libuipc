@@ -155,6 +155,7 @@ class LinearFusedPCG : public IterativeSolver
     cuda_tool::PinnedHostBuffer<Float>  m_while_rz0_result;
     SizeT                               m_while_result_max_iter         = 0;
     bool                                m_while_result_pending          = false;
+    bool                                m_while_check_finite            = false;
     bool                                m_while_stop_on_nonpositive_rz0 = false;
     Float                               m_last_initial_rz               = 0;
     bool                                m_last_initial_rz_valid         = false;

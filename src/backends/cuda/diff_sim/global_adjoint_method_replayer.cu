@@ -57,6 +57,7 @@ void GlobalAdjointMethodReplayer::BackwardScope::finish()
 
 void GlobalAdjointMethodReplayer::begin_backward()
 {
+    engine().activate_device();
     UIPC_ASSERT_THROW(m_complete_tape && engine().frame() > 0
                           && engine().frame() + 1 == m_impl.frame_dof_counts.size(),
                       "Backward requires a complete, converged recorded trajectory with unchanged parameters. "
@@ -71,6 +72,7 @@ void GlobalAdjointMethodReplayer::begin_backward()
 
 void GlobalAdjointMethodReplayer::end_backward()
 {
+    engine().activate_device();
     UIPC_ASSERT(m_in_backward, "No reverse traversal is active");
     for(auto& replayer : m_impl.replayers.view())
         replayer->do_restore_live();
