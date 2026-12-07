@@ -443,6 +443,7 @@ class FiniteElementMethod final : public SimSystem
     friend class InitialStateDiff;
 
     friend class FiniteElementStateAccessorFeatureOverrider;
+    friend class FEMExporterManager;
     friend class FEMExternalForceManager;
 
     friend class SimEngine;
