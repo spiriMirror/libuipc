@@ -752,14 +752,23 @@ void SimEngine::advance()
                     // Check Line Search Iteration: report warnings or throw exceptions if needed
                     check_line_search_iter(line_search_iter, initial_energy(), last_E);
 
+                    has_trial_energy           = true;
+                    trial_energy               = last_E;
+                    trial_energy_substep_ratio = substep_ratio();
+
+                    // Line Search Failed: restore the recorded start point
+                    if(line_search_iter >= m_line_searcher->max_iter())
+                    {
+                        m_frame_last_line_search_alpha = 0.0;
+                        step_forward(0.0);
+                        trial_energy = initial_energy();
+                        break;
+                    }
+
                     // The last trial moved every vertex by at most
                     // alpha * max |dx| per axis.
                     if(reused_candidates)
                         candidate_drift += m_frame_last_line_search_alpha * axis_max_disp;
-
-                    has_trial_energy           = true;
-                    trial_energy               = last_E;
-                    trial_energy_substep_ratio = substep_ratio();
 
                     // newton/min_iter is a pure hard floor (default 0 = off);
                     // the semi-implicit Kmin lives in newton/semi_implicit/K_min
