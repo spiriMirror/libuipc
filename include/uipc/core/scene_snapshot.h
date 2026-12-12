@@ -2,6 +2,7 @@
 #include <uipc/core/scene.h>
 #include <uipc/geometry/geometry_commit.h>
 #include <uipc/core/object_collection.h>
+#include <optional>
 
 namespace uipc::core
 {
@@ -26,6 +27,7 @@ class UIPC_CORE_API SceneSnapshot
     SceneSnapshot() = default;
 
     S<geometry::AttributeCollection> m_config;
+    vector<Float>                    m_diff_parameters;
 
     ObjectCollectionSnapshot m_object_collection;
 
@@ -123,6 +125,8 @@ class UIPC_CORE_API SceneSnapshotCommit
     bool m_is_valid = true;
     // Diff Copy Scene Config:
     S<geometry::AttributeCollectionCommit> m_config;
+    // Absent for unchanged parameters and commits written by older versions.
+    std::optional<vector<Float>> m_diff_parameters;
     // Fully Copy:
     ObjectCollectionSnapshot m_object_collection;
     vector<ContactElement>   m_contact_elements;

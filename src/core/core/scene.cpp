@@ -159,6 +159,9 @@ void Scene::Objects::destroy(IndexT id) &&
         return;
     }
 
+    if(m_scene.animator().has_animation(id))
+        m_scene.animator().erase(id);
+
     auto geo_ids = obj->geometries().ids();
 
     for(auto geo_id : geo_ids)

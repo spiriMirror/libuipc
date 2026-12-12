@@ -114,6 +114,38 @@ def test_surface_cache_matches_simplicial_surface_and_tracks_topology():
     assert cache.update() == status.Unchanged
 
 
+def test_surface_cache_tracks_repeated_writes_and_last_write_before_release():
+    scene = Scene()
+    slot, _ = scene.objects().create("sheet").geometries().create(_make_tri_sheet())
+    cache = SceneSurfaceCache(scene)
+    status = SceneSurfaceCache.UpdateStatus
+    assert cache.update() == status.TopologyRebuilt
+
+    pos = view(slot.geometry().positions()).reshape(-1, 3)
+    other = view(slot.geometry().positions())
+    for x in (10., 20., 30.):
+        pos[0, 0] = x
+        assert cache.update() == status.PositionsUpdated
+        assert cache.positions().flat[0] == x
+        assert cache.update() == status.Unchanged
+    del pos
+    other[0, 0, 0] = 40.
+    del other
+    assert cache.update() == status.PositionsUpdated
+    assert cache.positions().flat[0] == 40.
+    assert cache.update() == status.Unchanged
+
+    faces = view(slot.geometry().triangles().topo())
+    for order in ([0, 2, 1], [0, 1, 2]):
+        faces[0, :, 0] = order
+        assert cache.update() == status.TopologyRebuilt
+        np.testing.assert_array_equal(
+            cache.surface().triangles().topo().view(),
+            SceneIO(scene).simplicial_surface(2).triangles().topo().view(),
+        )
+        assert cache.update() == status.Unchanged
+
+
 def test_surface_cache_line_and_point_dims():
     scene = Scene(Scene.default_config())
     sio = SceneIO(scene)

@@ -1,4 +1,5 @@
 #include <uipc/core/animator.h>
+#include <uipc/core/internal/scene.h>
 #include <uipc/common/log.h>
 #include <algorithm>
 namespace uipc::core
@@ -38,25 +39,20 @@ vector<IndexT> Animator::animation_ids() const
 
 void Animator::insert(Object& obj, Animation::ActionOnUpdate&& on_update)
 {
-    if constexpr(uipc::RUNTIME_CHECK)
-    {
-        auto it = m_animations.find(obj.id());
-
-        if(it != m_animations.end())
-        {
-            auto obj = it->second.m_object;
-            UIPC_ASSERT_THROW(it == m_animations.end(),
-                        "Animator: Object (name={}, id={}) already has an animation.",
-                        obj->name(),
-                        obj->id());
-        }
-    }
-
+    m_scene.check_animation_mutation();
+    UIPC_ASSERT_THROW(m_scene.objects().find(obj.id()).get() == &obj,
+                      "Animator: Object {} does not belong to this scene.",
+                      obj.id());
+    UIPC_ASSERT_THROW(!has_animation(obj.id()),
+                      "Animator: Object (name={}, id={}) already has an animation.",
+                      obj.name(),
+                      obj.id());
     m_animations.emplace(obj.id(), Animation(m_scene, obj, std::move(on_update)));
 }
 
 void Animator::erase(IndexT id)
 {
+    m_scene.check_animation_mutation();
     if constexpr(uipc::RUNTIME_CHECK)
     {
         auto it = m_animations.find(id);

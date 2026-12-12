@@ -22,6 +22,7 @@ class World;
 class UIPC_CORE_API Scene : public std::enable_shared_from_this<Scene>
 {
     friend class core::Scene;
+    friend class backend::AnimatorVisitor;
 
   public:
     Scene(const geometry::AttributeCollection& config) noexcept;
@@ -46,6 +47,7 @@ class UIPC_CORE_API Scene : public std::enable_shared_from_this<Scene>
     Float dt() const;
     bool  is_started() const noexcept { return m_started; }
     bool  is_pending() const noexcept { return m_pending; }
+    void  check_animation_mutation() const;
     auto& contact_tabular() const noexcept { return m_contact_tabular; }
     auto& contact_tabular() noexcept { return m_contact_tabular; }
     auto& subscene_tabular() const noexcept { return m_subscene_tabular; }
@@ -59,13 +61,14 @@ class UIPC_CORE_API Scene : public std::enable_shared_from_this<Scene>
     auto& animator() noexcept { return m_animator; }
     auto& diff_sim() const noexcept { return m_diff_sim; }
     auto& diff_sim() noexcept { return m_diff_sim; }
-    auto  world() noexcept { return m_world; }
+    auto  world() noexcept { return m_world.lock(); }
     auto& objects() const noexcept { return m_objects; }
     auto& objects() noexcept { return m_objects; }
-    auto& geometries() const noexcept { return m_geometries; }
-    auto& geometries() noexcept { return m_geometries; }
-    auto& rest_geometries() const noexcept { return m_rest_geometries; }
-    auto& rest_geometries() noexcept { return m_rest_geometries; }
+    const auto& live_objects() const noexcept { return m_objects.objects(); }
+    auto&       geometries() const noexcept { return m_geometries; }
+    auto&       geometries() noexcept { return m_geometries; }
+    auto&       rest_geometries() const noexcept { return m_rest_geometries; }
+    auto&       rest_geometries() noexcept { return m_rest_geometries; }
 
 
   private:
@@ -81,9 +84,9 @@ class UIPC_CORE_API Scene : public std::enable_shared_from_this<Scene>
     geometry::GeometryCollection m_geometries;
     geometry::GeometryCollection m_rest_geometries;
 
-    bool m_started = false;
-    bool m_pending = false;
-    // MUST NOT use shared_ptr to avoid circular reference
-    internal::World* m_world = nullptr;
+    bool               m_started             = false;
+    bool               m_pending             = false;
+    bool               m_updating_animations = false;
+    W<internal::World> m_world;
 };
 }  // namespace uipc::core::internal

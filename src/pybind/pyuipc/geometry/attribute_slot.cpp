@@ -24,10 +24,27 @@
  */
 
 #include <pyuipc/geometry/attribute_slot.h>
+#include <uipc/builtin/attribute_name.h>
+#include <uipc/geometry/attribute_friend.h>
 #include <uipc/geometry/attribute_slot.h>
 #include <pybind11/stl.h>
+#include <cstring>
 #include <sstream>
+#include <unordered_map>
 #include <vector>
+
+namespace uipc::geometry
+{
+template <>
+class AttributeFriend<pyuipc::geometry::PyAttributeSlot>
+{
+  public:
+    static void touch(IAttributeSlot& slot)
+    {
+        slot.last_modified(next_attribute_time_point());
+    }
+};
+}  // namespace uipc::geometry
 
 namespace pyuipc::geometry
 {
@@ -51,10 +68,77 @@ namespace
     // In registration order; filled once at import.
     std::vector<NumericViewEntry> numeric_views;
 
+    // NumPy does not notify us of later writes through the same array. Only
+    // compare live writable surface views, and only after a cache has read
+    // them. The ordinary path keeps its constant-time modification stamps.
+    struct SurfaceView
+    {
+        SizeT writers                                        = 0;
+        span<const std::byte> (*read)(const IAttributeSlot&) = nullptr;
+        std::vector<std::byte> previous;
+        bool                   observed = false;
+
+        void sync(IAttributeSlot& slot, bool releasing = false)
+        {
+            if(releasing && !observed)
+                return;
+            const auto bytes = read(slot);
+            if(observed)
+            {
+                if(bytes.size() == previous.size()
+                   && (bytes.empty()
+                       || std::memcmp(bytes.data(), previous.data(), bytes.size()) == 0))
+                    return;
+                AttributeFriend<PyAttributeSlot>::touch(slot);
+            }
+            if(releasing)
+                return;
+            previous.assign(bytes.begin(), bytes.end());
+            observed = true;
+        }
+    };
+
+    // All accesses occur under the GIL. Multiple views of the same slot
+    // share one comparison buffer, including while the last array is freed.
+    std::unordered_map<IAttributeSlot*, SurfaceView> surface_views;
+
+    struct SurfaceWriter
+    {
+        py::object      owner;
+        IAttributeSlot* slot;
+
+        ~SurfaceWriter()
+        {
+            auto it = surface_views.find(slot);
+            if(--it->second.writers == 0)
+            {
+                it->second.sync(*slot, true);
+                surface_views.erase(it);
+            }
+        }
+    };
+
     template <typename T>
     py::array numeric_view(py::handle slot)
     {
-        return as_numpy(view(slot.cast<AttributeSlot<T>&>()), slot);
+        auto&      attribute = slot.cast<AttributeSlot<T>&>();
+        auto       result    = as_numpy(view(attribute), slot);
+        const auto name      = attribute.name();
+        if(name == builtin::position || name == builtin::transform
+           || name == builtin::is_surf || name == builtin::topo
+           || name == builtin::orient || name == builtin::thickness)
+        {
+            auto& state = surface_views[&attribute];
+            ++state.writers;
+            state.read = [](const IAttributeSlot& s) {
+                return std::as_bytes(static_cast<const AttributeSlot<T>&>(s).view());
+            };
+            py::capsule writer(
+                new SurfaceWriter{py::reinterpret_borrow<py::object>(slot), &attribute},
+                [](void* p) { delete static_cast<SurfaceWriter*>(p); });
+            py::detail::keep_alive_impl(result, writer);
+        }
+        return result;
     }
 
     NumericView find_numeric_view(PyTypeObject* type)
@@ -100,6 +184,13 @@ namespace
     using NumericSlotTypes =
         NumericSlotClasses<Float, I32, I64, U32, U64, Vector2, Vector3, Vector4, Vector6, Vector9, Vector12, Vector2i, Vector3i, Vector4i, Matrix2x2, Matrix3x3, Matrix4x4, Matrix6x6, Matrix9x9, Matrix12x12, Vector6i, Vector9i, Vector12i, Matrix2x2i, Matrix3x3i, Matrix4x4i, Matrix6x6i, Matrix9x9i, Matrix12x12i>;
 }  // namespace
+
+void sync_surface_views()
+{
+    for(auto& [slot, state] : surface_views)
+        state.sync(*slot);
+}
+
 }  // namespace pyuipc::geometry
 
 namespace pybind11::detail
@@ -264,8 +355,12 @@ Returns:
     int: Number of elements.)")
         .def(
             "modified_nanoseconds",
-            [](const IAttributeSlot& self) -> std::int64_t
-            { return self.last_modified().time_since_epoch().count(); },
+            [](IAttributeSlot& self) -> std::int64_t
+            {
+                if(auto it = surface_views.find(&self); it != surface_views.end())
+                    it->second.sync(self);
+                return self.last_modified().time_since_epoch().count();
+            },
             R"(Get the monotonic modification stamp of the attribute slot in nanoseconds.)")
         // view pure virtual
         .def(

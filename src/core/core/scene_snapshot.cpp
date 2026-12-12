@@ -19,6 +19,9 @@ SceneSnapshot::SceneSnapshot(const Scene& scene)
     m_config =
         uipc::make_shared<geometry::AttributeCollection>(scene.m_internal->config());
 
+    const auto parameters = scene.diff_sim().parameters().view();
+    m_diff_parameters.assign(parameters.begin(), parameters.end());
+
     auto& internal_scene = *scene.m_internal;
     UIPC_ASSERT_THROW(
         internal_scene.geometries().pending_create_slots().size() == 0
@@ -95,6 +98,8 @@ SceneSnapshotCommit::SceneSnapshotCommit(const SceneSnapshot& dst, const SceneSn
           *dst.m_subscene_models - *src.m_subscene_models)}
     , m_contact_default_model_user_set{dst.m_contact_default_model_user_set}
 {
+    if(dst.m_diff_parameters != src.m_diff_parameters)
+        m_diff_parameters = dst.m_diff_parameters;
     m_object_collection = dst.m_object_collection;
 
     m_contact_elements  = dst.m_contact_elements;

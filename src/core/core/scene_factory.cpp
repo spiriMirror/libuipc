@@ -58,8 +58,7 @@ class SceneFactory::Impl
             auto setup = [&](Json& slots_json,
                              const unordered_map<IndexT, S<geometry::Geometry>>& geos)
             {
-                auto geo_slots = snapshot.m_geometries;
-                slots_json     = Json::array();
+                slots_json = Json::array();
                 for(auto& [id, geo] : geos)
                 {
                     Json slot_json     = Json::object();
@@ -123,6 +122,8 @@ class SceneFactory::Impl
             // - geometry atlas
             data["geometry_next_id"]      = snapshot.m_geometry_next_id;
             data["rest_geometry_next_id"] = snapshot.m_rest_geometry_next_id;
+            if(!snapshot.m_diff_parameters.empty())
+                data["diff_parameters"] = snapshot.m_diff_parameters;
             build_geometry_atlas_from_scene_snapshot(snapshot, data, ga);
         }
         return j;
@@ -150,6 +151,8 @@ class SceneFactory::Impl
             return snapshot;
         }
         auto& data = *data_it;
+        if(auto it = data.find("diff_parameters"); it != data.end())
+            it->get_to(snapshot.m_diff_parameters);
 
         // 1) Build geometry atlas
         GeometryAtlas ga;
@@ -324,6 +327,10 @@ class SceneFactory::Impl
         // 1) Config
         Scene scene;
         scene.config().build_from(*snapshot.m_config);
+        // Use the internal accessor to preserve diff_sim/enable as serialized.
+        auto& parameters = scene.m_internal->diff_sim().parameters();
+        parameters.resize(snapshot.m_diff_parameters.size());
+        std::ranges::copy(snapshot.m_diff_parameters, diff_sim::view(parameters).begin());
 
         // 2) Contact tabular
         scene.contact_tabular().build_from(*snapshot.m_contact_models,
@@ -390,6 +397,8 @@ class SceneFactory::Impl
         {
             // config
             gac.create("config", *commit.m_config);
+            if(commit.m_diff_parameters)
+                data["diff_parameters"] = *commit.m_diff_parameters;
 
             // contact_tabular
             auto& contact_tabular               = data["contact_tabular"];
@@ -473,7 +482,8 @@ class SceneFactory::Impl
                 }
 
                 auto& data = *data_it;
-
+                if(auto it = data.find("diff_parameters"); it != data.end())
+                    it->get_to(commit.m_diff_parameters.emplace());
 
                 // 1) Build geometry atlas commit
                 {
