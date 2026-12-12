@@ -6,7 +6,8 @@
 > performs that synchronization. Use `DiffSimLR.close()` to unregister both
 > optimizer hooks. Rebuild snapshot consumers together when updating the
 > native libraries. The benchmark manifest now covers the six forward
-> Stiff-GIPC scenes (46 through 51) and wrecking balls (6).
+> Stiff-GIPC scenes (46 through 51) and wrecking balls (6). See the
+> [paired measurements and validation](performance/2026-12-13-forward-review.md).
 
 > **PR #527 CI follow-up (2026-11-29).** `FrameHistory` uses `std::vector`
 > for host frame ranges to compile with CUDA 12.8 and MSVC 14.44.
