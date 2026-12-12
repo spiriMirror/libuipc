@@ -124,7 +124,7 @@ def test_missing_initial_checkpoint_rejects_forward_and_optimizer_at_frame_zero(
         np.testing.assert_array_equal(view(parameters), physical)
     finally:
         unavailable.rename(payload)
-        scheduler._hook.remove()
+        scheduler.close()
     optimizer.zero_grad()
     module().sum().backward()
     torch.testing.assert_close(parameter.U().grad, torch.tensor([2.0, 0.06], dtype=torch.float64))

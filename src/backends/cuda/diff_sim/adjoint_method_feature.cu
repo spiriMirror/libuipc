@@ -1,6 +1,7 @@
 #include <diff_sim/adjoint_method_feature.h>
 #include <diff_sim/adjoint_index_extent.h>
 #include <diff_sim/adjoint_method.h>
+#include <sim_engine.h>
 #include <linear_system/global_linear_system.h>
 #include <cuda_tool/cub.h>
 #include <cstring>
@@ -26,6 +27,7 @@ void AdjointMethodFeatureOverrider::do_select_dofs(SizeT frame, backend::BufferV
     LogPatternGuard guard{UIPC_BACKEND_NAME};
 
     UIPC_ASSERT(m_am.is_valid(), "Invalid AdjointMethod SimSystem, why can it happen?");
+    m_am.engine().activate_device();
     InArgBufferView SDI{m_impl.local_SDI};
     const auto      dof_count = m_am.m_impl.global_linear_system->dof_count();
     checked_adjoint_extent(m_am.m_impl.SDI.size(), in_SDI.size(), "Selected trajectory DoFs");
@@ -68,6 +70,7 @@ void AdjointMethodFeatureOverrider::do_receive_dofs(backend::BufferView out_dofs
     LogPatternGuard guard{UIPC_BACKEND_NAME};
 
     UIPC_ASSERT(m_am.is_valid(), "Invalid AdjointMethod SimSystem, why can it happen?");
+    m_am.engine().activate_device();
     OutArgBufferView dofs{m_impl.dofs};
     m_am.receive_dofs(dofs(out_dofs));
 
@@ -81,6 +84,8 @@ void AdjointMethodFeatureOverrider::do_compute_dLdP(backend::BufferView out_dLdP
     LogPatternGuard guard{UIPC_BACKEND_NAME};
 
     UIPC_ASSERT(m_am.is_valid(), "Invalid AdjointMethod SimSystem, why can it happen?");
+    // Staging allocates device buffers before BackwardScope enters replay.
+    m_am.engine().activate_device();
     OutArgBufferView dLdP{m_impl.dLdP};
     InArgBufferView  dLdX{m_impl.dLdX};
     if(static_case)

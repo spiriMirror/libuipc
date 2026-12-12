@@ -634,7 +634,6 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
     using AffineBodyKineticDiffParmReporter::AffineBodyKineticDiffParmReporter;
 
     AffineBodyDynamics* affine_body_dynamics = nullptr;
-    ABDDiffSimManager*  abd_diff_sim_manager = nullptr;
 
     vector<Vector12i> h_v0_parm_indices;
     vector<IndexT>    h_v0_indices;
@@ -644,8 +643,8 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
 
     virtual void do_build(BuildInfo& info) override
     {
-        // need BDF1 flag for BDF1 time integration
-        require<BDF1Flag>();
+        // Both integrators consume the initial velocity. AdjointMethod checks
+        // for BDF1 before requesting this reporter's derivative triplets.
         affine_body_dynamics = &require<AffineBodyDynamics>();
     }
 

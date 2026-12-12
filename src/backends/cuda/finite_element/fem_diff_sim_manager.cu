@@ -366,6 +366,9 @@ void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
     updated_tetrahedra.copy_from(tetrahedra);
     tetrahedron_orientation.copy_from(orientations);
     validate_parms(world);
+    // The initial broadcast can change the rest positions after apply_to()
+    // computed vertex volumes. Use the same mass rule as later design updates.
+    update_rest_geometry();
 }
 
 void FEMDiffSimManager::Impl::validate_parms(backend::WorldVisitor& world) const
@@ -477,6 +480,12 @@ void FEMDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
         fem.x_bars.view(),
         info.global_rest_positions(),
         vertex_reporter->vertex_offset());
+    update_rest_geometry();
+}
+
+void FEMDiffSimManager::Impl::update_rest_geometry()
+{
+    auto& fem = finite_element_method->m_impl;
     if(updated_mass_vertices.size())
     {
         auto clear = FEMDiffSimManager_clear_mass_kernel;

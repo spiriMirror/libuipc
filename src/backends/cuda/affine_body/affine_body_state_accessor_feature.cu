@@ -1,5 +1,6 @@
 #include <affine_body/affine_body_state_accessor_feature.h>
 #include <affine_body/affine_body_dynamics.h>
+#include <sim_engine.h>
 #include <affine_body/affine_body_vertex_reporter.h>
 #include <joint_dof_system/global_joint_dof_manager.h>
 #include <uipc/builtin/attribute_name.h>
@@ -84,6 +85,7 @@ SizeT AffineBodyStateAccessorFeatureOverrider::get_body_count()
 
 void AffineBodyStateAccessorFeatureOverrider::do_copy_from(const geometry::SimplicialComplex& state_geo)
 {
+    m_abd.engine().activate_device();
     auto q_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_abd_body_offset);
     UIPC_ASSERT_THROW(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
     auto       q_offset  = q_offset_attr->view()[0];
@@ -129,6 +131,7 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_from(const geometry::Simpl
 
 void AffineBodyStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialComplex& state_geo)
 {
+    m_abd.engine().activate_device();
     auto q_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_abd_body_offset);
     UIPC_ASSERT_THROW(q_offset_attr, "Cannot find `backend_abd_body_offset` on State Geometry, why can it happen?");
     auto       q_offset  = q_offset_attr->view()[0];
@@ -164,6 +167,7 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialCom
 void AffineBodyStateAccessorFeatureOverrider::do_copy_transform_to(
     backend::BufferView buffer_view, IndexT body_offset, SizeT body_count)
 {
+    m_abd.engine().activate_device();
     export_matrices(affine_body_state_accessor_feature_copy_transform_to_kernel,
                     m_abd.qs().subview(body_offset, body_count),
                     buffer_view,
@@ -174,6 +178,7 @@ void AffineBodyStateAccessorFeatureOverrider::do_copy_velocity_to(backend::Buffe
                                                                   IndexT body_offset,
                                                                   SizeT body_count)
 {
+    m_abd.engine().activate_device();
     export_matrices(affine_body_state_accessor_feature_copy_velocity_to_kernel,
                     m_abd.q_vs().subview(body_offset, body_count),
                     buffer_view,

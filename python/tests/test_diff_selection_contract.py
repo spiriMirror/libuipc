@@ -8,7 +8,9 @@ torch = pytest.importorskip("torch")
 from uipc import Exception as UIPCException, builtin, view
 from uipc.backend import BufferView
 from uipc.core import AffineBodyStateAccessorFeature, FiniteElementStateAccessorFeature
-from uipc.diff_sim import AdjointMethodFeature, EnableGradFeature, UpdateParameterFeature
+from uipc.diff_sim import (
+    AdjointMethodFeature, EnableGradFeature, LearningRateFeature, UpdateParameterFeature,
+)
 from test_diff_joint_controls import control_world
 from test_diff_recovery import recovery_world
 
@@ -43,6 +45,52 @@ def test_strided_input_output_and_repeated_indices(tmp_path):
     adjoint.compute_dLdP(host(grad).subview(1, 1),
                          host(seeds, count=3, stride=2).subview(1, 2))
     np.testing.assert_allclose(grad, [-9, 0.1, -9], atol=1e-11)
+
+
+@pytest.mark.skipif(torch.cuda.device_count() < 2, reason="Requires two CUDA devices")
+def test_features_use_the_engine_device_after_external_switches(tmp_path):
+    engine, world, parameter, module = recovery_world(tmp_path / "fem")
+    adjoint = world.features().find(AdjointMethodFeature)
+
+    def switched(call, *args):
+        # The engine owns device zero. A different CUDA client can change
+        # the calling thread's active device between any two feature calls.
+        with torch.cuda.device(1):
+            result = call(*args)
+            assert torch.cuda.current_device() == 0
+            return result
+
+    accessor = world.features().find(FiniteElementStateAccessorFeature)
+    state = accessor.create_geometry()
+    state.vertices().create(builtin.velocity, np.zeros(3))
+    switched(accessor.copy_to, state)
+    switched(accessor.copy_from, state)
+    physical = np.array([.7])
+    switched(world.features().find(UpdateParameterFeature).update, host(physical))
+    assert switched(world.features().find(LearningRateFeature).learning_rate, host(physical)) == 1.
+    world.features().find(EnableGradFeature).with_grad()
+    world.advance()
+    assert world.is_valid() and engine.frame_stats()["converged"]
+    indices = np.array([1], dtype=np.int32)
+    out, gradient, seed = np.empty(1), np.empty(1), np.ones(1)
+    switched(adjoint.select_dofs, 1, host(indices))
+    switched(adjoint.receive_dofs, host(out))
+    switched(adjoint.compute_dLdP, host(gradient), host(seed))
+    np.testing.assert_allclose(out, [.014], atol=1e-11)
+    np.testing.assert_allclose(gradient, [.02], atol=1e-11)
+
+    _, affine, _, _ = control_world(tmp_path / "abd", revolute=True, target=True, frames=1)
+    accessor = affine.features().find(AffineBodyStateAccessorFeature)
+    state = accessor.create_geometry()
+    state.instances().create(builtin.transform, np.eye(4))
+    switched(accessor.copy_to, state)
+    switched(accessor.copy_from, state)
+    transforms = np.empty((accessor.body_count(), 4, 4))
+    size = 16 * transforms.itemsize
+    switched(accessor.copy_transform_to, BufferView(
+        transforms.ctypes.data, 0, len(transforms), size, size, builtin.none))
+    np.testing.assert_allclose(transforms.swapaxes(-1, -2),
+                               state.instances().find(builtin.transform).view(), atol=1e-11)
 
 
 def test_rejected_calls_preserve_selections_and_output_buffers(tmp_path):

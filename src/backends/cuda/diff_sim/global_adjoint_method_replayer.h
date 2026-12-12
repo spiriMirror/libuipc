@@ -54,7 +54,8 @@ class GlobalAdjointMethodReplayer final : public SimSystem
         m_complete_tape = false;
         ++m_trajectory_version;
     }
-    U64 trajectory_version() const noexcept { return m_trajectory_version; }
+    void parameters_applied() noexcept { m_complete_tape = true; }
+    U64  trajectory_version() const noexcept { return m_trajectory_version; }
 
     class BackwardScope
     {
@@ -96,9 +97,10 @@ class GlobalAdjointMethodReplayer final : public SimSystem
     void add_replayer(AdjointMethodReplayer* replayer);
 
     Impl  m_impl;
-    SizeT m_live_frame         = 0;
-    bool  m_in_backward        = false;
-    bool  m_complete_tape      = false;
-    U64   m_trajectory_version = 0;
+    SizeT m_live_frame  = 0;
+    bool  m_in_backward = false;
+    // The initial state is the empty prefix of a recorded trajectory.
+    bool m_complete_tape      = true;
+    U64  m_trajectory_version = 0;
 };
 }  // namespace uipc::backend::cuda

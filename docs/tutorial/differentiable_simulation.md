@@ -150,10 +150,11 @@ clear gradients, call `model()`, build the loss and call backward at **each**
 trial design. Reusing an output from an earlier closure evaluates a different
 trajectory.
 
-`DiffSimLR(model, optimizer)` installs a post-step hook. Construct it once
-after creating the optimizer, as in the example. Calling `optimizer.step()`
-triggers this check automatically. Starting from the
-last accepted design, the hook tests the physical parameters produced by the
+`DiffSimLR(model, optimizer)` installs hooks before and after each optimizer
+step. Construct it once after creating the optimizer, as in the example.
+The first hook saves the last synchronized design before any closure can
+evaluate a trial. Starting from this design, the second hook automatically
+tests the physical parameters produced by the
 proposed update and can shorten the step in design space for feasibility. It
 re-evaluates the actual mapped candidate at each trial. Optimizer learning
 rate and loss decrease are separate decisions. With L-BFGS, closure evaluations

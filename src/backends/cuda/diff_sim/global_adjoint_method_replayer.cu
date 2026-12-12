@@ -61,7 +61,8 @@ void GlobalAdjointMethodReplayer::begin_backward()
     UIPC_ASSERT_THROW(m_complete_tape && engine().frame() > 0
                           && engine().frame() + 1 == m_impl.frame_dof_counts.size(),
                       "Backward requires a complete, converged recorded trajectory with unchanged parameters. "
-                      "Record again from frame 0 after recovery, an unrecorded frame, or an external state write");
+                      "Record again from frame 0 after recovery, an unrecorded frame, or an external state write. "
+                      "Reapply the physical parameters before recording");
     UIPC_ASSERT(!m_in_backward, "A reverse traversal is already active");
     m_live_frame = engine().frame();
     for(auto& replayer : m_impl.replayers.view())
@@ -122,6 +123,10 @@ void GlobalAdjointMethodReplayer::do_apply_recover(RecoverInfo& info)
 {
     // Checkpoints contain live state, not the full differentiated trajectory.
     invalidate();
+    // Frame zero has an empty prefix. With a physical design, its restored
+    // motion must first be synchronized with the currently bound parameters.
+    m_complete_tape =
+        info.frame() == 0 && world().scene().diff_sim().parameters().size() == 0;
     for(auto& replayer : m_impl.replayers.view())
         replayer->clear();
     m_impl.frame_dof_counts.assign(info.frame() + 1, 0);
@@ -131,8 +136,9 @@ void GlobalAdjointMethodReplayer::do_apply_recover(RecoverInfo& info)
 void GlobalAdjointMethodReplayer::record(bool enable_grad, SizeT frame)
 {
     ++m_trajectory_version;
-    const bool usable_frame = enable_grad && engine().m_frame_converged;
-    m_complete_tape = frame == 1 ? usable_frame : m_complete_tape && usable_frame;
+    // A frame-zero state write can replace a parameter-bound input. Recording
+    // frame one cannot restore that binding. Only applying parameters can.
+    m_complete_tape = m_complete_tape && enable_grad && engine().m_frame_converged;
     // 1. Update frame dof counts and offsets
     {
         if(frame == 1)  // clear the frame records when frame == 1 (reset)

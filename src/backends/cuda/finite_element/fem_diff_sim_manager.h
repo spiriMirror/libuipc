@@ -19,6 +19,7 @@ class FEMDiffSimManager final : public SimSystem
       public:
         void init(backend::WorldVisitor& world);
         void update_parms(GlobalDiffSimManager::DiffParmUpdateInfo& info);
+        void update_rest_geometry();
         void validate_parms(backend::WorldVisitor& world) const;
         void accumulate_explicit_mass_gradient(const GlobalDiffSimManager::AdjointProductInfo& info,
                                                Float dt);

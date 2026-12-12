@@ -294,7 +294,37 @@ class AdapterTests(unittest.TestCase):
                 optimizer.step()
                 self.assertEqual(parameter.U().item(), -1)
                 self.assertEqual(world.value.item(), -1)
-                scheduler._hook.remove()
+                scheduler.close()
+
+    def test_lbfgs_trials_keep_the_prestep_design_for_feasibility(self):
+        _, parameter, world, module = self.make(size=1)
+        optimizer = torch.optim.LBFGS(
+            module.parameters(), lr=1., max_iter=2, line_search_fn="strong_wolfe")
+        scheduler = self.adapter.DiffSimLR(module, optimizer)
+        with torch.no_grad():
+            module.U.fill_(.5)
+            module()
+        trials, starts = [], []
+
+        def closure():
+            optimizer.zero_grad()
+            x = module()[0]
+            trials.append(x.item())
+            loss = .5 * (x + .5).square()
+            loss.backward()
+            return loss
+
+        def feasibility(candidate):
+            starts.append(world.value.item())
+            return .4 if array(candidate).item() < 0 else 1.
+
+        with patch.object(world, "learning_rate", side_effect=feasibility):
+            optimizer.step(closure)
+        self.assertEqual(trials, [.5, -.5])
+        self.assertEqual(starts, [.5, .5])
+        self.assertAlmostEqual(parameter.U().item(), .14)
+        self.assertEqual(world.value.item(), parameter.U().item())
+        scheduler.close()
 
     def test_no_grad_and_failed_forward_close_recording(self):
         _, _, world, module = self.make()

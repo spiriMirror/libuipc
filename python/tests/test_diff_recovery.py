@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 from uipc import Engine, Exception as UIPCException, Logger, Scene, World, builtin, view
 from uipc.constitution import Particle
 from uipc.core import FiniteElementStateAccessorFeature
-from uipc.diff_sim import EnableGradFeature
+from uipc.diff_sim import AdjointMethodFeature, EnableGradFeature
 from uipc.geometry import pointcloud
 from uipc.torch import DiffSimModule, DiffSimParameter
 from uipc.torch.diff_sim_module import BufferUtils
@@ -53,6 +53,36 @@ def recovery_world(workspace, graph_mode=1, integrator="bdf1"):
     return engine, world, parameter, module
 
 
+@pytest.mark.parametrize("integrator", ["bdf1", "bdf2"])
+def test_affine_velocity_updates_after_recovery(tmp_path, integrator):
+    from test_external_force import make_body
+
+    config = Scene.default_config()
+    config["contact"]["enable"] = False
+    config["gravity"] = [[0.], [0.], [0.]]
+    config["dt"] = 0.02
+    config["integrator"]["type"] = integrator
+    scene = Scene(config)
+    parameter = DiffSimParameter(scene, 1)
+    mesh, _ = make_body("abd")
+    ids = mesh.instances().create("diff/velocity", np.full((4, 4), -1, np.int32))
+    view(ids)[0, 0, 3] = 0
+    slot, _ = scene.objects().create("body").geometries().create(mesh)
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    offset = int(view(slot.geometry().meta().find(builtin.dof_offset)).item())
+    module = DiffSimModule(world, 2, parameter, lambda _: torch.tensor([offset]))
+    with torch.no_grad():
+        for speed in (1., 2.):
+            parameter.U().fill_(speed)
+            positions = module()
+            assert engine.frame_stats()["converged"]
+            np.testing.assert_allclose(positions.numpy(), [0.02 * speed, 0.04 * speed],
+                                       rtol=1e-9, atol=1e-11)
+
+
 def assert_particle_state(world, frame):
     feature = world.features().find(FiniteElementStateAccessorFeature)
     state = feature.create_geometry()
@@ -77,6 +107,41 @@ def selected_gradient(module, seed_count=1):
         BufferUtils.tensor2bufferview(gradient), BufferUtils.tensor2bufferview(seed),
     )
     return gradient
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_frame_zero_recovery_only_requires_sync_for_physical_parameters(tmp_path, bound):
+    config = Scene.default_config()
+    config["contact"]["enable"] = False
+    config["gravity"] = [[0.], [0.], [0.]]
+    scene = Scene(config)
+    parameters = scene.diff_sim().parameters()
+    mesh = pointcloud(np.zeros((1, 3)))
+    Particle().apply_to(mesh, 1000., .001)
+    if bound:
+        parameters.resize(1)
+        view(parameters)[:] = .4
+        mesh.vertices().create("diff/velocity", np.array([-1, 0, -1], np.int32))
+    scene.objects().create("particle").geometries().create(mesh)
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid() and world.dump()
+    assert world.recover(0)
+    world.features().find(EnableGradFeature).with_grad()
+    world.advance()
+    assert world.is_valid() and engine.frame_stats()["converged"]
+    adjoint = world.features().find(AdjointMethodFeature)
+    buf = BufferUtils.tensor2bufferview
+    indices = torch.tensor([1], dtype=torch.int32)
+    adjoint.select_dofs(1, buf(indices))
+    gradient = torch.empty(parameters.size(), dtype=torch.float64)
+    seed = torch.ones(1, dtype=torch.float64)
+    if bound:
+        with pytest.raises(UIPCException, match="Reapply the physical parameters"):
+            adjoint.compute_dLdP(buf(gradient), buf(seed))
+    else:
+        adjoint.compute_dLdP(buf(gradient), buf(seed))
 
 
 @pytest.mark.parametrize("graph_mode", [0, 1, 2])

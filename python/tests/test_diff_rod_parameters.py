@@ -13,6 +13,56 @@ from uipc.torch import DiffSimModule, DiffSimParameter
 pytestmark = pytest.mark.cuda
 
 
+@pytest.mark.parametrize("explicit_mass", [False, True])
+def test_initial_rest_broadcast_matches_spring_mass_and_gradient(tmp_path, explicit_mass):
+    from uipc.diff_sim import AdjointMethodFeature, EnableGradFeature
+    from uipc.torch.diff_sim_module import BufferUtils
+
+    cfg = Scene.default_config()
+    cfg["contact"]["enable"] = False
+    cfg["gravity"] = [[0.], [0.], [0.]]
+    cfg["dt"] = .1
+    cfg["newton"]["semi_implicit"]["enable"] = 0
+    cfg["newton"]["velocity_tol"] = 1e-10
+    cfg["newton"]["velocity_tol_relative"] = 0.
+    cfg["linear_system"]["tol_rate"] = 1e-12
+    scene = Scene(cfg)
+    parameters = scene.diff_sim().parameters()
+    parameters.resize(1)
+    view(parameters)[:] = 2.
+    mesh = linemesh(np.array([[0., 0., 0.], [1., 0., 0.]]), np.array([[0, 1]], np.int32))
+    label_surface(mesh)
+    HookeanSpring().apply_to(mesh, 100., 10., .1)
+    view(mesh.vertices().find(builtin.is_fixed)).reshape(-1)[0] = 1
+    if explicit_mass:
+        mesh.vertices().create("mass", 5. * np.pi * .1**2)
+    rest = mesh.copy()
+    ids = rest.vertices().create("diff/position", np.full(3, -1, np.int32))
+    view(ids).reshape(-1, 3)[1, 0] = 0
+    slot, _ = scene.objects().create("spring").geometries().create(mesh, rest)
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    # Native initialization must work before any explicit parameter update.
+    world.features().find(EnableGradFeature).with_grad()
+    world.advance()
+    assert world.is_valid() and engine.frame_stats()["converged"]
+    offset = int(view(slot.geometry().meta().find(builtin.dof_offset)).item())
+    adjoint = world.features().find(AdjointMethodFeature)
+    indices = torch.tensor([offset + 3], dtype=torch.int32)
+    buf = BufferUtils.tensor2bufferview
+    adjoint.select_dofs(1, buf(indices))
+    x = torch.empty(1, dtype=torch.float64)
+    gradient, seed = torch.empty_like(x), torch.ones_like(x)
+    adjoint.receive_dofs(buf(x))
+    adjoint.compute_dLdP(buf(gradient), buf(seed))
+    # For rest length L the equation is m/A * (x-1) + x/L - 1 = 0.
+    # m/A = 5L for density-derived masses, or 5 for a fixed explicit mass.
+    assert x.item() == pytest.approx(12 / 11 if explicit_mass else 22 / 21, abs=1e-10)
+    assert gradient.item() == pytest.approx(6 / 121 if explicit_mass else 1 / 441, abs=1e-9)
+
+
 def measure(path, value, mode, fixed_mass, derivative, proposals=()):
     use_bending = mode != "spring-rest"
     rest_design = mode != "bending-stiffness"
