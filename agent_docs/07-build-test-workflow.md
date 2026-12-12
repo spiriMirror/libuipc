@@ -8,6 +8,13 @@
 
 ## CMake
 
+The Python binding build checks for `typing_extensions` as well as
+`pybind11_stubgen` and NumPy. Stub generation uses
+`typing_extensions.Buffer` on Python versions that lack `collections.abc.Buffer`.
+When changing native class layouts, rebuild all sources using those classes.
+If Ninja prints localized MSVC include traces without tracking the headers,
+check the dependencies with `ninja -t deps` before reusing the build.
+
 **Options** (root `CMakeLists.txt`): `UIPC_USING_LOCAL_VCPKG`(ON), `UIPC_BUILD_PYBIND`(OFF), `UIPC_BUILD_PYTHON_WHEEL`(OFF), `UIPC_BUILD_EXAMPLES/TESTS/BENCHMARKS`(ON), `UIPC_DEV_MODE`(OFF), `UIPC_WITH_USD_SUPPORT`(OFF), `UIPC_WITH_VDB_SUPPORT`(OFF), `UIPC_WITH_CUDA_BACKEND`(ON, forced OFF on Apple), `UIPC_CUDA_ARCHITECTURES`("native"). WHEEL=ON ⇒ PYBIND=ON. (The C++ GUI has been removed; the `UIPC_BUILD_GUI` option no longer exists.)
 
 **Source glob**: project source globs use `CONFIGURE_DEPENDS`, so normal additions/removals are detected by the generated build. Still inspect the owning CMake/XMake file for explicitly listed sources, optional modules, generated code, or a new subdirectory.
@@ -134,8 +141,9 @@ benchmark registry. `scripts/run_benchmark.py` validates declared sample/assets,
 canonicalizes tuning environment variables, and launches the implementation in
 the tracked `libuipc-samples` submodule without copying it. The canonical suite
 offers small `anisotropic-cloth-small` (sample 53), standard
-`rigid-wrecking-balls` (6) / `mas-bunny` (89), and stress
-`stiff-gipc-case2` (88) / `cube-wall-cloth` (93) workloads:
+`rigid-wrecking-balls` (6), `mas-bunny` (47), `abd-fem-cube-stack` (48),
+`pinned-cloth` (49), `twisting-bar` (50), and stress
+`stiff-gipc-case2` (46) / `cube-wall-cloth` (51) workloads:
 
 ```bash
 python scripts/run_benchmark.py list
@@ -145,6 +153,9 @@ python scripts/run_benchmark.py run rigid-wrecking-balls --quick
 python scripts/run_benchmark.py run stiff-gipc-case2 --quick
 python scripts/run_benchmark.py run stiff-gipc-case2 --frames 250
 python scripts/run_benchmark.py run mas-bunny --frames 100
+python scripts/run_benchmark.py run abd-fem-cube-stack --frames 100
+python scripts/run_benchmark.py run pinned-cloth --frames 100
+python scripts/run_benchmark.py run twisting-bar --frames 100
 python scripts/run_benchmark.py run cube-wall-cloth --frames 100
 ```
 

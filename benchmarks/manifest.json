@@ -96,6 +96,75 @@
       "comparability": "Compare library revisions on the same machine/build configuration with identical workload inputs, environment and frame counts. Hardware is result metadata, not a required model."
     },
     {
+      "name": "abd-fem-cube-stack",
+      "tier": "standard",
+      "description": "Alternating affine and FEM cubes in a 4 by 4 stack with eight layers",
+      "entrypoint": "libuipc-samples/examples/forward/48_abd_fem_cube_stack/main.py",
+      "workingDirectory": "libuipc-samples/examples/forward/48_abd_fem_cube_stack",
+      "arguments": ["--headless", "{frames}"],
+      "defaultFrames": 100,
+      "quickFrames": 3,
+      "requiredPaths": [
+        "libuipc-samples/examples/forward/48_abd_fem_cube_stack/main.py",
+        "libuipc-samples/examples/forward/48_abd_fem_cube_stack/asset_dir.py",
+        "libuipc-samples/examples/forward/benchmark_utils.py",
+        "libuipc-samples/assets/sim_data/tetmesh/stiff_cube.msh"
+      ],
+      "environment": {
+        "WB_LOG": "Warn",
+        "UIPC_BENCHMARK_TIMERS": "0"
+      },
+      "unsetEnvironment": ["NO_MAS", "NO_GRAPH", "WB_TIMER"],
+      "metadataOutput": "output/benchmark-runs/abd-fem-cube-stack.json",
+      "comparability": "Compare library revisions on the same machine/build configuration with identical workload inputs, environment and frame counts. Hardware is result metadata, not a required model."
+    },
+    {
+      "name": "pinned-cloth",
+      "tier": "standard",
+      "description": "High-resolution cloth suspended from two fixed corners",
+      "entrypoint": "libuipc-samples/examples/forward/49_pinned_cloth/main.py",
+      "workingDirectory": "libuipc-samples/examples/forward/49_pinned_cloth",
+      "arguments": ["--headless", "{frames}"],
+      "defaultFrames": 100,
+      "quickFrames": 3,
+      "requiredPaths": [
+        "libuipc-samples/examples/forward/49_pinned_cloth/main.py",
+        "libuipc-samples/examples/forward/49_pinned_cloth/asset_dir.py",
+        "libuipc-samples/examples/forward/benchmark_utils.py",
+        "libuipc-samples/assets/sim_data/trimesh/cloth_high.obj"
+      ],
+      "environment": {
+        "WB_LOG": "Warn",
+        "UIPC_BENCHMARK_TIMERS": "0"
+      },
+      "unsetEnvironment": ["NO_MAS", "NO_GRAPH", "WB_TIMER"],
+      "metadataOutput": "output/benchmark-runs/pinned-cloth.json",
+      "comparability": "Compare library revisions on the same machine/build configuration with identical workload inputs, environment and frame counts. Hardware is result metadata, not a required model."
+    },
+    {
+      "name": "twisting-bar",
+      "tier": "standard",
+      "description": "FEM bar driven by rotating soft constraints with MAS",
+      "entrypoint": "libuipc-samples/examples/forward/50_twisting_bar/main.py",
+      "workingDirectory": "libuipc-samples/examples/forward/50_twisting_bar",
+      "arguments": ["--headless", "{frames}"],
+      "defaultFrames": 100,
+      "quickFrames": 3,
+      "requiredPaths": [
+        "libuipc-samples/examples/forward/50_twisting_bar/main.py",
+        "libuipc-samples/examples/forward/50_twisting_bar/asset_dir.py",
+        "libuipc-samples/examples/forward/benchmark_utils.py",
+        "libuipc-samples/assets/sim_data/tetmesh/high_mat.msh"
+      ],
+      "environment": {
+        "WB_LOG": "Warn",
+        "UIPC_BENCHMARK_TIMERS": "0"
+      },
+      "unsetEnvironment": ["NO_MAS", "NO_GRAPH", "WB_TIMER"],
+      "metadataOutput": "output/benchmark-runs/twisting-bar.json",
+      "comparability": "Compare library revisions on the same machine/build configuration with identical workload inputs, environment and frame counts. Hardware is result metadata, not a required model."
+    },
+    {
       "name": "cube-wall-cloth",
       "tier": "stress",
       "description": "Large affine-body cube wall falling onto pinned cloth",
