@@ -99,7 +99,18 @@ Pipeline
     └── Update Velocity
 ```
 
-The line search halves `alpha` until the trial energy does not exceed `E0`.
+IPC halves `alpha` until the trial energy is at most `E0 + 1e-12 * abs(E0)`
+unless the ordinary tolerance checks already pass. The relative allowance
+accounts for roundoff in the energy sum near equilibrium. On trial exhaustion, restore the
+Newton start at `alpha = 0`, refilter active contacts and recompute their
+energies before reporting failure. End the solve without decreasing the
+semi-implicit weight or recording a converged frame.
+The first IPC iteration overlaps the translation check with the line-search
+prologue. Later iterations use the maximum displacement read for candidate
+reuse. Collecting new displacements invalidates the cached value.
+The reference scene diagonal is computed once at initialization. Empty
+scenes have a zero diagonal. The IPC loop does not rebuild a global box
+on every frame.
 With `line_search/cubic_refinement = 1` (off by default; standard IPC only,
 `LineSearcher` logs a warning under AL-IPC) it refines a backtracked step once: the minimizer of the cubic through `E0`, the slope
 `g.dx` (`GlobalLinearSystem::newton_step_slope()`, `-b.x` of the solved
@@ -120,7 +131,10 @@ segment `x_k -> x_k + alpha*dx_k`, which contains the accepted position, so a
 DCD broad phase there would only repeat it. `step_forward` and the EE/PT
 trajectory leaf predicates form `alpha*dx` with the same non-FMA rounding
 (`utils/step_displacement.h`), so the accepted position lies inside the tested
-swept boxes. Within a frame the trajectory BVH keeps the topology it has at
+swept boxes. The fused and separate builders use `expand_trajectory_box`
+in `filters/trajectory_prefix.h` to cover FP32 endpoint rounding and expand
+each bound outward. This preserves thickness when one coordinate ulp
+exceeds the physical radius. Within a frame the trajectory BVH keeps the topology it has at
 the frame start (each frame's first detect requests a rebuild, which the
 filter honours every eighth time, see below) and is only refitted: a refit
 recomputes every node box from the leaves (and falls
@@ -641,7 +655,10 @@ subsystem payloads have been written successfully.
 
 AL-IPC follows a nested solve boundary that must not be collapsed into the IPC
 line search. The unconstrained/penalty iterate may penetrate, so its energy line
-search starts at one without the IPC CFL clamp. A backtracked step continues the
+search starts at one without the IPC CFL clamp. Collect global vertex
+displacements before testing the inner Newton tolerance, since a passing
+check allows the first finite trial even when its energy rises.
+A backtracked step continues the
 same fixed-multiplier inner solve. Only a full step updates the multipliers,
 runs CCD from the last collision-free state to the iterate, and advances that
 safe state by a finite step clamped to `[0, 1]`.

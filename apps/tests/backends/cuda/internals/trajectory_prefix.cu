@@ -67,15 +67,12 @@ __global__ void trajectory_prefix_test_point_kernel(
     Float d_hat_expansion = point_dcd_expansion(d_hats(vI));
 
     const auto& pos   = Ps(vI);
-    Vector3     pos_t = pos + dxs(vI) * alpha;
+    Vector3     pos_t = step_position(pos, alpha, dxs(vI));
 
     AABB aabb;
     aabb.extend(pos.cast<float>()).extend(pos_t.cast<float>());
 
-    float expand = d_hat_expansion + thickness;
-
-    aabb.min().array() -= expand;
-    aabb.max().array() += expand;
+    expand_trajectory_box(aabb, d_hat_expansion, thickness);
     aabbs(i) = aabb;
     bids(i)  = v2bs(vI);
     cids(i)  = contact_ids(vI);
@@ -106,8 +103,8 @@ __global__ void trajectory_prefix_test_edge_kernel(
 
     const auto& pos0   = Ps(eI[0]);
     const auto& pos1   = Ps(eI[1]);
-    Vector3     pos0_t = pos0 + dxs(eI[0]) * alpha;
-    Vector3     pos1_t = pos1 + dxs(eI[1]) * alpha;
+    Vector3     pos0_t = step_position(pos0, alpha, dxs(eI[0]));
+    Vector3     pos1_t = step_position(pos1, alpha, dxs(eI[1]));
 
     AABB aabb;
 
@@ -116,10 +113,7 @@ __global__ void trajectory_prefix_test_edge_kernel(
         .extend(pos0_t.cast<float>())
         .extend(pos1_t.cast<float>());
 
-    float expand = d_hat_expansion + thickness;
-
-    aabb.min().array() -= expand;
-    aabb.max().array() += expand;
+    expand_trajectory_box(aabb, d_hat_expansion, thickness);
     aabbs(i) = aabb;
     bids(i)  = v2bs(eI[0]);
     cids(i)  = contact_ids(eI[0]);
@@ -153,9 +147,9 @@ __global__ void trajectory_prefix_test_triangle_kernel(
     const auto& pos0   = Ps(fI[0]);
     const auto& pos1   = Ps(fI[1]);
     const auto& pos2   = Ps(fI[2]);
-    Vector3     pos0_t = pos0 + dxs(fI[0]) * alpha;
-    Vector3     pos1_t = pos1 + dxs(fI[1]) * alpha;
-    Vector3     pos2_t = pos2 + dxs(fI[2]) * alpha;
+    Vector3     pos0_t = step_position(pos0, alpha, dxs(fI[0]));
+    Vector3     pos1_t = step_position(pos1, alpha, dxs(fI[1]));
+    Vector3     pos2_t = step_position(pos2, alpha, dxs(fI[2]));
 
     AABB aabb;
 
@@ -166,10 +160,7 @@ __global__ void trajectory_prefix_test_triangle_kernel(
         .extend(pos1_t.cast<float>())
         .extend(pos2_t.cast<float>());
 
-    float expand = d_hat_expansion + thickness;
-
-    aabb.min().array() -= expand;
-    aabb.max().array() += expand;
+    expand_trajectory_box(aabb, d_hat_expansion, thickness);
     aabbs(i) = aabb;
     bids(i)  = v2bs(fI[0]);
     cids(i)  = contact_ids(fI[0]);
@@ -323,6 +314,8 @@ void check_trajectory_prefix(
     for(int i = 0; i < nv; ++i)
     {
         Ps[i] = Vector3{u(rng), u(rng), u(rng)} * 3.0 + Vector3{100.0, -2.0, 0.5};
+        if(i % 23 == 0)
+            Ps[i].x() += 524288.03125;  // FP32 ulp exceeds the contact range
         dxs[i] = Vector3{u(rng), u(rng), u(rng)}
                  * std::pow(10.0, -4.0 + 3.0 * (u(rng) + 1.0));
         if(rare(rng))
@@ -577,6 +570,8 @@ void check_trajectory_prefix(
     CUDA_TOOL_CHECK(cudaGetLastError());
     CUDA_TOOL_CHECK(cudaDeviceSynchronize());
 
+    const IndexT* vertices[] = {codimVs.data(), Vs.data(), e.data(), t.data()};
+    constexpr int arity[]    = {1, 1, 2, 3};
     for(int f = 0; f < 4; ++f)
     {
         INFO("family " << f << ", n " << n[f] << ", alpha " << alpha);
@@ -586,6 +581,32 @@ void check_trajectory_prefix(
         REQUIRE(same_bytes(out[f].gathered_aabbs, ref[f].gathered_aabbs));
         REQUIRE(same_bytes(out[f].gathered_bids, ref[f].gathered_bids));
         REQUIRE(same_bytes(out[f].gathered_cids, ref[f].gathered_cids));
+
+        // Both builders share the expansion routine. Independently verify
+        // containment against the original double-precision geometry.
+        const auto boxes = download(out[f].aabbs);
+        for(int i = 0; i < std::min(n[f], 128); ++i)
+        {
+            const IndexT* first = vertices[f] + i * arity[f];
+            if(!std::all_of(first,
+                            first + arity[f],
+                            [&](IndexT v)
+                            { return Ps[v].allFinite() && dxs[v].allFinite(); }))
+                continue;
+            for(int j = 0; j < arity[f]; ++j)
+            {
+                const auto    v      = first[j];
+                const Vector3 end    = step_position(Ps[v], alpha, dxs[v]);
+                const Float   margin = d_hats[v] + thicknesses[v];
+                for(int axis = 0; axis < 3; ++axis)
+                {
+                    const Float lo = std::min(Ps[v][axis], end[axis]) - margin;
+                    const Float hi = std::max(Ps[v][axis], end[axis]) + margin;
+                    REQUIRE(boxes[i].min()[axis] <= lo);
+                    REQUIRE(boxes[i].max()[axis] >= hi);
+                }
+            }
+        }
     }
     REQUIRE(same_bytes(pos, ref_pos));
     REQUIRE(same_bytes(steps, ref_steps));
