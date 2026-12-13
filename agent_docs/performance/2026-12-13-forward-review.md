@@ -94,6 +94,10 @@ to import. No hardware-counter conclusions are drawn.
 
 ## Correctness and decision
 
+The measured revision used rollback on line-search exhaustion. The subsequent
+[solver policy](../rule.md#cuda-backend) retains the last trial in both
+pipelines. None of the benchmark frames below reached that limit.
+
 All 5,220 frames of the primary comparison and 3,360 additional frames
 for 6, 48, 50 and 51 completed and converged. Every final observable was
 finite. No frame hit a Newton or line-search limit. On each run the manifest
@@ -122,8 +126,8 @@ the direct trajectory-prefix test. CUDA 12.4 Compute Sanitizer memcheck
 reported zero errors in seven solver-history tests covering translated boxes,
 rejected trials and the first Newton displacement.
 
-Keep the sample optimizations and the removed redundant work. Preserve
-conservative box expansion and rollback on trial exhaustion. An exact
+This revision retained the sample optimizations, removed redundant work
+and used conservative box expansion and rollback on trial exhaustion. An exact
 monotonicity check combined with rollback exposed false failures near
 equilibrium. The accepted implementation uses a relative roundoff allowance
 of `1e-12 * abs(E0)` outside the existing tolerance shortcut, and a stable

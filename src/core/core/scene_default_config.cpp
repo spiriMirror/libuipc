@@ -183,7 +183,7 @@ static SceneConfigContract make_scene_config_contract()
     add("line_search/max_iter",
         IndexT{8},
         "integer",
-        "Maximum backtracking iterations per Newton step.",
+        "IPC trial budget or AL-IPC backtracking budget per Newton step. Both retain the final trial on exhaustion.",
         {"src/backends/cuda/line_search"},
         Json{{"minimum", 1}});
     add("line_search/report_energy",
@@ -397,7 +397,7 @@ static SceneConfigContract make_scene_config_contract()
     add("extras/strict_mode/enable",
         IndexT{0},
         "integer",
-        "Convert nonlinear and line-search limit warnings into engine errors.",
+        "Report Newton iteration budget exhaustion as an engine error. Line-search limits remain warnings.",
         {"src/backends/cuda/engine"},
         flag);
 

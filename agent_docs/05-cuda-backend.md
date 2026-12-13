@@ -101,17 +101,19 @@ Pipeline
 
 IPC halves `alpha` until the trial energy is at most `E0 + 1e-12 * abs(E0)`
 unless the ordinary tolerance checks already pass. The relative allowance
-accounts for roundoff in the energy sum near equilibrium. On trial exhaustion, restore the
-Newton start at `alpha = 0`, refilter active contacts and recompute their
-energies before reporting failure. End the solve without decreasing the
-semi-implicit weight or recording a converged frame.
+accounts for roundoff in the energy sum near equilibrium. If the search
+exhausts its budget, keep the final trial's DOFs, active contacts and energy.
+Use the actual trial alpha for candidate drift and semi-implicit progress.
+The frame retains `hit_line_search_limit` even if Newton later converges.
+AL-IPC keeps the final backtrack for the next inner iteration and advances
+its collision-free state only through the usual outer CCD update.
+Strict mode promotes only Newton exhaustion to an iteration-limit error.
 
-The 12-tet drop in `94_fem_3d_line_search_exhaustion_restore` checks the
-restored positions against the previous frame when the first Newton step
-fails. Later failures retain the successful steps within that frame.
-`test_contact_energy_export.py` checks the exported energy and verifies the
-next frame's reused contacts against a fresh DCD. `test_solver_history.py`
-covers strict mode and rejection of an adjoint through a failed solve.
+The 12-tet drop in `94_fem_3d_line_search_exhaustion_continue` checks that
+Newton can continue at impact after the search limit. The Python contact
+export test checks the retained trial's energy and compares the next frame's
+reused contacts with a fresh DCD. `test_solver_history.py` exercises both
+limits together and checks that an unconverged frame blocks the adjoint.
 
 The first IPC iteration overlaps the translation check with the line-search
 prologue. Later iterations use the maximum displacement read for candidate

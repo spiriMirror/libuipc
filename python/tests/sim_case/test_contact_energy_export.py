@@ -1,4 +1,4 @@
-"""Check contact exports after convergence, line-search rollback, and recovery."""
+"""Check contact exports after convergence, line-search exhaustion, and recovery."""
 
 import os
 from pathlib import Path
@@ -42,7 +42,7 @@ def run_scene(workspace, case):
     Particle().apply_to(particle, 1e3, 0.001)
     scene.contact_tabular().default_element().apply_to(particle)
     obj = scene.objects().create("particle and ground")
-    obj.geometries().create(particle)
+    slot, _ = obj.geometries().create(particle)
     obj.geometries().create(ground(0))
 
     engine = Engine("cuda", workspace)
@@ -94,19 +94,12 @@ def run_scene(workspace, case):
         return
 
     if case == "exhausted":
-        # The full trial enters contact. The restored start is out of range.
+        # The full trial enters contact and remains the committed state.
         assert stats["hit_line_search_limit"] and not stats["converged"], stats
-        assert stats["last_line_search_alpha"] == 0.0, stats
-        feature.contact_energy("PH+N", energy)
-        assert energy.instances().size() == 0
-        # The next frame compares the reused contact set against a fresh DCD.
-        world.advance()
-        assert world.is_valid()
-        stats = engine.frame_stats()
-        assert stats["completed"] and stats["active_set_reused"], stats
-        return
-
-    if case == "cubic":
+        assert stats["hit_newton_limit"] and stats["line_search_trials"] == 1, stats
+        assert stats["last_line_search_alpha"] == 1.0, stats
+        assert slot.geometry().positions().view()[0, 1, 0] == pytest.approx(0.005)
+    elif case == "cubic":
         # The rejected interpolation trial drops the contact. The accepted
         # half step restores it on the last permitted Newton iteration.
         assert stats["hit_newton_limit"], stats
@@ -119,6 +112,12 @@ def run_scene(workspace, case):
     assert energy.instances().size() == 1
     values = view(energy.instances().find("energy"))
     assert np.isfinite(values).all() and (values > 0).all()
+    if case == "exhausted":
+        # The next frame compares the reused contact set against a fresh DCD.
+        world.advance()
+        assert world.is_valid()
+        stats = engine.frame_stats()
+        assert stats["completed"] and stats["active_set_reused"], stats
 
 
 @pytest.mark.skipif(skip_cuda_on_macos, reason=skip_cuda_on_macos_reason)
