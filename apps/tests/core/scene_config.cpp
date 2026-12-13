@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <uipc/uipc.h>
 #include <algorithm>
+#include <limits>
 
 TEST_CASE("scene_config_schema_and_validation", "[scene][config]")
 {
@@ -92,6 +93,25 @@ TEST_CASE("scene_config_schema_and_validation", "[scene][config]")
         REQUIRE_THROWS(Scene{config});
     }
 
+    SECTION("JSON input is checked before narrowing or falling back to defaults")
+    {
+        Json config                         = Json::object();
+        config["extras/strict_mode/enable"] = 1;
+        REQUIRE_THROWS(Scene{config});
+        config                                    = Json::object();
+        config["extras"]["strict_mode"]["enable"] = true;
+        config["gravity"]                         = Vector3{1.0, 2.0, 3.0};
+        Scene scene{config};
+        REQUIRE(scene.config().find<IndexT>("extras/strict_mode/enable")->view()[0] == 1);
+        config["newton"]["max_iter"] = std::numeric_limits<std::uint64_t>::max();
+        REQUIRE_THROWS(Scene{config});
+        config["newton"]["max_iter"] = 1.7;
+        REQUIRE_THROWS(Scene{config});
+        config["newton"]["max_iter"] = 10;
+        config["gravity"]            = Json::array({1.0, 2.0, 3.0});
+        REQUIRE_THROWS(Scene{config});
+    }
+
     SECTION("adjoint solver options validate independently")
     {
         const auto defaults = Scene::default_config();
@@ -139,6 +159,11 @@ TEST_CASE("tabular_extension_configs_are_not_silently_ignored", "[scene][config]
     REQUIRE_THROWS(
         contact.insert(contact_a, contact_b, 0.5, 1.0e8, true, Json{{"ignored", 1}}));
     REQUIRE_THROWS(contact.default_model(0.5, 1.0e8, true, Json{{"ignored", 1}}));
+    REQUIRE_THROWS(contact.default_model(-0.5, 1.0e8));
+    REQUIRE_THROWS(contact.insert(
+        contact_a, contact_b, 0.0, std::numeric_limits<Float>::infinity()));
+    REQUIRE_FALSE(contact.default_model_is_user_set());
+    REQUIRE_NOTHROW(contact.insert(contact_a, contact_b, 0.0, -1.0));
 
     auto& subscene   = scene.subscene_tabular();
     auto  subscene_a = subscene.create("a");

@@ -2,11 +2,15 @@
 #include <uipc/core/internal/scene.h>
 #include <uipc/geometry/geometry_commit.h>
 #include <algorithm>
+#include "scene_default_config.h"
 
 namespace uipc::core
 {
 SceneSnapshot::SceneSnapshot(const Scene& scene)
 {
+    // A mutable attribute view can bypass the contact table setters.
+    // Reject non-finite coefficients before JSON converts them to null.
+    validate_contact_models(scene.contact_tabular().internal_contact_models());
     m_contact_models = uipc::make_shared<geometry::AttributeCollection>(
         scene.contact_tabular().internal_contact_models());
 

@@ -49,6 +49,7 @@ Scene::ConfigAttributes Scene::config() noexcept
 void Scene::validate_config() const
 {
     validate_scene_config(m_internal->config());
+    validate_contact_models(contact_tabular().internal_contact_models());
 }
 
 Scene::~Scene() = default;

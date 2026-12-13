@@ -53,6 +53,13 @@ python -m uipc config-schema contact/d_hat
 The usual path is to copy the defaults, change only what the scene needs, and
 then construct the scene.
 
+The constructor also accepts a partial JSON object. Omitted entries keep
+their defaults. Use nested keys, for example
+`Scene({"extras": {"strict_mode": {"enable": True}}})` in Python.
+The constructor rejects keys containing `/`, even inside a nested object.
+Use slash-separated paths such as `extras/strict_mode/enable` when querying
+the schema or calling `scene.config().find(...)`.
+
 === "C++"
 
     ```cpp
@@ -113,12 +120,16 @@ appropriate geometry instead.
 
 ## Types and units
 
-- `flag` is stored as an integer (`0` or `1`); Python `False`/`True` is
-  accepted.
+- Flags accept `False` and `True` as well as the integers `0` and `1`.
+  The schema marks these entries with `acceptsBoolean`. Storage uses
+  integers.
+- Integer entries require JSON integers in the signed 32-bit range and must
+  also satisfy the limits in the tables below. A fractional iteration count
+  or an oversized integer raises an error before conversion.
 - Length, time, velocity, acceleration, pressure, and density use SI units:
   m, s, m/s, m/s², Pa, and kg/m³.
-- A vector is a three-component column vector. Python JSON therefore displays
-  gravity as `[[x], [y], [z]]`.
+- Supply gravity as a three-row column vector `[[x], [y], [z]]` with one
+  finite number per row. Flat and row vectors raise an error.
 - A selector must match one of the documented strings exactly. An unsupported
   selector is rejected by scene configuration validation. Optional collision
   selectors additionally depend on the build options described below.

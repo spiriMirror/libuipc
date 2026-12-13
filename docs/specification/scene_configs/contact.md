@@ -65,11 +65,18 @@ tutorial code because it makes the intended material assignment visible.
 `default_model(friction_rate, resistance, enable=True)` defines the fallback
 model for every contact-element pair without a specific row.
 
-- `friction_rate` is the Coulomb-style friction coefficient. Use `>= 0`; set
-  `contact/friction/enable = 0` to remove friction terms globally.
-- `resistance` is contact stiffness in Pa. Larger values enforce a stronger
-  barrier but can worsen conditioning.
+- `friction_rate` is the Coulomb-style friction coefficient. It must be
+  finite and non-negative. Set `contact/friction/enable = 0` to remove
+  friction terms globally.
+- `resistance` is contact stiffness in Pa. It must be finite. Larger
+  positive values enforce a stronger barrier but can worsen conditioning.
+  A finite negative value selects adaptive stiffness.
 - `enable=False` disables the default pair response.
+
+Both `default_model` and `insert` validate these coefficients before
+changing the table. If you edit the underlying contact attributes directly,
+`scene.validate_config()`, `world.init(scene)` and scene snapshots check
+them again. Invalid coefficients prevent a scene from being saved.
 
 === "C++"
 

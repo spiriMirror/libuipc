@@ -151,11 +151,12 @@ def test_heterogeneous_pt_parameters_match_fd(tmp_path, initial_only):
 def test_negative_friction_rate_rejected_and_rolled_back(tmp_path):
     from uipc import Engine, World
 
-    # Negative initial friction_rate must be rejected at world initialization.
+    # A raw attribute edit can bypass the setter and must fail at initialization.
     bad_cfg = config(.01)
     bad_cfg["diff_sim"]["enable"] = 1
     bad_scene = Scene(bad_cfg)
-    bad_scene.contact_tabular().default_model(-.1, 1e5)
+    bad_scene.contact_tabular().default_model(.1, 1e5)
+    view(bad_scene.contact_tabular().contact_models().find("friction_rate"))[0] = -.1
     mesh = pointcloud(np.array([[0., .004, 0.]]))
     label_surface(mesh)
     Particle().apply_to(mesh, 1000., .001)

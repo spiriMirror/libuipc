@@ -6,6 +6,8 @@
 #include <uipc/common/unit.h>
 #include <uipc/geometry/attribute_collection.h>
 #include <uipc/builtin/attribute_name.h>
+#include "scene_default_config.h"
+#include <cmath>
 
 namespace std
 {
@@ -21,6 +23,28 @@ struct less<uipc::Vector2i>
 
 namespace uipc::core
 {
+static void validate_contact_coefficients(Float friction_rate, Float resistance)
+{
+    UIPC_ASSERT_THROW(std::isfinite(friction_rate) && friction_rate >= 0,
+                      "Contact friction rate must be finite and non-negative, got {}.",
+                      friction_rate);
+    // Negative finite resistance selects adaptive stiffness.
+    UIPC_ASSERT_THROW(std::isfinite(resistance),
+                      "Contact resistance must be finite, got {}.",
+                      resistance);
+}
+
+void validate_contact_models(const geometry::AttributeCollection& models)
+{
+    const auto friction   = models.find<Float>("friction_rate");
+    const auto resistance = models.find<Float>("resistance");
+    UIPC_ASSERT_THROW(friction && resistance, "Missing contact model coefficients.");
+    const auto rates       = friction->view();
+    const auto stiffnesses = resistance->view();
+    for(SizeT i = 0; i < models.size(); ++i)
+        validate_contact_coefficients(rates[i], stiffnesses[i]);
+}
+
 class ContactTabular::Impl
 {
   public:
@@ -62,6 +86,7 @@ class ContactTabular::Impl
                   const Json&           config)
     {
         validate_config(config, "ContactTabular::insert");
+        validate_contact_coefficients(friction_rate, resistance);
         Vector2i ids = {L.id(), R.id()};
 
         // check if the contact element id is valid.
@@ -151,6 +176,7 @@ class ContactTabular::Impl
     void default_model(Float friction_rate, Float resistance, bool enable, const Json& config)
     {
         validate_config(config, "ContactTabular::default_model");
+        validate_contact_coefficients(friction_rate, resistance);
         view(*m_friction_rates)[0] = friction_rate;
         view(*m_resistances)[0]    = resistance;
         view(*m_is_enabled)[0]     = enable;

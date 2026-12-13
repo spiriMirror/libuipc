@@ -5,7 +5,7 @@ import json
 import pytest
 
 from uipc import Exception as UIPCException
-from uipc import Scene
+from uipc import Scene, SceneIO, view
 from uipc.cli.config_schema import main as config_schema_main
 
 
@@ -70,6 +70,130 @@ def test_scene_config_rejects_invalid_values(mutate) -> None:
     mutate(config)
     with pytest.raises(UIPCException):
         Scene(config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        [],
+        42,
+        {"contact": 1},
+        {"newton": {"max_iter": True}},
+        {"dt": True},
+        {"dt": "0.25"},
+        {"dt": None},
+        {"integrator": {"type": {}}},
+        {"contact": {"enable": 0.6}},
+        {"newton": {"max_iter": 1.7}},
+        {"newton": {"max_iter": 2**32 + 4}},
+        {"newton": {"max_iter": -(2**32) + 4}},
+        {"gravity": [1.0, 2.0, 3.0]},
+        {"gravity": [[1.0, 2.0, 3.0]]},
+        {"gravity": [[1.0], [True], [3.0]]},
+        {"gravity": [[1.0], [float("nan")], [3.0]]},
+    ],
+)
+def test_scene_config_rejects_invalid_input_before_conversion(config) -> None:
+    with pytest.raises(UIPCException):
+        Scene(config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"extras/strict_mode/enable": 1},
+        {"contact": {"friction/enable": 0}},
+        {"newton/max_iter": 2, "newton": {"max_iter": 3}},
+    ],
+)
+def test_scene_config_requires_nested_keys(config) -> None:
+    with pytest.raises(UIPCException, match="nested"):
+        Scene(config)
+
+
+def test_scene_config_partial_input_preserves_flags_and_numbers() -> None:
+    scene = Scene(
+        {
+            "contact": {"enable": False},
+            "extras": {"strict_mode": {"enable": True}},
+            "gravity": [[1], [2], [3]],
+            "newton": {"max_iter": 2**31 - 1},
+        }
+    )
+    assert scene.config().find("contact/enable").view().item() == 0
+    assert scene.config().find("extras/strict_mode/enable").view().item() == 1
+    assert scene.config().find("gravity").view().reshape(-1).tolist() == [1, 2, 3]
+    assert scene.config().find("newton/max_iter").view().item() == 2**31 - 1
+    scene.validate_config()
+
+
+def test_scene_config_checks_every_registered_leaf() -> None:
+    entries = Scene.config_schema()["entries"]
+    defaults = Scene({})
+    for path, entry in entries.items():
+        assert defaults.config().find(path) is not None, path
+        config = {}
+        group = config
+        *parents, key = path.split("/")
+        for parent in parents:
+            group = group.setdefault(parent, {})
+        group[key] = {"bad": 1}
+        with pytest.raises(UIPCException, match=path):
+            Scene(config)
+
+        if entry.get("acceptsBoolean"):
+            assert entry["enum"] == [0, 1]
+            for flag in (False, True):
+                group[key] = flag
+                scene = Scene(config)
+                assert scene.config().find(path).view().item() == int(flag), path
+        else:
+            group[key] = True
+            with pytest.raises(UIPCException, match=path):
+                Scene(config)
+
+
+@pytest.mark.parametrize(
+    "friction,resistance",
+    [
+        (-0.1, 1e6),
+        (float("nan"), 1e6),
+        (float("inf"), 1e6),
+        (0.1, float("nan")),
+        (0.1, float("inf")),
+        (0.1, -float("inf")),
+    ],
+)
+def test_invalid_contact_coefficients_leave_table_unchanged(
+    friction, resistance
+) -> None:
+    scene = Scene()
+    table = scene.contact_tabular()
+    a, b = table.create("a"), table.create("b")
+    table.default_model(0.0, -1.0)
+    with pytest.raises(UIPCException):
+        table.default_model(friction, resistance)
+    with pytest.raises(UIPCException):
+        table.insert(a, b, friction, resistance)
+    assert table.contact_models().find("friction_rate").view().size == 1
+    assert table.default_model().friction_rate() == 0.0
+    assert table.at(a.id(), b.id()).resistance() == -1.0
+    table.insert(a, b, 0.3, -1.0)
+    restored = SceneIO.from_json(SceneIO(scene).to_json())
+    assert restored.contact_tabular().at(a.id(), b.id()).resistance() == -1.0
+
+
+@pytest.mark.parametrize(
+    "name,value", [("friction_rate", -0.1), ("resistance", float("nan"))]
+)
+def test_contact_attribute_validation_before_init_and_snapshot(name, value) -> None:
+    scene = Scene()
+    view(scene.contact_tabular().contact_models().find(name))[0] = value
+    with pytest.raises(UIPCException):
+        scene.validate_config()
+    with pytest.raises(UIPCException):
+        SceneIO(scene).to_json()
 
 
 def test_config_schema_cli_selects_one_key(capsys) -> None:
