@@ -94,6 +94,13 @@ record it here in the same commit.**
 
 ## CUDA backend
 
+- **Keep the final evaluated line-search trial on exhaustion.** In IPC
+  and AL-IPC, record the limit and continue the usual solver checks. This
+  also applies when `extras/strict_mode/enable` is on. Of the two iteration
+  limits, only Newton exhaustion without convergence becomes an engine
+  error in strict mode. Keep non-finite energy checks and AL's outer CCD
+  update intact. (Set 2026-12-13.)
+
 - **Keep community performance standards independent of a particular computer
   or GPU model.** Version portable workloads and metrics, offer small/standard/
   stress sizes, and record hardware as measurement metadata. Compare revisions

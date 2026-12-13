@@ -178,7 +178,7 @@ termination logic and tuning guidance.
 
 | Key | Type | Default | Valid domain / choices | Meaning |
 | --- | --- | --- | --- | --- |
-| `line_search/max_iter` | integer | `8` | `>= 1` | Maximum backtracking iterations per Newton step. |
+| `line_search/max_iter` | integer | `8` | `>= 1` | Maximum trials in IPC or halvings after the initial full step in AL-IPC, per Newton iteration. Both retain the last finite trial on exhaustion. |
 | `line_search/report_energy` | flag | `0` | `0`, `1` | Logs the energy contribution of every line-search reporter. Useful for diagnosis, noisy for normal runs. |
 | `line_search/cubic_refinement` | flag | `0` | `0`, `1` | Opt-in. `1`: after a backtrack, one more trial at the minimizer of a cubic fit of the energy along the Newton step; the lower-energy accepted step is kept (see [Newton and Linear Solvers](scene_configs/newton.md)). Standard `ipc` pipeline only: with `contact/constitution = "al-ipc"` the key has no effect and a warning is logged. `0` is the plain halving line search. |
 
@@ -264,7 +264,7 @@ This is not an absolute tolerance on $\|r\|$.
 | `extras/debug/dump_linear_system` | flag | `0` | `0`, `1` | Dumps assembled global linear systems for diagnosis. |
 | `extras/debug/dump_linear_pcg` | flag | `0` | `0`, `1` | Dumps PCG vectors for `linear_pcg`. `fused_pcg` warns and ignores this option. |
 | `extras/debug/dump_mas_matrices` | flag | `0` | `0`, `1` | Dumps MAS matrices when the MAS FEM preconditioner is active. |
-| `extras/strict_mode/enable` | flag | `0` | `0`, `1` | Converts nonlinear/line-search limit warnings into errors in `engine.status()`. The world then reports `is_valid() == false`. Recommended for automated validation, not exploratory tuning. |
+| `extras/strict_mode/enable` | flag | `0` | `0`, `1` | With `1`, exhausting Newton iterations without convergence records an error in `engine.status()` and makes the world invalid. Line-search limits remain warnings at either setting. |
 
 The three alternate collision selectors are compiled only when
 `UIPC_WITH_CUDA_LEGACY_COLLISION=ON` (CMake, the default) or

@@ -2,17 +2,11 @@
 #include <uipc/uipc.h>
 #include <uipc/constitution/stable_neo_hookean.h>
 
-// Regression for issue #520. An exhausted IPC line search must restore the
-// last accepted Newton state before the engine updates velocities.
-//
-// A 12-tet column is dropped 21.2 m onto the implicit ground with
-// line_search/max_iter = 1. Impact occurs around frame 208. If earlier
-// Newton iterations in a frame succeeded, those steps must be retained.
-// When the first iteration fails, the previous frame gives an exact
-// reference for the restored positions.
-//
-// Keep strict mode off so World::retrieve() can inspect the committed state.
-TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
+// Drop the 12-tet column from issue #520 with one trial per Newton iteration.
+// Even in strict IPC, exhausting the line search keeps the last trial and
+// lets Newton continue from it. Detect the event from the solver statistics
+// because the exact iteration and impact frame can vary.
+TEST_CASE("94_fem_3d_line_search_exhaustion_continue", "[fem]")
 {
     using namespace uipc;
     using namespace uipc::core;
@@ -25,16 +19,19 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
     Engine engine{"cuda", this_output_path};
     World  world{engine};
 
-    auto config                                 = test::Scene::default_config();
+    constexpr Float initial_y                   = 20.0;
+    constexpr Float ground_y                    = -1.2;
+    constexpr Float d_hat                       = 1e-3;
+    auto            config                      = test::Scene::default_config();
     config["gravity"]                           = Vector3{0, -9.8, 0};
     config["dt"]                                = 0.01;
     config["contact"]["enable"]                 = true;
     config["contact"]["friction"]["enable"]     = false;
     config["contact"]["constitution"]           = "ipc";
-    config["contact"]["d_hat"]                  = 1e-3;
+    config["contact"]["d_hat"]                  = d_hat;
     config["line_search"]["max_iter"]           = 1;
     config["newton"]["semi_implicit"]["enable"] = 0;
-    config["extras"]["strict_mode"]["enable"]   = 0;
+    config["extras"]["strict_mode"]["enable"]   = 1;
     test::Scene::dump_config(config, this_output_path);
 
     Scene                    scene{config};
@@ -90,7 +87,7 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
                     }
 
         // bottom face at y = 20, ground plane at y = -1.2: a 21.2 m drop
-        Vector3 lift{0, 20.0, 0};
+        Vector3 lift{0, initial_y, 0};
         for(auto& v : Vs)
             v += lift;
 
@@ -105,15 +102,16 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
         auto [slot, rest_slot] = object->geometries().create(mesh);
         geo_slot               = slot;
 
-        auto g = ground(-1.2);
+        auto g = ground(ground_y);
         object->geometries().create(g);
     }
 
     world.init(scene);
     REQUIRE(world.is_valid());
 
-    vector<Vector3> previous;
-    bool            checked_rollback = false;
+    Float previous_min_y       = initial_y;
+    bool  saw_exhaustion       = false;
+    bool  continued_at_contact = false;
     for(SizeT frame = 1; frame <= 240; ++frame)
     {
         CAPTURE(frame);
@@ -127,34 +125,33 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
         auto pos = sc->positions().view();
         REQUIRE(pos.size() == 12);
 
+        Float min_y = std::numeric_limits<Float>::max();
+        for(const auto& p : pos)
+        {
+            REQUIRE(p.allFinite());
+            min_y = std::min(min_y, p.y());
+        }
+
         const auto stats = engine.frame_stats();
+        REQUIRE(stats.at("completed").get<bool>());
         if(stats.at("hit_line_search_limit").get<bool>())
         {
-            REQUIRE(stats.at("completed").get<bool>());
-            REQUIRE_FALSE(stats.at("converged").get<bool>());
-            REQUIRE_FALSE(stats.at("hit_newton_limit").get<bool>());
-            REQUIRE(stats.at("last_line_search_alpha").get<Float>() == 0.0);
-
-            if(stats.at("newton_iterations").get<IndexT>() == 1)
+            saw_exhaustion = true;
+            // With semi-implicit termination disabled, a trial at tolerance
+            // exits before exhaustion. Convergence in this same frame thus
+            // requires another Newton iteration after the exhausted search.
+            if(stats.at("converged").get<bool>() && min_y < ground_y + d_hat
+               && std::abs(min_y - previous_min_y) > 1e-8)
             {
-                REQUIRE(stats.at("line_search_trials").get<IndexT>() == 1);
-                REQUIRE(previous.size() == pos.size());
-                Float min_y = std::numeric_limits<Float>::max();
-                for(SizeT i = 0; i < pos.size(); ++i)
-                {
-                    REQUIRE(pos[i].allFinite());
-                    REQUIRE(pos[i].x() == previous[i].x());
-                    REQUIRE(pos[i].y() == previous[i].y());
-                    REQUIRE(pos[i].z() == previous[i].z());
-                    min_y = std::min(min_y, pos[i].y());
-                }
-                // Verify that the rollback occurred at the ground.
-                REQUIRE(min_y < -1.15);
-                REQUIRE(min_y > -1.21);
-                checked_rollback = true;
+                REQUIRE(min_y > ground_y);
+                REQUIRE(stats.at("newton_iterations").get<IndexT>() > 1);
+                REQUIRE(stats.at("line_search_trials").get<IndexT>() > 1);
+                REQUIRE(stats.at("last_line_search_alpha").get<Float>() > 0.0);
+                continued_at_contact = true;
             }
         }
-        previous.assign(pos.begin(), pos.end());
+        previous_min_y = min_y;
     }
-    REQUIRE(checked_rollback);
+    REQUIRE(saw_exhaustion);
+    REQUIRE(continued_at_contact);
 }

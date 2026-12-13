@@ -1,9 +1,11 @@
 # Handoff — Current State of the Repo
 
-> **IPC rollback (#520, #531, #532).** The integrated solver has one
-> rollback path. Run the `94_fem_3d_line_search_exhaustion_restore`
-> Catch2 case with the CUDA backend to exercise David Jourdan's column
-> drop alongside the [contact and adjoint checks](05-cuda-backend.md).
+> **Line-search limits (2026-12-13, follow-up to #520, #531 and #532).**
+> IPC and AL-IPC keep the last evaluated trial when the search runs out
+> of steps, including in strict mode. Only an exhausted Newton budget
+> triggers a strict iteration-limit error. Run David Jourdan's column
+> drop as `94_fem_3d_line_search_exhaustion_continue` alongside the
+> [contact and adjoint checks](05-cuda-backend.md).
 
 > **Simulation and frontend review (2026-12-13).** For a parameterized
 > native trajectory, synchronize the design after `recover(0)` and after

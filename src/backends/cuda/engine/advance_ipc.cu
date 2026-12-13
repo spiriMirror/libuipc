@@ -345,28 +345,24 @@ void SimEngine::advance()
     };
 
 
-    auto report_line_search_failure = [&](Float rejected_alpha, Float E0, Float last_E)
+    auto report_line_search_limit = [&](Float last_alpha, Float E0, Float last_E)
     {
         m_frame_hit_line_search_limit = true;
         const Float abs_E0            = std::abs(E0);
         const Float rel_E_increase = (last_E - E0) / (abs_E0 > 1e-30 ? abs_E0 : 1e-30);
-        auto detail = fmt::format(
+        logger::warn(
             "Line Search Exits with Max Iteration: {} (Frame={}, Newton={}, "
             "alpha_last={}, E0={:.6e}, E_last={:.6e}, rel_E_increase={:.3e}, "
-            "ccd_alpha={}, cfl_alpha={}), rejecting the trial step",
+            "ccd_alpha={}, cfl_alpha={}), keeping the final trial step",
             m_line_searcher->max_iter(),
             m_current_frame,
             m_newton_iter,
-            rejected_alpha,
+            last_alpha,
             E0,
             last_E,
             rel_E_increase,
             ccd_alpha,
             cfl_alpha);
-        logger::warn("{}", detail);
-
-        if(m_strict_mode->view()[0])
-            throw SimEngineException("StrictMode: " + detail);
     };
 
     auto check_newton_iter = [this](IndexT newton_iter_after_loop)
@@ -718,32 +714,27 @@ void SimEngine::advance()
                             break;
                         }
 
-                        // If not success, then shrink alpha
-                        rejected_alpha = alpha;
-                        rejected_E     = E;
-                        alpha /= 2;
+                        // Keep alpha paired with the actual trial when the
+                        // budget runs out. Only halve it for another trial.
+                        if(line_search_iter + 1 < max_trials)
+                        {
+                            rejected_alpha = alpha;
+                            rejected_E     = E;
+                            alpha /= 2;
+                        }
                     }
 
                     m_frame_linear_solver_iterations +=
                         m_global_linear_system->last_solve_iterations();
 
                     // Also finish a pending E0 when a tiny step skipped the
-                    // energy comparison. Only an early break accepted a step.
-                    const Float start_E = initial_energy();
-                    if(line_search_iter == max_trials)
-                    {
-                        // Restore DOFs, active contacts and exported energies
-                        // before strict mode can throw. A rejected step must
-                        // never reduce beta or mark the trajectory converged.
-                        m_frame_last_line_search_alpha = 0.0;
-                        step_to_trial(0.0, false);
-                        (void)m_line_searcher->compute_energy(false);
-                        report_line_search_failure(rejected_alpha,
-                                                   start_E,
-                                                   line_search_iter ? last_E : start_E);
-                        break;
-                    }
+                    // energy comparison. IPC deliberately keeps the
+                    // last trial on exhaustion, including its contacts and
+                    // energy, and runs the usual Newton stopping checks.
+                    const Float start_E            = initial_energy();
                     m_frame_last_line_search_alpha = alpha;
+                    if(line_search_iter == max_trials)
+                        report_line_search_limit(alpha, start_E, last_E);
 
                     // The last trial moved every vertex by at most
                     // alpha * max |dx| per axis.
@@ -782,8 +773,7 @@ void SimEngine::advance()
 
             // Check Newton Iteration
             // report warnings or throw exceptions if needed
-            if(!m_frame_hit_line_search_limit)
-                check_newton_iter(newton_iter);
+            check_newton_iter(newton_iter);
             m_frame_completed = true;
         }
 

@@ -117,7 +117,8 @@ until the next completed advance.
 | `newton_iterations` | Number of nonlinear iteration bodies executed. |
 | `line_search_trials` | Total candidate steps evaluated across the frame. |
 | `linear_solver_iterations` | Total iterative-linear-solver iterations across all Newton solves. |
-| `hit_newton_limit`, `hit_line_search_limit` | Whether any configured iteration ceiling was reached. |
+| `hit_newton_limit` | Newton exhausted its budget without convergence. This is an engine error in strict mode. |
+| `hit_line_search_limit` | At least one search retained its final trial on exhaustion. The frame can still complete and converge in either mode. |
 | `last_line_search_alpha`, `last_ccd_toi`, `last_cfl_alpha` | Last step-size diagnostics (`1` means no reduction). |
 | `active_set_reused` | The frame started from the previous frame's contact active set instead of a DCD pass (IPC pipeline; the vertex positions were unchanged since the previous frame). |
 | `trajectory_reuses` | Newton iterations that kept the trajectory candidates of an earlier iteration of the frame instead of running the trajectory broad phase (IPC pipeline; every vertex stayed within the detection skin). |

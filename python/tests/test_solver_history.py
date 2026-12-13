@@ -60,6 +60,7 @@ def test_bdf2_preserves_initial_velocity(tmp_path, abd):
 
 def test_newton_minimum_equals_maximum(tmp_path):
     cfg = Scene.default_config()
+    cfg["extras"]["strict_mode"]["enable"] = 1
     cfg["gravity"] = [[0.0], [0.0], [0.0]]
     cfg["newton"].update(min_iter=2, max_iter=2)
     cfg["newton"]["semi_implicit"]["enable"] = 0
@@ -81,10 +82,11 @@ def test_strict_limit_reaches_engine_status(tmp_path, pipeline):
     world.advance()
     assert engine.status().has_error()
     assert not world.is_valid()
+    assert engine.frame_stats()["hit_newton_limit"]
     assert not engine.frame_stats()["completed"]
 
 
-def stiff_spring_scene(pipeline, trials, *, strict=False):
+def stiff_spring_scene(pipeline, trials, *, strict=False, stiffness=4e7):
     """The first full step moves 2 cm transversely and increases the energy."""
     cfg = Scene.default_config()
     cfg["dt"] = 0.01
@@ -98,46 +100,80 @@ def stiff_spring_scene(pipeline, trials, *, strict=False):
     mesh = linemesh(np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0]]),
                     np.array([[0, 1]], dtype=np.int32))
     label_surface(mesh)
-    HookeanSpring().apply_to(mesh, 4e7, 1000.0, 0.001)
+    HookeanSpring().apply_to(mesh, stiffness, 1000.0, 0.001)
     view(mesh.vertices().find(builtin.is_fixed))[0] = 1
     view(mesh.vertices().find(builtin.velocity))[1, 1, 0] = 2.0
     slot, _ = scene.objects().create("spring").geometries().create(mesh)
     return scene, slot
 
 
-def advance_stiff_spring(path, pipeline, trials, *, strict=False):
-    scene, slot = stiff_spring_scene(pipeline, trials, strict=strict)
+def advance_stiff_spring(path, pipeline, trials, *, strict=False, stiffness=4e7):
+    scene, slot = stiff_spring_scene(pipeline, trials, strict=strict, stiffness=stiffness)
     engine = Engine("cuda", str(path))
     world = World(engine)
     world.init(scene)
     assert world.is_valid()
     world.advance()
-    if strict:
-        assert engine.status().has_error() and not world.is_valid()
-        return engine.frame_stats(), None
+    assert world.is_valid() and not engine.status().has_error()
     world.retrieve()
     assert world.is_valid()
     return engine.frame_stats(), slot.geometry().positions().view()[1, :, 0].copy()
 
 
 @pytest.mark.parametrize("strict", [False, True])
-def test_ipc_rejected_trial_never_reduces_semi_implicit_weight(tmp_path, strict):
+def test_ipc_keeps_final_trial_for_semi_implicit_progress(tmp_path, strict):
     stats, endpoint = advance_stiff_spring(tmp_path, "ipc", 1, strict=strict)
     assert stats["hit_line_search_limit"] and not stats["hit_newton_limit"]
     assert stats["line_search_trials"] == 1
-    assert stats["last_line_search_alpha"] == 0.0
+    assert stats["last_line_search_alpha"] == 1.0
+    # With K_min=0 the retained full step consumes the remaining weight.
+    assert stats["completed"] and stats["converged"]
+    np.testing.assert_allclose(endpoint, [0.1, 0.02, 0.0], atol=1e-12)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_al_keeps_backtrack_and_continues_inner_newton(tmp_path, strict):
+    stats, endpoint = advance_stiff_spring(tmp_path, "al-ipc", 1,
+                                          strict=strict, stiffness=4e8)
+    assert stats["hit_line_search_limit"] and not stats["hit_newton_limit"]
+    assert stats["completed"] and stats["converged"]
+    assert stats["newton_iterations"] > 1
+    assert stats["line_search_trials"] > stats["newton_iterations"]
+    assert endpoint[1] > 0.0
+
+
+@pytest.mark.parametrize("pipeline, trials", [("ipc", 2), ("al-ipc", 1)])
+@pytest.mark.parametrize("strict", [False, True])
+def test_line_search_limit_does_not_mask_newton_limit(tmp_path, pipeline, trials, strict):
+    # IPC counts the initial trial in the budget, AL counts only backtracks.
+    scene, _ = stiff_spring_scene(pipeline, trials, strict=strict, stiffness=4e8)
+    view(scene.config().find("newton/max_iter"))[:] = 1
+    view(scene.config().find("newton/semi_implicit/enable"))[:] = 0
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    world.advance()
+    stats = engine.frame_stats()
+    assert stats["hit_line_search_limit"] and stats["hit_newton_limit"]
+    assert stats["line_search_trials"] == 2
+    assert stats["last_line_search_alpha"] == 0.5
     assert not stats["converged"]
     assert stats["completed"] == (not strict)
-    if not strict:
-        np.testing.assert_allclose(endpoint, [0.1, 0.0, 0.0], atol=1e-12)
+    assert engine.status().has_error() == strict
+    assert world.is_valid() == (not strict)
 
 
-def test_ipc_rollback_invalidates_the_adjoint_trajectory(tmp_path):
+def test_ipc_keeps_last_backtrack_but_newton_limit_blocks_adjoint(tmp_path):
     torch = pytest.importorskip("torch")
     from uipc import Exception as UIPCException
     from uipc.torch import DiffSimModule, DiffSimParameter
 
-    scene, slot = stiff_spring_scene("ipc", 1)
+    # Both alpha=1 and alpha=0.5 increase the energy. Stop Newton after
+    # this search so the retained half step can be inspected directly.
+    scene, slot = stiff_spring_scene("ipc", 2, stiffness=4e8)
+    view(scene.config().find("newton/max_iter"))[:] = 1
+    view(scene.config().find("newton/semi_implicit/enable"))[:] = 0
     parameter = DiffSimParameter(scene, 1)
     with torch.no_grad():
         parameter.U().fill_(2.0)
@@ -154,8 +190,10 @@ def test_ipc_rollback_invalidates_the_adjoint_trajectory(tmp_path):
     output = module()
     stats = engine.frame_stats()
     assert stats["completed"] and stats["hit_line_search_limit"]
-    assert not stats["converged"]
-    assert output.item() == pytest.approx(0.0, abs=1e-12)
+    assert stats["hit_newton_limit"] and not stats["converged"]
+    assert stats["line_search_trials"] == 2
+    assert stats["last_line_search_alpha"] == 0.5
+    assert output.item() == pytest.approx(0.01, abs=1e-12)
     with pytest.raises(UIPCException, match="converged recorded trajectory"):
         output.sum().backward()
 

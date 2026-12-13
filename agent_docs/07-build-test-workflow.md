@@ -125,7 +125,11 @@ ctest --test-dir build --build-config Release --label-regex fast \
 
 **sim_case isolated-process/shard mode**: `python scripts/run_sim_case_isolated.py [--filter '3*'] [--start-from <case>] [--shard-count N --shard-index I] [--timeout 900]` discovers and alphabetically sorts the Catch names, then assigns stable round-robin shards and spawns one process per selected case. `--list-only --manifest <json>` produces a machine-readable selection without running. This remains complementary to the 95-case single-process aggregate, which is required to expose cross-case global-state pollution.
 
-**Verbosity of strict-mode errors**: both the warning for line search exceeding max_iter and the strict exception carry `alpha_last / E0 / E_last / rel_E_increase / ccd_alpha / cfl_alpha` (`advance_ipc.cu`, `advance_al.cu`), used to judge whether it is a real regression or a ULP-level jitter barely crossing the line.
+**Solver diagnostics.** Both pipelines warn and retain the last evaluated
+trial when line search reaches its limit. Inspect `alpha_last`, `E0`,
+`E_last` and `rel_E_increase` in the warning. IPC also reports `ccd_alpha`
+and `cfl_alpha`. Strict mode raises an iteration-limit error only if Newton
+exhausts its own budget without converging.
 
 **Python (pytest)**: `uv run --no-sync pytest python/tests` or `.venv/bin/pytest
 python/tests` runs the portable default (`not example and not cuda`). Use

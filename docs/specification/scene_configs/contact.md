@@ -193,10 +193,9 @@ takes ordinary energy line-search steps without IPC's CFL clamp. Multipliers,
 CCD, and the collision-free state are updated only after the line search accepts
 a full step. CCD then clamps the safe-state interpolation to `[0, 1]`; a
 non-finite result advances it by zero rather than moving the state backwards.
-Every permitted backtracking trial is checked. If none decreases the finite
-energy, the backend restores the recorded line-search start point before
-warning (or throwing in strict mode), so a rejected trial cannot contaminate
-the next frame.
+When backtracking exhausts its budget, AL-IPC warns and keeps the last finite
+trial as the next inner Newton iterate. This applies in strict mode as well.
+The collision-free state still advances only through the outer CCD update.
 
 New CCD candidates are filtered before they enter the active set. Candidates
 already present in the set do not participate in the filter. For every surface
