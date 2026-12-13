@@ -123,7 +123,7 @@ ctest --test-dir build --build-config Release --label-regex fast \
 
 **Catch2 v3.8 filtering, empirically verified**: multiple specs as separate argv entries are combined with **AND** (intersection) — often causing "No tests ran"; **OR must be written inside a single argv separated by commas**: `uipc_test_sim_case "0_abd_gravity,13_fem_3d_gravity"`. List cases: `--list-tests --verbosity quiet` (one case name per line).
 
-**sim_case isolated-process/shard mode**: `python scripts/run_sim_case_isolated.py [--filter '3*'] [--start-from <case>] [--shard-count N --shard-index I] [--timeout 900]` discovers and alphabetically sorts the Catch names, then assigns stable round-robin shards and spawns one process per selected case. `--list-only --manifest <json>` produces a machine-readable selection without running. This remains complementary to the 95-case single-process aggregate, which is required to expose cross-case global-state pollution.
+**Isolated simulation cases.** `python scripts/run_sim_case_isolated.py [--filter '3*'] [--start-from <case>] [--shard-count N --shard-index I] [--timeout 900]` sorts the Catch names, assigns stable round-robin shards and runs each selected case in a fresh process. Use `--list-only --manifest <json>` to save the selection without running. The runner keeps native output as bytes and escapes undecodable bytes in failure diagnostics. Also run the single-process aggregate to catch cross-case global-state pollution.
 
 **Solver diagnostics.** Both pipelines warn and retain the last evaluated
 trial when line search reaches its limit. Inspect `alpha_last`, `E0`,

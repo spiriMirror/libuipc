@@ -35,7 +35,8 @@ def list_cases(exe: Path) -> list[str]:
     out = subprocess.run(
         [str(exe), "--list-tests", "--verbosity", "quiet"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="backslashreplace",
         check=True,
     )
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
@@ -167,7 +168,6 @@ def main() -> int:
             r = subprocess.run(
                 [str(args.exe), name],
                 capture_output=True,
-                text=True,
                 timeout=args.timeout,
             )
             ok = r.returncode == 0
@@ -182,8 +182,13 @@ def main() -> int:
             if tail:
                 print(f"    {tail}")
             else:
+                # Native libraries can mix locale-specific diagnostics with
+                # UTF-8. Only decode failed cases and preserve invalid bytes.
+                diagnostics = b"\n".join((r.stdout, r.stderr)).decode(
+                    "utf-8", errors="backslashreplace"
+                )
                 interesting = [
-                    ln for ln in (r.stdout + r.stderr).splitlines()
+                    ln for ln in diagnostics.splitlines()
                     if any(
                         key in ln
                         for key in (
