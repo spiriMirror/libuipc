@@ -23,8 +23,11 @@ class BuildPyCommand(build_py):
         # Run the standard build first
         super().run()
 
-        # Perform post-build operations
-        self.copy_dependencies()
+        # CMake and XMake already stage the exact binaries for this build.
+        # Only use the legacy lookup when building an unstaged source tree.
+        native = Path(self.build_lib) / "uipc" / "_native"
+        if not any(native.glob("pyuipc*.pyd")) and not any(native.glob("pyuipc*.so")):
+            self.copy_dependencies()
 
     def copy_dependencies(self):
         """Copy vcpkg dependencies and shared libraries to modules directory."""

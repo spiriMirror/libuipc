@@ -11,6 +11,12 @@
 The Python binding build checks for `typing_extensions` as well as
 `pybind11_stubgen` and NumPy. Stub generation uses
 `typing_extensions.Buffer` on Python versions that lack `collections.abc.Buffer`.
+Check the generated package with `python/tests/test_package_typing.py`.
+Both staging paths keep the binary distribution metadata, the `py.typed`
+marker and the shared stub generator. Keep the SCM archive fallback in
+sync with the native and development versions when bumping a release.
+Standalone CMake places stubs under `<prefix>/uipc` even when the native
+install directory is the prefix itself.
 When changing native class layouts, rebuild all sources using those classes.
 If Ninja prints localized MSVC include traces without tracking the headers,
 check the dependencies with `ninja -t deps` before reusing the build.

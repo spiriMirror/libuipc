@@ -66,6 +66,9 @@ def copy_python_source_code(proj_dir, bin_dir):
     paths = [
         'src/',
         'pyproject.toml',
+        'setup.py',
+        'README.md',
+        'LICENSE',
     ]
     src_dir = proj_dir / 'python'
     dst_dir = bin_dir / 'python'

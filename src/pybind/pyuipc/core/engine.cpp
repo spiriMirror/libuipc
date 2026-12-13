@@ -14,7 +14,10 @@ PyEngine::PyEngine(py::module& m)
 
     // define enum first
     auto enum_Type = py::enum_<EngineStatus::Type>(class_EngineStatus, "Type", R"(Engine status type enumeration.)")
+                         // Keep the original name for reflection and expose a
+                         // spelling that can be used in Python expressions.
                          .value("None", EngineStatus::Type::None)
+                         .value("None_", EngineStatus::Type::None)
                          .value("Info", EngineStatus::Type::Info)
                          .value("Warning", EngineStatus::Type::Warning)
                          .value("Error", EngineStatus::Type::Error)
@@ -30,7 +33,7 @@ PyEngine::PyEngine(py::module& m)
             },
             R"(Get the status type.
 Returns:
-    Status type enumeration (None, Info, Warning, or Error).)")
+    Status type enumeration (None_, Info, Warning, or Error).)")
         .def("what",
              &EngineStatus::what,
              R"(Get the status message.

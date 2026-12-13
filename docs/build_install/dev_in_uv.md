@@ -8,6 +8,15 @@ The root package continues to use scikit-build-core with Git-derived distributio
 metadata. Its existing CMake editable support is available; there is no custom
 `builder=xmake` backend or `python_editable` XMake option.
 
+Building a source archive without Git or sdist metadata uses the project
+version recorded in `pyproject.toml`. Use a full checkout for a version
+derived from the commit history. A locally staged wheel contains native
+code and must match the Python interpreter and platform used for the build.
+
+The installed package includes a `py.typed` marker and generated type stubs.
+Use `EngineStatus.Type.None_` for the empty status in Python expressions.
+The original `"None"` key remains available through `__members__`.
+
 ## Dependency setup
 
 Create and activate a Python environment, then choose the build entry point.

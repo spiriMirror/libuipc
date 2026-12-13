@@ -9,6 +9,20 @@ from scripts.check_release_policy import ROOT, check_policy
 
 
 class ReleasePolicyTests(unittest.TestCase):
+    def test_source_archive_version_matches_native_defaults(self) -> None:
+        import tomllib
+
+        def metadata(path):
+            return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
+
+        version = metadata("python/pyproject.toml")["project"]["version"]
+        scm = metadata("pyproject.toml")["tool"]["setuptools_scm"]
+        self.assertEqual(scm["fallback_version"], version)
+        self.assertIn(f'set(UIPC_VERSION "{version}")',
+                      (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
+        self.assertIn(f'set_version("{version}")',
+                      (ROOT / "xmake.lua").read_text(encoding="utf-8"))
+
     def test_repository_mirrors_are_synchronized(self) -> None:
         self.assertEqual(check_policy(), [])
 

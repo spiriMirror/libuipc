@@ -64,6 +64,29 @@ class PyuipcStubgenTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "stub failure"):
                     generator.main()
 
+    def test_filter_legacy_status_alias_only_in_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stub = root / "uipc" / "_native" / "pyuipc" / "core.pyi"
+
+            def emit(args):
+                stub.parent.mkdir(parents=True)
+                stub.write_text(
+                    "class EngineStatus:\n"
+                    "    None: typing.ClassVar[EngineStatus.Type]\n"
+                    "    None_: typing.ClassVar[EngineStatus.Type]\n"
+                    "    def update(self) -> None: ...\n",
+                    encoding="utf-8",
+                )
+
+            generator = self.load_generator(types.SimpleNamespace(main=emit))
+            with patch.object(sys, "path", sys.path.copy()):
+                generator.generate_uipc_stubs(root, root)
+            source = stub.read_text(encoding="utf-8")
+            compile(source, str(stub), "exec")
+            self.assertIn("None_: typing.ClassVar", source)
+            self.assertIn(" -> None: ...", source)
+
     def test_cmake_and_xmake_use_shared_package_root_generator(self):
         post_build = (ROOT / "scripts/after_build_pyuipc.py").read_text(encoding="utf-8")
         xmake = (ROOT / "xmake/pack.lua").read_text(encoding="utf-8")

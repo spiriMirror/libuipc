@@ -86,11 +86,11 @@ add_custom_command(
 )
 
 if(UIPC_BUILD_PYTHON_WHEEL)
-    # UIPC_INSTALL_DIR is "uipc/_native"
-    # Copy stubs to the install directory
+    # Stubs are rooted at uipc/ already. In standalone wheel builds
+    # UIPC_INSTALL_DIR can be ".", so never traverse its parent directories.
     install(DIRECTORY "${CMAKE_BINARY_DIR}/python/src/"
-        DESTINATION "${UIPC_INSTALL_DIR}/../.."
-        FILES_MATCHING PATTERN "*.pyi"
+        DESTINATION "."
+        FILES_MATCHING PATTERN "*.pyi" PATTERN "py.typed"
     )
 endif()
 
