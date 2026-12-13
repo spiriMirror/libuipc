@@ -167,18 +167,12 @@ void SimEngine::advance_AL()
         return true;
     };
 
-    auto convergence_check = [&](SizeT newton_iter) -> bool
+    auto convergence_check = [&]() -> bool
     {
         if(m_dump_surface->view()[0])
         {
             dump_global_surface();
         }
-
-        // NewtonToleranceManager::ResultInfo result_info;
-        // result_info.frame(m_current_frame);
-        // result_info.newton_iter(newton_iter);
-        // m_newton_tolerance_manager->check(result_info);
-
 
         if(!animation_reach_target())
             return false;
@@ -335,14 +329,14 @@ void SimEngine::advance_AL()
                         m_global_linear_system->last_solve_iterations();
                 }
 
+                // 5) The inner tolerance check reads the global displacement
+                // reduction produced by this iteration's collection.
+                m_global_vertex_manager->collect_vertex_displacements();
                 NewtonToleranceManager::ResultInfo result_info;
                 result_info.frame(m_current_frame);
                 result_info.newton_iter(newton_iter);
                 m_newton_tolerance_manager->check(result_info);
-                bool newton_converged = result_info.converged();
-
-                // 5) Collect Vertex Displacements Globally
-                m_global_vertex_manager->collect_vertex_displacements();
+                const bool newton_converged = result_info.converged();
 
                 // 6) Begin Line Search
                 m_state                     = SimEngineState::LineSearch;
@@ -451,7 +445,7 @@ void SimEngine::advance_AL()
                 remaining_weight = details::al_update_remaining_weight(
                     remaining_weight, alpha, completed_outer_steps, k_min);
 
-                bool converged = convergence_check(newton_iter);
+                bool converged = convergence_check();
                 bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
 
                 if(terminated)

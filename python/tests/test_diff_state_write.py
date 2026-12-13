@@ -66,24 +66,25 @@ def test_state_writes_invalidate_old_outputs_but_reads_do_not(tmp_path, body, fi
 
 
 @pytest.mark.parametrize("graph_mode", [0, 1, 2])
-def test_mid_trajectory_velocity_jump_rejects_an_incorrect_adjoint(tmp_path, graph_mode):
+@pytest.mark.parametrize("write_frame", [0, 1])
+def test_velocity_jump_rejects_an_incorrect_adjoint(tmp_path, graph_mode, write_frame):
     engine, world, parameter, module = recovery_world(tmp_path, graph_mode)
     world.features().find(EnableGradFeature).with_grad()
     feature = world.features().find(FiniteElementStateAccessorFeature)
     for frame in (1, 2, 3):
+        if world.frame() == write_frame:
+            state = feature.create_geometry()
+            state.vertices().create(builtin.velocity, np.array([0.0, 2.0, 0.0]))
+            feature.copy_from(state)
         world.advance()
         assert world.is_valid() and engine.frame_stats()["converged"]
         selected = torch.tensor([1] if frame == 3 else [], dtype=torch.int32)
         module._adjoint_method.select_dofs(frame, BufferUtils.tensor2bufferview(selected))
-        if frame == 1:
-            state = feature.create_geometry()
-            state.vertices().create(builtin.velocity, np.array([0.0, 2.0, 0.0]))
-            feature.copy_from(state)
     output = torch.empty(1, dtype=torch.float64)
     module._adjoint_method.receive_dofs(BufferUtils.tensor2bufferview(output))
-    assert output.item() == pytest.approx(0.02 * 0.4 + 0.04 * 2.0, abs=1e-11)
-    # The untracked overwrite has derivative zero. Treating it as ordinary
-    # velocity propagation previously returned 0.06 instead of the true 0.02.
+    expected = 0.02 * (write_frame * 0.4 + (3 - write_frame) * 2.0)
+    assert output.item() == pytest.approx(expected, abs=1e-11)
+    # Only the time before the overwrite depends on the initial velocity.
     with pytest.raises(UIPCException, match="external state write"):
         selected_gradient(module)
     module().sum().backward()

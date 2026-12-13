@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 
 from uipc import Engine, Scene, World, builtin, view
-from uipc.constitution import AffineBodyConstitution, Particle
-from uipc.geometry import ground, label_surface, pointcloud, tetmesh
+from uipc.constitution import AffineBodyConstitution, HookeanSpring, Particle
+from uipc.geometry import ground, label_surface, linemesh, pointcloud, tetmesh
 
 pytestmark = pytest.mark.cuda
 
@@ -82,6 +82,119 @@ def test_strict_limit_reaches_engine_status(tmp_path, pipeline):
     assert engine.status().has_error()
     assert not world.is_valid()
     assert not engine.frame_stats()["completed"]
+
+
+def stiff_spring_scene(pipeline, trials, *, strict=False):
+    """The first full step moves 2 cm transversely and increases the energy."""
+    cfg = Scene.default_config()
+    cfg["dt"] = 0.01
+    cfg["gravity"] = [[0.0], [0.0], [0.0]]
+    cfg["contact"]["constitution"] = pipeline
+    cfg["newton"]["semi_implicit"].update(enable=int(pipeline == "ipc"), K_min=0)
+    cfg["line_search"]["max_iter"] = trials
+    cfg["extras"]["strict_mode"]["enable"] = int(strict)
+    scene = Scene(cfg)
+    scene.contact_tabular().default_model(0.3, 1e8)
+    mesh = linemesh(np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0]]),
+                    np.array([[0, 1]], dtype=np.int32))
+    label_surface(mesh)
+    HookeanSpring().apply_to(mesh, 4e7, 1000.0, 0.001)
+    view(mesh.vertices().find(builtin.is_fixed))[0] = 1
+    view(mesh.vertices().find(builtin.velocity))[1, 1, 0] = 2.0
+    slot, _ = scene.objects().create("spring").geometries().create(mesh)
+    return scene, slot
+
+
+def advance_stiff_spring(path, pipeline, trials, *, strict=False):
+    scene, slot = stiff_spring_scene(pipeline, trials, strict=strict)
+    engine = Engine("cuda", str(path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    world.advance()
+    if strict:
+        assert engine.status().has_error() and not world.is_valid()
+        return engine.frame_stats(), None
+    world.retrieve()
+    assert world.is_valid()
+    return engine.frame_stats(), slot.geometry().positions().view()[1, :, 0].copy()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_ipc_rejected_trial_never_reduces_semi_implicit_weight(tmp_path, strict):
+    stats, endpoint = advance_stiff_spring(tmp_path, "ipc", 1, strict=strict)
+    assert stats["hit_line_search_limit"] and not stats["hit_newton_limit"]
+    assert stats["line_search_trials"] == 1
+    assert stats["last_line_search_alpha"] == 0.0
+    assert not stats["converged"]
+    assert stats["completed"] == (not strict)
+    if not strict:
+        np.testing.assert_allclose(endpoint, [0.1, 0.0, 0.0], atol=1e-12)
+
+
+def test_ipc_rollback_invalidates_the_adjoint_trajectory(tmp_path):
+    torch = pytest.importorskip("torch")
+    from uipc import Exception as UIPCException
+    from uipc.torch import DiffSimModule, DiffSimParameter
+
+    scene, slot = stiff_spring_scene("ipc", 1)
+    parameter = DiffSimParameter(scene, 1)
+    with torch.no_grad():
+        parameter.U().fill_(2.0)
+    parameter.sync()
+    velocity = slot.geometry().vertices().create("diff/velocity", np.full(3, -1, np.int32))
+    view(velocity)[1, 1, 0] = 0
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    offset = int(slot.geometry().meta().find(builtin.dof_offset).view().item())
+    module = DiffSimModule(world, 1, parameter,
+                           lambda _: torch.tensor([offset + 4], dtype=torch.int32))
+    output = module()
+    stats = engine.frame_stats()
+    assert stats["completed"] and stats["hit_line_search_limit"]
+    assert not stats["converged"]
+    assert output.item() == pytest.approx(0.0, abs=1e-12)
+    with pytest.raises(UIPCException, match="converged recorded trajectory"):
+        output.sum().backward()
+
+
+@pytest.mark.parametrize("pipeline", ["ipc", "al-ipc"])
+def test_first_newton_step_uses_current_displacement(tmp_path, pipeline):
+    # A stale zero displacement lets AL-IPC immediately accept the full step.
+    stats, endpoint = advance_stiff_spring(tmp_path, pipeline, 2)
+    assert stats["converged"] and not stats["hit_line_search_limit"]
+    assert stats["line_search_trials"] > stats["newton_iterations"] >= 2
+    assert 0.0 < endpoint[1] < 0.02
+
+
+@pytest.mark.parametrize("center", [0.0, 524288.03125, -524288.03125])
+def test_swept_particle_boxes_preserve_thickness_under_translation(tmp_path, center):
+    # At this offset one FP32 ulp (0.0625) exceeds the diameter and d_hat.
+    cfg = Scene.default_config()
+    cfg["gravity"] = [[0.0], [0.0], [0.0]]
+    cfg["dt"] = 0.01
+    cfg["contact"]["d_hat"] = 0.01
+    scene = Scene(cfg)
+    scene.contact_tabular().default_model(0.3, 1e8)
+    slots = []
+    for sign in (-1, 1):
+        mesh = pointcloud(np.array([[center + sign * 0.015, 0.0, 0.0]]))
+        label_surface(mesh)
+        Particle().apply_to(mesh, 1000.0, 0.005)
+        view(mesh.vertices().find(builtin.velocity))[0, 0, 0] = -sign * 1.25
+        slot, _ = scene.objects().create(str(sign)).geometries().create(mesh)
+        slots.append(slot)
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    world.advance()
+    world.retrieve()
+    assert world.is_valid() and engine.frame_stats()["converged"]
+    left, right = [s.geometry().positions().view()[0, 0, 0] for s in slots]
+    assert 0.01 < right - left < 0.03
 
 
 def test_al_sliding_restart_restores_lagged_friction(tmp_path):

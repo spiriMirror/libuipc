@@ -91,7 +91,8 @@ void NewtonToleranceManager::check(ResultInfo& info)
     auto checkers      = m_impl.tolerance_checkers.view();
     bool all_converged = true;
 
-    m_impl.report_buffer.clear();  // Clear the report buffer for this frame
+    const bool report = logger::get_level() <= Logger::Level::info;
+    m_impl.report_buffer.clear();
     for(auto& checker : checkers)
     {
         CheckResultInfo this_info;
@@ -100,13 +101,12 @@ void NewtonToleranceManager::check(ResultInfo& info)
         this_info.m_launched    = launched;
 
         checker->check(this_info);
-        std::string report = checker->report();
-
-        fmt::format_to(std::back_inserter(m_impl.report_buffer),
-                       "\n    [{}] <{}> {}",
-                       this_info.m_converged ? "*" : "x",
-                       checker->name(),
-                       report);
+        if(report)
+            fmt::format_to(std::back_inserter(m_impl.report_buffer),
+                           "\n    [{}] <{}> {}",
+                           this_info.m_converged ? "*" : "x",
+                           checker->name(),
+                           checker->report());
 
         // Output:
         if(!this_info.m_converged)
@@ -116,14 +116,15 @@ void NewtonToleranceManager::check(ResultInfo& info)
         }
     }
 
-    logger::info(
-        R"(>> Newton Tolerance Checker
+    if(report)
+        logger::info(
+            R"(>> Newton Tolerance Checker
 ============================= [{}] Frame {} Newton Iteration {} ============================{}
 --------------------------------------------------------------------------------------------)",
-        all_converged ? "*" : "x",
-        info.m_frame,
-        info.m_newton_iter,
-        m_impl.report_buffer);
+            all_converged ? "*" : "x",
+            info.m_frame,
+            info.m_newton_iter,
+            m_impl.report_buffer);
 
     info.m_converged = all_converged;
 }

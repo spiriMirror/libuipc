@@ -41,6 +41,19 @@ Numeric attribute slots expose a read-only NumPy array through `slot.view()`.
 Use `uipc.view(slot)` for writes so shared current/rest attributes detach before
 modification. Fields on `UIDRegister.find(uid)` results are read-only.
 Collection facades and string spans retain their originating Python owners.
+Python surface caches track writes through retained NumPy views, including
+the last write before the array is released. Multiple live writable arrays
+for a surface slot share one comparison buffer. Temporary writes and
+read-only views need no persistent comparison storage. Reacquire array views
+after resizing a collection or replacing its storage.
+
+Animation callbacks receive a separate `Animation.UpdateInfo` for each call.
+It retains the object and geometry slot handles and captures the frame,
+time step and hint. The geometry data remains live. Python holds callbacks
+in the animator's garbage-collectable registry, and a world keeps its
+attached Python scene alive. Erasing an animation or removing its object
+releases the registry entry.
+
 The mesh doctor checks primary FEM material compatibility on a mesh copy;
 the mesh-doctor CLI opens its viewer only with `--gui`.
 

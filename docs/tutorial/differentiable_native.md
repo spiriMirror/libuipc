@@ -122,8 +122,11 @@ Repeated backward calls on the same complete trajectory may use different
 seeds. Both the forward convergence test and the adjoint residual test must
 pass for a supported gradient.
 
-To differentiate after loading a nonzero checkpoint or skipping a recording
-frame, recover frame zero and record all frames again. Checkpoints contain
+To differentiate after recovery, a state write or a skipped recording
+frame, recover frame zero, call `UpdateParameterFeature.update(P)` if the
+scene has physical parameters, and record every frame again. Even a state
+write before the first advance can overwrite a bound initial velocity or
+position. Checkpoints contain
 live simulation state, while reverse traversal uses the full recorded
 trajectory. For forward-only observations after recovery, advance once and
 resume selecting at the frame following the checkpoint. Received output then

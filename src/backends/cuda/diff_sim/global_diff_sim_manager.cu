@@ -176,6 +176,7 @@ void GlobalDiffSimManager::Impl::apply_current_parameters()
     // Update existing geometry, preserving the resolved contact thresholds.
     global_vertex_manager->m_impl.update_attributes(
         std::max<SizeT>(1, sim_engine->frame()));
+    global_adjoint_method_replayer->parameters_applied();
 }
 
 void GlobalDiffSimManager::Impl::assemble(SizeT frame)

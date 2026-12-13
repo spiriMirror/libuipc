@@ -44,6 +44,10 @@ that World; create a new Engine/World/Scene chain after fixing the input.
 | animator | at most one animation record per object ID | captures that object's current/rest slots during backend initialization |
 | DiffSim | parameter collection and feature state | non-const `scene.diff_sim()` enables `diff_sim/enable` as a side effect |
 
+Sanity checks associate geometry IDs with the live objects in the scene.
+Deleting an object leaves gaps in the ID sequence, so the live count cannot
+be used as the upper bound on object IDs.
+
 ## Geometry and Attribute Layers
 
 The principal concrete geometry is `SimplicialComplex`:
@@ -102,14 +106,22 @@ treat it as an interface/template backend rather than a CPU solver.
 
 ## Animator Contract
 
-`Animator::insert(object, callback, substep)` accepts one animation per object;
-`substep` must be positive and defaults to 1. During backend initialization, the
+`Animator::insert(object, callback)` accepts one animation per live object
+owned by the scene. Set the positive substep count with `Animator::substep(n)`.
+It defaults to 1. During backend initialization, the
 animator records the current/rest slots belonging to the object. The callback sees:
 
 - Scene `dt` and current frame;
 - the Object handle;
 - current and rest geometry slot arrays;
 - a hint object (currently only `fixed_vertices_changing`).
+
+The native callback borrows its update information for the duration of the
+call. Python retains a separate snapshot of the scalar values and handles for
+each call. The scene references its world weakly, so an animator visitor can
+report frame zero before attachment or after the world has gone away.
+During a callback, defer registration, removal, deletion of animated
+objects, and scene commits until the visitor finishes its current update.
 
 Animation normally drives a constraint target rather than overwriting physics
 state:
@@ -163,6 +175,14 @@ These three concepts are related but not interchangeable:
 | `SceneSnapshot(scene)` | deep in-memory baseline for change detection | config, current/rest geometry, objects, contact/subscene data, allocator state, and attribute row counts | refuses pending geometry; it is consumed through `SceneSnapshotCommit` rather than exposed as a general inspection API |
 | `SceneIO::save/load`, `to_json/from_json` | full Scene persistence | full serializers for Scene components | use for durable files and topology-changing transfers; still add a round-trip test for every schema extension |
 | `SceneIO::commit/update`, `commit_to_json/update_from_json` | incremental changes relative to a snapshot | config, objects, current/rest geometry commits, removals, exact IDs, allocator state, and contact/subscene tables | lossless relative to a compatible full baseline; commits are not standalone Scene files |
+
+Full snapshots preserve the flat physical parameter vector in the optional
+`diff_parameters` field alongside geometry `diff/` indices. Restoring this
+vector preserves shared indices and unbound entries without enabling
+differentiation implicitly. A commit carries the entire vector when it
+changes, including an empty array when clearing it. Its absence leaves the
+receiver's values intact. Older full files with selected indices but no
+vector require re-supplying the original values before `World.init`.
 
 The lifecycle hardening on `refactor-main` fixed the previously verified
 incremental-path defects:

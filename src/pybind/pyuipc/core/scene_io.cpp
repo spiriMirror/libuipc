@@ -1,4 +1,5 @@
 #include <pyuipc/core/scene_io.h>
+#include <pyuipc/geometry/attribute_slot.h>
 #include <pyuipc/as_numpy.h>
 #include <uipc/io/scene_io.h>
 #include <uipc/core/scene_snapshot.h>
@@ -123,9 +124,14 @@ Returns:
 Args:
     scene: Scene to track.
     dim: Target simplex dimension (-1, 0, 1, or 2).)");
-    class_SceneSurfaceCache.def("update",
-                                &SceneSurfaceCache::update,
-                                R"(Synchronize cached surface positions and topology with the scene.
+    class_SceneSurfaceCache.def(
+        "update",
+        [](SceneSurfaceCache& self)
+        {
+            pyuipc::geometry::sync_surface_views();
+            return self.update();
+        },
+        R"(Synchronize cached surface positions and topology with the scene.
 Returns:
     UpdateStatus: Whether nothing changed, only positions changed, or topology was rebuilt.)");
     class_SceneSurfaceCache.def("invalidate",

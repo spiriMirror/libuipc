@@ -98,15 +98,12 @@ namespace
         Float d_hat_expansion = point_dcd_expansion(d_hats(vI));
 
         const auto& pos   = Ps(vI);
-        Vector3     pos_t = pos + dxs(vI) * alpha;
+        Vector3     pos_t = step_position(pos, alpha, dxs(vI));
 
         AABB aabb;
         aabb.extend(pos.cast<float>()).extend(pos_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
         bids(i)  = v2bs(vI);
         cids(i)  = contact_ids(vI);
@@ -135,15 +132,12 @@ namespace
         Float d_hat_expansion = point_dcd_expansion(d_hats(vI));
 
         const auto& pos   = Ps(vI);
-        Vector3     pos_t = pos + dxs(vI) * alpha;
+        Vector3     pos_t = step_position(pos, alpha, dxs(vI));
 
         AABB aabb;
         aabb.extend(pos.cast<float>()).extend(pos_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
         bids(i)  = v2bs(vI);
         cids(i)  = contact_ids(vI);
@@ -173,8 +167,8 @@ namespace
 
         const auto& pos0   = Ps(eI[0]);
         const auto& pos1   = Ps(eI[1]);
-        Vector3     pos0_t = pos0 + dxs(eI[0]) * alpha;
-        Vector3     pos1_t = pos1 + dxs(eI[1]) * alpha;
+        Vector3     pos0_t = step_position(pos0, alpha, dxs(eI[0]));
+        Vector3     pos1_t = step_position(pos1, alpha, dxs(eI[1]));
 
         AABB aabb;
 
@@ -183,10 +177,7 @@ namespace
             .extend(pos0_t.cast<float>())
             .extend(pos1_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
         bids(i)  = v2bs(eI[0]);
         cids(i)  = contact_ids(eI[0]);
@@ -219,9 +210,9 @@ namespace
         const auto& pos0   = Ps(fI[0]);
         const auto& pos1   = Ps(fI[1]);
         const auto& pos2   = Ps(fI[2]);
-        Vector3     pos0_t = pos0 + dxs(fI[0]) * alpha;
-        Vector3     pos1_t = pos1 + dxs(fI[1]) * alpha;
-        Vector3     pos2_t = pos2 + dxs(fI[2]) * alpha;
+        Vector3     pos0_t = step_position(pos0, alpha, dxs(fI[0]));
+        Vector3     pos1_t = step_position(pos1, alpha, dxs(fI[1]));
+        Vector3     pos2_t = step_position(pos2, alpha, dxs(fI[2]));
 
         AABB aabb;
 
@@ -232,10 +223,7 @@ namespace
             .extend(pos1_t.cast<float>())
             .extend(pos2_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
         bids(i)  = v2bs(fI[0]);
         cids(i)  = contact_ids(fI[0]);
@@ -284,8 +272,8 @@ namespace
         if(i >= p.vertices)
             return;
         const auto&   pos   = p.positions[i];
-        Vector3       pos_t = pos + p.displacements[i] * p.alpha;
         const Vector3 d     = step_displacement(p.alpha, p.displacements[i]);
+        const Vector3 pos_t = pos + d;
         p.f32_positions[i]  = make_float4(static_cast<float>(pos.x()),
                                          static_cast<float>(pos.y()),
                                          static_cast<float>(pos.z()),
@@ -307,7 +295,7 @@ namespace
     }
 
     // Then per primitive, one block range per family: each thread builds its
-    // box as detect_k1-k4 build it (the same FP64 expansion, the same order of
+    // box as detect_k1-k4 build it (the same outward rounding and order of
     // extends), writes it with its bid and cid, copies them to the box's slot
     // of the gathered cover lists (cover_gather_kernel) and checks the box
     // against its grown copy (contained_kernel).
@@ -367,10 +355,7 @@ namespace
             v0 = fI[0];
         }
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         const IndexT bid = p.v2bs[v0];
         const IndexT cid = p.contact_ids[v0];
         F.aabbs[i]       = aabb;

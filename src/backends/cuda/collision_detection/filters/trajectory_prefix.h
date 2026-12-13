@@ -20,9 +20,29 @@
 #include <type_define.h>
 #include <collision_detection/aabb.h>
 #include <cuda_runtime.h>
+#include <cfloat>
 
 namespace uipc::backend::cuda
 {
+// The separate and fused box builders both start with nearest-rounded FP32
+// endpoints. Cover their conversion error (half an ulp, also at zero) before
+// adding the physical extent. Directed rounding keeps a small positive radius
+// from vanishing when the scene is far from the origin.
+__device__ inline void expand_trajectory_box(AABB& box, Float d_hat, Float thickness)
+{
+    const float radius = __double2float_ru(__dadd_ru(d_hat, thickness));
+#pragma unroll
+    for(int axis = 0; axis < 3; ++axis)
+    {
+        const float lo    = box.min()[axis];
+        const float hi    = box.max()[axis];
+        const float scale = fmaxf(FLT_MIN, fmaxf(fabsf(lo), fabsf(hi)));
+        const float pad   = __fmaf_ru(0x1p-24f, scale, radius);
+        box.min()[axis]   = __fsub_rd(lo, pad);
+        box.max()[axis]   = __fadd_ru(hi, pad);
+    }
+}
+
 // The prefix of a trajectory detect in two launches: per vertex the FP32
 // inputs of the leaf tests and the swept boxes' FP32 end points, then per
 // primitive (one block range per family) the swept box with its bid and cid,

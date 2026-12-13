@@ -25,6 +25,7 @@
 
 #include <newton_tolerance/newton_tolerance_checker.h>
 #include <global_geometry/global_vertex_manager.h>
+#include <sim_engine.h>
 #include <uipc/geometry/attribute_slot.h>
 
 namespace uipc::backend::cuda
@@ -67,6 +68,10 @@ class MaxTranslationChecker : public NewtonToleranceChecker
 
     void do_launch_check(LaunchCheckInfo& info) override
     {
+        // After the first iteration IPC already reads and caches this maximum
+        // to decide whether it can reuse the swept collision candidates.
+        if(engine().newton_iter() != 0)
+            return;
         launched_res.resize_discard(1);
         vertex_manager->launch_axis_max_displacement(
             cuda_tool::VarView<Float>{launched_res.device_data()}, info.stream());
@@ -81,9 +86,10 @@ class MaxTranslationChecker : public NewtonToleranceChecker
         if(velocity_tol_relative > 0.0)
             vel_tol = velocity_tol_relative * vertex_manager->scene_diagonal();
         abs_tol          = vel_tol * dt_attr->view()[0];
-        res              = info.launched() ? launched_res[0] :
-                                             vertex_manager->compute_axis_max_displacement();
         auto newton_iter = info.newton_iter();
+        res              = info.launched() && newton_iter == 0 ?
+                               launched_res[0] :
+                               vertex_manager->compute_axis_max_displacement();
         if(newton_iter == 0)
             res0 = res;  // record the initial residual
 

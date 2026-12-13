@@ -41,6 +41,9 @@ class BenchmarkManifestTests(unittest.TestCase):
                 "rigid-wrecking-balls",
                 "stiff-gipc-case2",
                 "mas-bunny",
+                "abd-fem-cube-stack",
+                "pinned-cloth",
+                "twisting-bar",
                 "cube-wall-cloth",
             },
         )

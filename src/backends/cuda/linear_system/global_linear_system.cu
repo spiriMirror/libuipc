@@ -442,10 +442,6 @@ void GlobalLinearSystem::solve(bool defer_retrieve)
     if(m_impl.empty_system) [[unlikely]]
         return;
 
-    logger::info("GlobalLinearSystem has {} DoFs, Unique Triplet Count: {}",
-                 m_impl.b.size(),
-                 m_impl.bcoo_A.triplet_count());
-
     if(m_impl.need_debug_dump) [[unlikely]]
         _dump_A_b();
 

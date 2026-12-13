@@ -20,6 +20,8 @@ void Animation::init()
 {
     auto scene   = backend::SceneVisitor(*m_scene);
     auto geo_ids = m_object->geometries().ids();
+    m_temp_geo_slots.clear();
+    m_temp_rest_geo_slots.clear();
     for(auto id : geo_ids)
     {
         auto slot = scene.find_geometry(id);
@@ -59,10 +61,8 @@ span<S<geometry::GeometrySlot>> Animation::UpdateInfo::rest_geo_slots() const no
 
 SizeT Animation::UpdateInfo::frame() const noexcept
 {
-    //auto s_world = m_animation->m_scene->world().lock();
-    //UIPC_ASSERT_THROW(s_world, "World is expired, did you throw the `World`?");
-    //return s_world->frame();
-    return m_animation->m_scene->world()->frame();
+    const auto world = m_animation->m_scene->world();
+    return world ? world->frame() : 0;
 }
 
 auto Animation::UpdateInfo::hint() noexcept -> UpdateHint&

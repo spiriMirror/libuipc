@@ -50,6 +50,9 @@ python scripts/run_benchmark.py run rigid-wrecking-balls --quick
 python scripts/run_benchmark.py run stiff-gipc-case2 --quick
 python scripts/run_benchmark.py run stiff-gipc-case2 --frames 250
 python scripts/run_benchmark.py run mas-bunny --frames 100
+python scripts/run_benchmark.py run abd-fem-cube-stack --frames 100
+python scripts/run_benchmark.py run pinned-cloth --frames 100
+python scripts/run_benchmark.py run twisting-bar --frames 100
 python scripts/run_benchmark.py run cube-wall-cloth --frames 100
 ```
 
@@ -58,11 +61,14 @@ simulation requires a CUDA device supported by the installed build.
 
 | Tier | Workload | Scope | Default frames |
 |---|---|---|---:|
-| Small | `anisotropic-cloth-small` (95) | Three procedural cloth sheets, 243 vertices / 384 triangles, no contact | 30 |
+| Small | `anisotropic-cloth-small` (53) | Three procedural cloth sheets, 243 vertices / 384 triangles, no contact | 30 |
 | Standard | `rigid-wrecking-balls` (6) | Affine-body contact | 120 |
-| Standard | `mas-bunny` (89) | One stiff FEM bunny with MAS and ground contact | 100 |
-| Stress | `stiff-gipc-case2` (88) | Two FEM bunnies and high-resolution cloth | 250 |
-| Stress | `cube-wall-cloth` (93) | 1920 affine bodies and high-resolution cloth | 100 |
+| Standard | `mas-bunny` (47) | One stiff FEM bunny with MAS and ground contact | 100 |
+| Standard | `abd-fem-cube-stack` (48) | Alternating affine and FEM cubes in a 4 by 4 stack with eight layers | 100 |
+| Standard | `pinned-cloth` (49) | High-resolution cloth suspended from two fixed corners | 100 |
+| Standard | `twisting-bar` (50) | FEM bar driven by rotating soft constraints with MAS | 100 |
+| Stress | `stiff-gipc-case2` (46) | Two FEM bunnies and high-resolution cloth | 250 |
+| Stress | `cube-wall-cloth` (51) | 1920 affine bodies and high-resolution cloth | 100 |
 
 Tiers describe workloads, not hardware eligibility or speed targets. Start with
 the small workload; run larger scenes when relevant and within local resources.

@@ -50,9 +50,29 @@ __host__ __device__ void E(T&                            R,
     using std::log;
     const Eigen::Matrix<T, 3, 1> e1(X(3) - X(0), X(4) - X(1), X(5) - X(2));
     const Eigen::Matrix<T, 3, 1> e2(X(6) - X(0), X(7) - X(1), X(8) - X(2));
-    const T                      a00  = e1.dot(e1);
-    const T                      a01  = e1.dot(e2);
-    const T                      a11  = e2.dot(e2);
+    const T                      a00 = e1.dot(e1);
+    const T                      a01 = e1.dot(e2);
+    const T                      a11 = e2.dot(e2);
+    // At small strain the energy is quadratic. Subtracting 2 from
+    // tr(IB A) - log(det(IB A)) can erase it entirely during line search.
+    // With D = IB A - I, det(I + D) = 1 + tr(D) + det(D).
+    const T d00 = IB(0, 0) * a00 + IB(0, 1) * a01 - T(1);
+    const T d11 = IB(1, 0) * a01 + IB(1, 1) * a11 - T(1);
+    const T d01 = IB(0, 0) * a01 + IB(0, 1) * a11;
+    const T d10 = IB(1, 0) * a00 + IB(1, 1) * a01;
+    if(std::abs(d00) + std::abs(d11) + std::abs(d01) + std::abs(d10) < T(0.25))
+    {
+        const T detD = d00 * d11 - d01 * d10;
+        const T x    = d00 + d11 + detD;
+        const T l    = std::log1p(x);
+        // x - log1p(x) through fourth order for very small x.
+        const T remainder = std::abs(x) < T(1e-4) ?
+                                x * x * (T(0.5) + x * (-T(1) / T(3) + x * T(0.25))) :
+                                x - l;
+        R = T(0.125) * lambda * l * l + T(0.5) * mu * (remainder - detD);
+        return;
+    }
+
     const Eigen::Matrix<T, 3, 1> n    = e1.cross(e2);
     const T                      detA = n.dot(n);
     const T detIB  = IB(0, 0) * IB(1, 1) - IB(0, 1) * IB(1, 0);

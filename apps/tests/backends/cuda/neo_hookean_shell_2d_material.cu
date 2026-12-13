@@ -7,6 +7,22 @@
 using namespace uipc;
 using namespace uipc::backend::cuda;
 
+TEST_CASE("Neo-Hookean shell preserves quadratic energy at small strain", "[cuda][shell]")
+{
+    constexpr Float lambda = 2.0;
+    constexpr Float mu     = 3.0;
+    const Matrix2x2 IB     = Matrix2x2::Identity();
+    for(Float strain : {-1e-9, 1e-9})
+    {
+        Vector9 X;
+        X << 0, 0, 0, 1 + strain, 0, 0, 0, 1, 0;
+        Float energy = 0;
+        sym::neo_hookean_shell_2d::E(energy, lambda, mu, X, IB);
+        const Float quadratic = (0.5 * lambda + mu) * strain * strain;
+        CHECK(std::abs(energy - quadratic) < 1e-6 * quadratic);
+    }
+}
+
 namespace
 {
 Vector9 translate_triangle(const Vector9& X, const Vector3& shift)

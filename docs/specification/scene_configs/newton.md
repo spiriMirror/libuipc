@@ -12,12 +12,22 @@ safe-path termination tolerance described below.
 ## One frame, from outside to inside
 
 For each `world.advance()`, the CUDA backend performs a nonlinear solve. A
-Newton iteration assembles the global system, solves it with PCG, limits the
-step for contact, performs backtracking line search, and then asks every active
-tolerance checker whether it converged.
+Newton iteration assembles the global system, solves it with PCG, and
+collects the resulting displacement. Both pipelines use this iteration's
+displacement for the tolerance check.
 
-The line search accepts the first trial whose total energy does not exceed the
-energy at the start of the step, halving the step after each rejected trial.
+IPC limits the step for contact, then halves it until the trial energy is
+at most `E0 + 1e-12 * abs(E0)`, where `E0` is the starting energy. This
+relative allowance covers roundoff near equilibrium and vanishes when
+the starting energy is zero. When the ordinary tolerance checks already
+pass, IPC accepts the first contact-limited step even if rounding masks a
+small energy decrease. Exhausting the trial budget restores the start of
+the Newton iteration, including its active contacts and contact energies.
+The frame reports `hit_line_search_limit = true`, `converged = false` and
+`last_line_search_alpha = 0`. Strict mode reports an engine error after
+the rollback. The rejected step never contributes to the semi-implicit
+weight.
+
 With `line_search/cubic_refinement = 1` (default `0`), a step accepted after
 at least one rejection is refined once: the solver evaluates the minimizer of
 the cubic that interpolates the start energy, the energy slope `g.dx` along

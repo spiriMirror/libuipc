@@ -18,8 +18,7 @@ namespace detail
     using namespace uipc::geometry;
 
     static void collect_geometry_with_surf(span<S<GeometrySlot>> geos,
-                                           vector<const SimplicialComplex*>& simplicial_complex_has_surf,
-                                           vector<IndexT>& surf_geo_ids)
+                                           vector<const SimplicialComplex*>& simplicial_complex_has_surf)
     {
         using namespace uipc::geometry;
         // 1) find all simplicial complex with surface
@@ -40,14 +39,12 @@ namespace detail
                         if(simplicial_complex->vertices().find<IndexT>(builtin::is_surf))
                         {
                             simplicial_complex_has_surf.push_back(simplicial_complex);
-                            surf_geo_ids.push_back(geo->id());
                         }
                         break;
                     case 1:
                         if(simplicial_complex->edges().find<IndexT>(builtin::is_surf))
                         {
                             simplicial_complex_has_surf.push_back(simplicial_complex);
-                            surf_geo_ids.push_back(geo->id());
                         }
                         break;
                     case 2:
@@ -55,7 +52,6 @@ namespace detail
                         if(simplicial_complex->triangles().find<IndexT>(builtin::is_surf))
                         {
                             simplicial_complex_has_surf.push_back(simplicial_complex);
-                            surf_geo_ids.push_back(geo->id());
                         }
                         break;
                     default:
@@ -458,12 +454,16 @@ class Context::Impl
 
     void prepare()
     {
-        build_geo_id_to_object_id();
-
         auto scene_visitor = backend::SceneVisitor{*m_scene};
 
-        detail::create_basic_sanity_check_attributes(scene_visitor.geometries(),
-                                                     m_geo_id_to_object_id);
+        // Object IDs are stable across deletions and need not be contiguous.
+        auto                          geos = scene_visitor.geometries();
+        unordered_map<IndexT, IndexT> owners;
+        owners.reserve(geos.size());
+        for(const auto& [id, object] : m_scene->live_objects())
+            for(auto geo_id : object->geometries().ids())
+                owners.emplace(geo_id, id);
+        detail::create_basic_sanity_check_attributes(geos, owners);
 
         auto enable_contact = scene_visitor.config().find<IndexT>("contact/enable");
         if(enable_contact->view()[0])
@@ -478,26 +478,6 @@ class Context::Impl
         detail::destory_sanity_check_attributes(scene_visitor);
     }
 
-    void build_geo_id_to_object_id() const noexcept
-    {
-        auto N = m_scene->objects().size();
-
-        auto& map = m_geo_id_to_object_id;
-
-        for(IndexT objI = 0; objI < N; ++objI)
-        {
-            auto obj = m_scene->objects().find(objI);
-            if(obj)
-            {
-                auto geo_ids = obj->geometries().ids();
-                for(auto geo_id : geo_ids)
-                {
-                    map[geo_id] = objI;
-                }
-            }
-        }
-    }
-
     const geometry::SimplicialComplex& scene_simplicial_surface() const noexcept
     {
         if(m_scene_simplicial_surface)
@@ -505,14 +485,10 @@ class Context::Impl
 
         auto scene_visitor = backend::SceneVisitor{*m_scene};
 
-        m_scene_simplicial_surface = uipc::make_unique<geometry::SimplicialComplex>();
-
         vector<const geometry::SimplicialComplex*> simplicial_complex_has_surf;
-        vector<IndexT>                             surf_geo_ids;
 
         detail::collect_geometry_with_surf(scene_visitor.geometries(),
-                                           simplicial_complex_has_surf,
-                                           surf_geo_ids);
+                                           simplicial_complex_has_surf);
 
         m_scene_simplicial_surface = uipc::make_unique<geometry::SimplicialComplex>(
             detail::extract_surface_with_instance_id(simplicial_complex_has_surf));
@@ -553,7 +529,6 @@ class Context::Impl
   private:
     S<core::internal::Scene>               m_scene;
     mutable U<geometry::SimplicialComplex> m_scene_simplicial_surface;
-    mutable unordered_map<IndexT, IndexT>  m_geo_id_to_object_id;
 };
 
 Context::Context(SanityCheckerCollection& c, core::internal::Scene& s) noexcept

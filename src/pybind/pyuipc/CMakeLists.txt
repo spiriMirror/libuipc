@@ -67,6 +67,7 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SOURCES})
 
 uipc_require_python_module(${UIPC_PYTHON_EXECUTABLE_PATH} "pybind11_stubgen")
 uipc_require_python_module(${UIPC_PYTHON_EXECUTABLE_PATH}  "numpy")
+uipc_require_python_module(${UIPC_PYTHON_EXECUTABLE_PATH} "typing_extensions")
 
 # After build pyuipc, call the script to copy the dependent shared libraries to python package.
 add_custom_command(

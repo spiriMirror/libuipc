@@ -133,7 +133,7 @@ PyScene::PyScene(py::module& m)
 {
     // def class
     auto class_Scene = py::class_<Scene, S<Scene>>(
-        m, "Scene", R"(Scene class representing a simulation scene containing objects, geometries, and constitutions.)");
+        m, "Scene", py::dynamic_attr(), R"(Scene class representing a simulation scene containing objects, geometries, and constitutions.)");
     auto class_Objects =
         py::class_<SceneObjects>(class_Scene, "Objects", R"(Collection of objects in the scene.)");
     auto class_Geometries = py::class_<Scene::Geometries>(
@@ -222,8 +222,21 @@ Returns:
 
     class_Scene.def(
         "animator",
-        [](Scene& self) -> Animator& { return self.animator(); },
-        py::return_value_policy::reference_internal,
+        [](S<Scene> self)
+        {
+            // The Python scene owns the callback registry. The animator can
+            // also outlive this wrapper without keeping it in an opaque cycle.
+            auto scene = py::cast(self);
+            if(!py::hasattr(scene, "_animator"))
+            {
+                auto animator = py::cast(S<Animator>{self, &self->animator()});
+                // SceneVisitor::get can wrap the very same native scene.
+                if(!py::hasattr(animator, "_callbacks"))
+                    animator.attr("_callbacks") = py::dict();
+                scene.attr("_animator") = animator;
+            }
+            return scene.attr("_animator").cast<py::object>();
+        },
         R"(Get the animator for the scene.
 Returns:
     Animator: Reference to the scene animator.)");

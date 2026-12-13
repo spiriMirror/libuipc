@@ -2,9 +2,36 @@
 #include <app/asset_dir.h>
 #include <app/require_log.h>
 #include <uipc/uipc.h>
+#include <uipc/constitution/particle.h>
 #include <filesystem>
 #include <fstream>
 
+
+TEST_CASE("Sanity checks preserve geometry owners across object deletion", "[init_surface]")
+{
+    using namespace uipc;
+    using namespace uipc::core;
+    using namespace uipc::geometry;
+
+    Engine engine{"none", AssetDir::output_path(UIPC_RELATIVE_SOURCE_FILE)};
+    World  world{engine};
+    Scene  scene{Scene::default_config()};
+    auto   first  = scene.objects().create("first");
+    auto   floor  = scene.objects().create("floor");
+    auto   middle = scene.objects().create("middle");
+    auto   body   = scene.objects().create("particle");
+    floor->geometries().create(ground(-1.0));
+    vector<Vector3> points{Vector3::Zero()};
+    auto            mesh = pointcloud(points);
+    label_surface(mesh);
+    constitution::Particle{}.apply_to(mesh, 1000.0, 0.001);
+    body->geometries().create(mesh);
+    scene.objects().destroy(first->id());
+    scene.objects().destroy(middle->id());
+
+    REQUIRE_NOTHROW(world.init(scene));
+    REQUIRE(world.is_valid());
+}
 
 void test_half_plane_vertex_distance_check(std::string_view backend,
                                            std::string_view name,

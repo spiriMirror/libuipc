@@ -2,22 +2,16 @@
 #include <uipc/uipc.h>
 #include <uipc/constitution/stable_neo_hookean.h>
 
-// Regression test for issue #520: when the backtracking line search cannot
-// find E(alpha) <= E0 within its budget, the IPC pipeline must not commit the
-// last rejected trial (whose energy is above E0) as the frame's state — the
-// invariant advance_al.cu already enforces.
+// Regression for issue #520. An exhausted IPC line search must restore the
+// last accepted Newton state before the engine updates velocities.
 //
 // A 12-tet column is dropped 21.2 m onto the implicit ground with
-// line_search/max_iter = 1. The impact frame (208: the analytic free-fall
-// contact time sqrt(2h/g)/dt) and every frame after it exhaust the budget
-// deterministically. An exhausted frame must keep its last accepted state and
-// make no progress, so the retrieved positions freeze bit-exactly at the
-// impact boundary. Before the fix every exhausted frame committed its
-// rejected trial instead, and the state kept changing frame after frame.
+// line_search/max_iter = 1. Impact occurs around frame 208. If earlier
+// Newton iterations in a frame succeeded, those steps must be retained.
+// When the first iteration fails, the previous frame gives an exact
+// reference for the restored positions.
 //
-// strict_mode stays off on purpose: a strict abort invalidates the world and
-// World::retrieve() is gated on validity, so the committed state is only
-// observable through the frames the engine still commits on the warn path.
+// Keep strict mode off so World::retrieve() can inspect the committed state.
 TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
 {
     using namespace uipc;
@@ -55,13 +49,20 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
         // two stacked unit cubes, six tets per cube sharing the main
         // diagonal (same construction as the minimal reproducer for #520)
         auto vid = [](int i, int j, int k) { return (i * 3 + j) * 2 + k; };
-        static const Vector3  corners[8] = {Vector3{0, 0, 0}, Vector3{1, 0, 0},
-                                            Vector3{1, 1, 0}, Vector3{0, 1, 0},
-                                            Vector3{0, 0, 1}, Vector3{1, 0, 1},
-                                            Vector3{1, 1, 1}, Vector3{0, 1, 1}};
-        static const Vector4i tets[6] = {Vector4i{0, 1, 2, 6}, Vector4i{0, 2, 3, 6},
-                                         Vector4i{0, 3, 7, 6}, Vector4i{0, 7, 4, 6},
-                                         Vector4i{0, 4, 5, 6}, Vector4i{0, 5, 1, 6}};
+        static const Vector3  corners[8] = {Vector3{0, 0, 0},
+                                            Vector3{1, 0, 0},
+                                            Vector3{1, 1, 0},
+                                            Vector3{0, 1, 0},
+                                            Vector3{0, 0, 1},
+                                            Vector3{1, 0, 1},
+                                            Vector3{1, 1, 1},
+                                            Vector3{0, 1, 1}};
+        static const Vector4i tets[6]    = {Vector4i{0, 1, 2, 6},
+                                            Vector4i{0, 2, 3, 6},
+                                            Vector4i{0, 3, 7, 6},
+                                            Vector4i{0, 7, 4, 6},
+                                            Vector4i{0, 4, 5, 6},
+                                            Vector4i{0, 5, 1, 6}};
 
         vector<Vector3>  Vs;
         vector<Vector4i> Ts;
@@ -111,50 +112,49 @@ TEST_CASE("94_fem_3d_line_search_exhaustion_restore", "[fem]")
     world.init(scene);
     REQUIRE(world.is_valid());
 
-    // Frames 1..207 are free fall; from the impact frame on, the frozen state
-    // is re-committed every frame. The comparison window starts two frames
-    // past the analytic impact frame.
-    vector<Vector3> frozen;
-    while(world.frame() < 240)
+    vector<Vector3> previous;
+    bool            checked_rollback = false;
+    for(SizeT frame = 1; frame <= 240; ++frame)
     {
+        CAPTURE(frame);
         world.advance();
         REQUIRE(world.is_valid());
         world.retrieve();
+        REQUIRE(world.frame() == frame);
 
         auto* sc = geo_slot->geometry().as<SimplicialComplex>();
         REQUIRE(sc);
         auto pos = sc->positions().view();
+        REQUIRE(pos.size() == 12);
 
-        if(world.frame() == 210)
+        const auto stats = engine.frame_stats();
+        if(stats.at("hit_line_search_limit").get<bool>())
         {
-            frozen.clear();
-            for(auto& p : pos)
-                frozen.push_back(p);
-        }
-        else if(world.frame() > 210)
-        {
-            REQUIRE(pos.size() == frozen.size());
-            for(SizeT i = 0; i < pos.size(); ++i)
+            REQUIRE(stats.at("completed").get<bool>());
+            REQUIRE_FALSE(stats.at("converged").get<bool>());
+            REQUIRE_FALSE(stats.at("hit_newton_limit").get<bool>());
+            REQUIRE(stats.at("last_line_search_alpha").get<Float>() == 0.0);
+
+            if(stats.at("newton_iterations").get<IndexT>() == 1)
             {
-                REQUIRE(std::isfinite(pos[i].x()));
-                REQUIRE(std::isfinite(pos[i].y()));
-                REQUIRE(std::isfinite(pos[i].z()));
-                // an exhausted line search must not move the committed
-                // state: every post-impact frame re-commits the same
-                // positions instead of ratcheting through rejected trials
-                REQUIRE(pos[i].x() == frozen[i].x());
-                REQUIRE(pos[i].y() == frozen[i].y());
-                REQUIRE(pos[i].z() == frozen[i].z());
+                REQUIRE(stats.at("line_search_trials").get<IndexT>() == 1);
+                REQUIRE(previous.size() == pos.size());
+                Float min_y = std::numeric_limits<Float>::max();
+                for(SizeT i = 0; i < pos.size(); ++i)
+                {
+                    REQUIRE(pos[i].allFinite());
+                    REQUIRE(pos[i].x() == previous[i].x());
+                    REQUIRE(pos[i].y() == previous[i].y());
+                    REQUIRE(pos[i].z() == previous[i].z());
+                    min_y = std::min(min_y, pos[i].y());
+                }
+                // Verify that the rollback occurred at the ground.
+                REQUIRE(min_y < -1.15);
+                REQUIRE(min_y > -1.21);
+                checked_rollback = true;
             }
         }
+        previous.assign(pos.begin(), pos.end());
     }
-
-    // the column must have fallen into the ground contact band before it
-    // froze: it started at min_y = 20, the ground plane sits at y = -1.2
-    REQUIRE(frozen.size() == 12);
-    Float min_y = std::numeric_limits<Float>::max();
-    for(auto& p : frozen)
-        min_y = std::min(min_y, p.y());
-    REQUIRE(min_y < -1.15);
-    REQUIRE(min_y > -1.21);
+    REQUIRE(checked_rollback);
 }

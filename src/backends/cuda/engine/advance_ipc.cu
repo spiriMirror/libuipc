@@ -345,36 +345,28 @@ void SimEngine::advance()
     };
 
 
-    auto check_line_search_iter = [&](SizeT line_search_iter_after_loop, Float E0, Float last_E)
+    auto report_line_search_failure = [&](Float rejected_alpha, Float E0, Float last_E)
     {
-        if(line_search_iter_after_loop >= m_line_searcher->max_iter())
-        {
-            m_frame_hit_line_search_limit = true;
-            // alpha was halved once more after the last failed try,
-            // so the last actually tried step length is 2*alpha
-            Float alpha_last = 2.0 * alpha;
-            Float abs_E0     = std::abs(E0);
-            Float rel_E_increase = (last_E - E0) / (abs_E0 > 1e-30 ? abs_E0 : 1e-30);
-            auto detail = fmt::format(
-                "Line Search Exits with Max Iteration: {} (Frame={}, Newton={}, "
-                "alpha_last={}, E0={:.6e}, E_last={:.6e}, rel_E_increase={:.3e}, "
-                "ccd_alpha={}, cfl_alpha={})",
-                m_line_searcher->max_iter(),
-                m_current_frame,
-                m_newton_iter,
-                alpha_last,
-                E0,
-                last_E,
-                rel_E_increase,
-                ccd_alpha,
-                cfl_alpha);
-            logger::warn("{}", detail);
+        m_frame_hit_line_search_limit = true;
+        const Float abs_E0            = std::abs(E0);
+        const Float rel_E_increase = (last_E - E0) / (abs_E0 > 1e-30 ? abs_E0 : 1e-30);
+        auto detail = fmt::format(
+            "Line Search Exits with Max Iteration: {} (Frame={}, Newton={}, "
+            "alpha_last={}, E0={:.6e}, E_last={:.6e}, rel_E_increase={:.3e}, "
+            "ccd_alpha={}, cfl_alpha={}), rejecting the trial step",
+            m_line_searcher->max_iter(),
+            m_current_frame,
+            m_newton_iter,
+            rejected_alpha,
+            E0,
+            last_E,
+            rel_E_increase,
+            ccd_alpha,
+            cfl_alpha);
+        logger::warn("{}", detail);
 
-            if(m_strict_mode->view()[0])
-            {
-                throw SimEngineException("StrictMode: " + detail);
-            }
-        }
+        if(m_strict_mode->view()[0])
+            throw SimEngineException("StrictMode: " + detail);
     };
 
     auto check_newton_iter = [this](IndexT newton_iter_after_loop)
@@ -428,8 +420,6 @@ void SimEngine::advance()
 
             // After the rebuild_scene event, the pending creation or deletion can be solved
             world().scene().solve_pending();
-
-            // Update the diff parms
         }
 
         // Simulation:
@@ -438,8 +428,6 @@ void SimEngine::advance()
 
             // 0. Process External Changes
             m_global_vertex_manager->update_attributes();
-            [[maybe_unused]] AABB bbox =
-                m_global_vertex_manager->compute_vertex_bounding_box();
 
             // 1. Record Friction Candidates at the beginning of the frame
             m_global_vertex_manager->record_prev_positions();
@@ -662,19 +650,18 @@ void SimEngine::advance()
                         m_line_searcher->discard_energy();
 
                     // Line Search Iteration
-                    bool  tol_converged    = tolerance_converged(newton_iter);
-                    SizeT line_search_iter = 0;
-                    Float last_E = 0.0;  // E_0 unless a trial is evaluated
-                    bool  last_E_evaluated = false;
+                    const bool tol_converged = tolerance_converged(newton_iter);
+                    const SizeT max_trials   = m_line_searcher->max_iter();
+                    SizeT       line_search_iter = 0;
+                    Float       last_E           = 0.0;
                     // last rejected trial (alpha, E), for the opt-in refinement
                     Float rejected_alpha = 0.0;
                     Float rejected_E     = 0.0;
-                    for(; line_search_iter < m_line_searcher->max_iter(); ++line_search_iter)
+                    for(; line_search_iter < max_trials; ++line_search_iter)
                     {
                         Timer timer{"Line Search Iteration"};
                         m_line_search_iter = line_search_iter;
                         ++m_frame_line_search_trials;
-                        m_frame_last_line_search_alpha = alpha;
 
                         // Compute Test Energy:
                         //  * Step Forward => x = x_0 + alpha * dx
@@ -682,24 +669,19 @@ void SimEngine::advance()
                         if(!std::exchange(stepped, false))
                             step_to_trial(alpha, true);
 
-                        Float E = m_line_searcher->compute_energy(false);
-                        last_E  = E;
-                        last_E_evaluated = true;
+                        const Float E = m_line_searcher->compute_energy(false);
+                        last_E        = E;
 
-                        // To prevent numerical energy (fake-) increasing caused by tiny dx
+                        // At tolerance, rounding can mask a tiny decrease.
                         if(tol_converged)
                             break;
 
-                        // Check Energy Decrease
-                        // TODO: maybe better condition like Wolfe condition/Armijo condition in the future
-                        bool energy_decrease = (E <= initial_energy());
-
-                        // Check Inversion
-                        // TODO: Inversion check if needed
-                        bool no_inversion = true;
-
-                        bool success = energy_decrease && no_inversion;
-                        if(success)
+                        // Near a stationary point, evaluating and summing the
+                        // terms can hide the decrease even after backtracking.
+                        // Scale the roundoff budget with the objective so small
+                        // scenes cannot accept a large relative energy increase.
+                        const Float reference = initial_energy();
+                        if(E - reference <= 1e-12 * std::abs(reference))
                         {
                             // line_search/cubic_refinement (off by default):
                             // a backtracked step is tried once more at the
@@ -707,7 +689,7 @@ void SimEngine::advance()
                             // g.dx and the rejected and accepted trials; the
                             // lower of the two accepted energies wins.
                             if(m_line_searcher->cubic_refinement() && rejected_alpha > 0.0
-                               && line_search_iter + 2 < m_line_searcher->max_iter())
+                               && line_search_iter + 2 < max_trials)
                             {
                                 Float slope = m_global_linear_system->newton_step_slope();
                                 Float refined_alpha = cubic_line_minimizer(
@@ -731,7 +713,6 @@ void SimEngine::advance()
                                         step_to_trial(alpha, false);
                                         last_E = m_line_searcher->compute_energy(false);
                                     }
-                                    m_frame_last_line_search_alpha = alpha;
                                 }
                             }
                             break;
@@ -746,29 +727,32 @@ void SimEngine::advance()
                     m_frame_linear_solver_iterations +=
                         m_global_linear_system->last_solve_iterations();
 
-                    if(!last_E_evaluated)
-                        last_E = initial_energy();
-
-                    // Check Line Search Iteration: report warnings or throw exceptions if needed
-                    check_line_search_iter(line_search_iter, initial_energy(), last_E);
-
-                    has_trial_energy           = true;
-                    trial_energy               = last_E;
-                    trial_energy_substep_ratio = substep_ratio();
-
-                    // Line Search Failed: restore the recorded start point
-                    if(line_search_iter >= m_line_searcher->max_iter())
+                    // Also finish a pending E0 when a tiny step skipped the
+                    // energy comparison. Only an early break accepted a step.
+                    const Float start_E = initial_energy();
+                    if(line_search_iter == max_trials)
                     {
+                        // Restore DOFs, active contacts and exported energies
+                        // before strict mode can throw. A rejected step must
+                        // never reduce beta or mark the trajectory converged.
                         m_frame_last_line_search_alpha = 0.0;
-                        step_forward(0.0);
-                        trial_energy = initial_energy();
+                        step_to_trial(0.0, false);
+                        (void)m_line_searcher->compute_energy(false);
+                        report_line_search_failure(rejected_alpha,
+                                                   start_E,
+                                                   line_search_iter ? last_E : start_E);
                         break;
                     }
+                    m_frame_last_line_search_alpha = alpha;
 
                     // The last trial moved every vertex by at most
                     // alpha * max |dx| per axis.
                     if(reused_candidates)
                         candidate_drift += m_frame_last_line_search_alpha * axis_max_disp;
+
+                    has_trial_energy           = true;
+                    trial_energy               = last_E;
+                    trial_energy_substep_ratio = substep_ratio();
 
                     // newton/min_iter is a pure hard floor (default 0 = off);
                     // the semi-implicit Kmin lives in newton/semi_implicit/K_min
@@ -798,7 +782,8 @@ void SimEngine::advance()
 
             // Check Newton Iteration
             // report warnings or throw exceptions if needed
-            check_newton_iter(newton_iter);
+            if(!m_frame_hit_line_search_limit)
+                check_newton_iter(newton_iter);
             m_frame_completed = true;
         }
 

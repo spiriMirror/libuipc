@@ -1,5 +1,6 @@
 #include <finite_element/finite_element_state_accessor_feature.h>
 #include <finite_element/finite_element_method.h>
+#include <sim_engine.h>
 #include <utils/auto_device_buffer_utils.h>
 #include <finite_element/finite_element_vertex_reporter.h>
 #include <uipc/builtin/attribute_name.h>
@@ -47,6 +48,7 @@ SizeT FiniteElementStateAccessorFeatureOverrider::get_vertex_count()
 
 void FiniteElementStateAccessorFeatureOverrider::do_copy_from(const geometry::SimplicialComplex& state_geo)
 {
+    m_fem.engine().activate_device();
     auto v_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_fem_vertex_offset);
     UIPC_ASSERT_THROW(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
     auto       v_offset  = v_offset_attr->view()[0];
@@ -87,6 +89,7 @@ void FiniteElementStateAccessorFeatureOverrider::do_copy_from(const geometry::Si
 
 void FiniteElementStateAccessorFeatureOverrider::do_copy_to(geometry::SimplicialComplex& state_geo)
 {
+    m_fem.engine().activate_device();
     auto v_offset_attr = state_geo.meta().find<IndexT>(builtin::backend_fem_vertex_offset);
     UIPC_ASSERT_THROW(v_offset_attr, "Cannot find `backend_fem_vertex_offset` on State Geometry, why can it happen?");
     auto       v_offset  = v_offset_attr->view()[0];
@@ -118,12 +121,14 @@ void FiniteElementStateAccessorFeatureOverrider::do_copy_to(geometry::Simplicial
 void FiniteElementStateAccessorFeatureOverrider::do_copy_position_to(
     backend::BufferView buffer_view, IndexT vertex_offset, SizeT vertex_count)
 {
+    m_fem.engine().activate_device();
     copy_to_buffer_view(m_fem.xs(), buffer_view, vertex_offset, vertex_count);
 }
 
 void FiniteElementStateAccessorFeatureOverrider::do_copy_velocity_to(
     backend::BufferView buffer_view, IndexT vertex_offset, SizeT vertex_count)
 {
+    m_fem.engine().activate_device();
     copy_to_buffer_view(m_fem.vs(), buffer_view, vertex_offset, vertex_count);
 }
 }  // namespace uipc::backend::cuda

@@ -1,5 +1,12 @@
 # 09 — Known Issues, Tech Debt, and Roadmap
 
+The December 2026 audit added regression coverage for optimizer closures,
+rest-dependent mass at initialization, external frame-zero writes, BDF2
+velocity updates, callback lifetimes, scene persistence, sparse object IDs,
+line-search exhaustion and conservative swept boxes. Files produced before
+the snapshot change may lack the physical parameter vector. Recreate that
+vector before initializing a parameterized scene loaded from an old file.
+
 PR #519 follow-up: raw span bindings enforce their packed layout requirements,
 and batched `Transform.apply_to` respects the input view's strides during writes.
 

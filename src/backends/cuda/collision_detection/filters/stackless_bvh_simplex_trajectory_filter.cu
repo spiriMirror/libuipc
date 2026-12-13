@@ -23,6 +23,7 @@
  */
 
 #include <collision_detection/filters/stackless_bvh_simplex_trajectory_filter.h>
+#include <collision_detection/filters/trajectory_prefix.h>
 #include <cuda_tool/cub.h>
 #include <cuda_tool/cuda_tool.h>
 #include <sim_engine.h>
@@ -33,6 +34,7 @@
 #include <utils/simplex_contact_mask_utils.h>
 #include <uipc/common/zip.h>
 #include <utils/primitive_d_hat.h>
+#include <utils/step_displacement.h>
 #include <cstdio>
 
 namespace uipc::backend::cuda
@@ -65,15 +67,12 @@ namespace
         Float d_hat_expansion = point_dcd_expansion(d_hats(vI));
 
         const auto& pos   = Ps(vI);
-        Vector3     pos_t = pos + dxs(vI) * alpha;
+        Vector3     pos_t = step_position(pos, alpha, dxs(vI));
 
         AABB aabb;
         aabb.extend(pos.cast<float>()).extend(pos_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
     }
 
@@ -96,15 +95,12 @@ namespace
         Float d_hat_expansion = point_dcd_expansion(d_hats(vI));
 
         const auto& pos   = Ps(vI);
-        Vector3     pos_t = pos + dxs(vI) * alpha;
+        Vector3     pos_t = step_position(pos, alpha, dxs(vI));
 
         AABB aabb;
         aabb.extend(pos.cast<float>()).extend(pos_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
     }
 
@@ -128,11 +124,8 @@ namespace
 
         const auto& pos0   = Ps(eI[0]);
         const auto& pos1   = Ps(eI[1]);
-        Vector3     pos0_t = pos0 + dxs(eI[0]) * alpha;
-        Vector3     pos1_t = pos1 + dxs(eI[1]) * alpha;
-
-        Vector3 max = pos0_t;
-        Vector3 min = pos0_t;
+        Vector3     pos0_t = step_position(pos0, alpha, dxs(eI[0]));
+        Vector3     pos1_t = step_position(pos1, alpha, dxs(eI[1]));
 
         AABB aabb;
 
@@ -141,10 +134,7 @@ namespace
             .extend(pos0_t.cast<float>())
             .extend(pos1_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
     }
 
@@ -171,9 +161,9 @@ namespace
         const auto& pos0   = Ps(fI[0]);
         const auto& pos1   = Ps(fI[1]);
         const auto& pos2   = Ps(fI[2]);
-        Vector3     pos0_t = pos0 + dxs(fI[0]) * alpha;
-        Vector3     pos1_t = pos1 + dxs(fI[1]) * alpha;
-        Vector3     pos2_t = pos2 + dxs(fI[2]) * alpha;
+        Vector3     pos0_t = step_position(pos0, alpha, dxs(fI[0]));
+        Vector3     pos1_t = step_position(pos1, alpha, dxs(fI[1]));
+        Vector3     pos2_t = step_position(pos2, alpha, dxs(fI[2]));
 
         AABB aabb;
 
@@ -184,10 +174,7 @@ namespace
             .extend(pos1_t.cast<float>())
             .extend(pos2_t.cast<float>());
 
-        float expand = d_hat_expansion + thickness;
-
-        aabb.min().array() -= expand;
-        aabb.max().array() += expand;
+        expand_trajectory_box(aabb, d_hat_expansion, thickness);
         aabbs(i) = aabb;
     }
 

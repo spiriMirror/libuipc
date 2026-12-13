@@ -1,5 +1,19 @@
 # Handoff — Current State of the Repo
 
+> **IPC rollback (#520, #531, #532).** The integrated solver has one
+> rollback path. Run the `94_fem_3d_line_search_exhaustion_restore`
+> Catch2 case with the CUDA backend to exercise David Jourdan's column
+> drop alongside the [contact and adjoint checks](05-cuda-backend.md).
+
+> **Simulation and frontend review (2026-12-13).** For a parameterized
+> native trajectory, synchronize the design after `recover(0)` and after
+> overwriting an initial state before recording again. The Torch adapter
+> performs that synchronization. Use `DiffSimLR.close()` to unregister both
+> optimizer hooks. Rebuild snapshot consumers together when updating the
+> native libraries. The benchmark manifest now covers the six forward
+> Stiff-GIPC scenes (46 through 51) and wrecking balls (6). See the
+> [paired measurements and validation](performance/2026-12-13-forward-review.md).
+
 > **PR #527 CI follow-up (2026-11-29).** `FrameHistory` uses `std::vector`
 > for host frame ranges to compile with CUDA 12.8 and MSVC 14.44.
 > Return-dependent Python lifetime policies check the result before running

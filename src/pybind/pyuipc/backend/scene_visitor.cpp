@@ -12,10 +12,18 @@ PySceneVisitor::PySceneVisitor(py::module& m)
     auto class_SceneVisitor = py::class_<SceneVisitor>(
         m, "SceneVisitor", R"(SceneVisitor class for accessing scene data from backend.)");
 
-    class_SceneVisitor.def(py::init<Scene&>(),
-                           py::arg("scene"),
-                           py::keep_alive<1, 2>(),
-                           R"(Create a SceneVisitor for a scene.
+    class_SceneVisitor.def(
+        py::init(
+            [](Scene& scene)
+            {
+                // Both wrappers must retain the same callback registry
+                // even when callbacks are first inserted via the alias.
+                py::cast(&scene, py::return_value_policy::reference).attr("animator")();
+                return std::make_unique<SceneVisitor>(scene);
+            }),
+        py::arg("scene"),
+        py::keep_alive<1, 2>(),
+        R"(Create a SceneVisitor for a scene.
 Args:
     scene: Scene to visit.)");
 
@@ -88,10 +96,15 @@ Returns:
 Returns:
     DiffSimVisitor: Reference to diff sim visitor.)");
 
-    class_SceneVisitor.def("get",
-                           &SceneVisitor::get,
-                           py::return_value_policy::move,
-                           R"(Get the scene.
+    class_SceneVisitor.def(
+        "get",
+        [](const SceneVisitor& self)
+        {
+            auto scene = py::cast(self.get(), py::return_value_policy::move);
+            scene.attr("animator")();
+            return scene;
+        },
+        R"(Get the scene.
 Returns:
     Scene: Scene object.)");
 }
