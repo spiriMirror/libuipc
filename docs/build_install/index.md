@@ -87,6 +87,19 @@ The human report distinguishes commonly conflated failures:
 - an NVIDIA driver below the packaged compatibility floor;
 - no SASS/PTX image compatible with the GPU compute capability.
 
+### Check the published wheels
+
+From a source checkout, run `python scripts/verify_pypi_release.py --version VERSION`
+with the numeric version, omitting the leading `v`. The command checks the
+CPython 3.10–3.14 matrix for Linux x86-64 and Windows AMD64 and reports missing
+or yanked wheels.
+
+To compare filenames and SHA256 digests with the original tested files,
+download the `pyuipc-batch-<tag>-<commit>` artifact from the first wheel
+workflow run for the tag and extract `manifest.json`. Add
+`--manifest manifest.json` to the command. This checks the index metadata.
+The CUDA probe above checks the installed package on your GPU.
+
 ## Development Build
 
 - [Development in UV](./dev_in_uv.md)
