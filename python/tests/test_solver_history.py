@@ -84,7 +84,7 @@ def test_strict_limit_reaches_engine_status(tmp_path, pipeline):
     assert not engine.frame_stats()["completed"]
 
 
-def advance_stiff_spring(path, pipeline, trials, *, strict=False):
+def stiff_spring_scene(pipeline, trials, *, strict=False):
     """The first full step moves 2 cm transversely and increases the energy."""
     cfg = Scene.default_config()
     cfg["dt"] = 0.01
@@ -102,6 +102,11 @@ def advance_stiff_spring(path, pipeline, trials, *, strict=False):
     view(mesh.vertices().find(builtin.is_fixed))[0] = 1
     view(mesh.vertices().find(builtin.velocity))[1, 1, 0] = 2.0
     slot, _ = scene.objects().create("spring").geometries().create(mesh)
+    return scene, slot
+
+
+def advance_stiff_spring(path, pipeline, trials, *, strict=False):
+    scene, slot = stiff_spring_scene(pipeline, trials, strict=strict)
     engine = Engine("cuda", str(path))
     world = World(engine)
     world.init(scene)
@@ -125,6 +130,34 @@ def test_ipc_rejected_trial_never_reduces_semi_implicit_weight(tmp_path, strict)
     assert stats["completed"] == (not strict)
     if not strict:
         np.testing.assert_allclose(endpoint, [0.1, 0.0, 0.0], atol=1e-12)
+
+
+def test_ipc_rollback_invalidates_the_adjoint_trajectory(tmp_path):
+    torch = pytest.importorskip("torch")
+    from uipc import Exception as UIPCException
+    from uipc.torch import DiffSimModule, DiffSimParameter
+
+    scene, slot = stiff_spring_scene("ipc", 1)
+    parameter = DiffSimParameter(scene, 1)
+    with torch.no_grad():
+        parameter.U().fill_(2.0)
+    parameter.sync()
+    velocity = slot.geometry().vertices().create("diff/velocity", np.full(3, -1, np.int32))
+    view(velocity)[1, 1, 0] = 0
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    offset = int(slot.geometry().meta().find(builtin.dof_offset).view().item())
+    module = DiffSimModule(world, 1, parameter,
+                           lambda _: torch.tensor([offset + 4], dtype=torch.int32))
+    output = module()
+    stats = engine.frame_stats()
+    assert stats["completed"] and stats["hit_line_search_limit"]
+    assert not stats["converged"]
+    assert output.item() == pytest.approx(0.0, abs=1e-12)
+    with pytest.raises(UIPCException, match="converged recorded trajectory"):
+        output.sum().backward()
 
 
 @pytest.mark.parametrize("pipeline", ["ipc", "al-ipc"])

@@ -105,6 +105,14 @@ accounts for roundoff in the energy sum near equilibrium. On trial exhaustion, r
 Newton start at `alpha = 0`, refilter active contacts and recompute their
 energies before reporting failure. End the solve without decreasing the
 semi-implicit weight or recording a converged frame.
+
+The 12-tet drop in `94_fem_3d_line_search_exhaustion_restore` checks the
+restored positions against the previous frame when the first Newton step
+fails. Later failures retain the successful steps within that frame.
+`test_contact_energy_export.py` checks the exported energy and verifies the
+next frame's reused contacts against a fresh DCD. `test_solver_history.py`
+covers strict mode and rejection of an adjoint through a failed solve.
+
 The first IPC iteration overlaps the translation check with the line-search
 prologue. Later iterations use the maximum displacement read for candidate
 reuse. Collecting new displacements invalidates the cached value.

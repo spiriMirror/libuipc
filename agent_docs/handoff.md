@@ -1,5 +1,10 @@
 # Handoff — Current State of the Repo
 
+> **IPC rollback (#520, #531, #532).** The integrated solver has one
+> rollback path. Run the `94_fem_3d_line_search_exhaustion_restore`
+> Catch2 case with the CUDA backend to exercise David Jourdan's column
+> drop alongside the [contact and adjoint checks](05-cuda-backend.md).
+
 > **Simulation and frontend review (2026-12-13).** For a parameterized
 > native trajectory, synchronize the design after `recover(0)` and after
 > overwriting an initial state before recording again. The Torch adapter

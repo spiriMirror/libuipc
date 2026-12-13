@@ -99,6 +99,11 @@ def run_scene(workspace, case):
         assert stats["last_line_search_alpha"] == 0.0, stats
         feature.contact_energy("PH+N", energy)
         assert energy.instances().size() == 0
+        # The next frame compares the reused contact set against a fresh DCD.
+        world.advance()
+        assert world.is_valid()
+        stats = engine.frame_stats()
+        assert stats["completed"] and stats["active_set_reused"], stats
         return
 
     if case == "cubic":
@@ -123,6 +128,8 @@ def run_scene(workspace, case):
 def test_contact_energy_export(tmp_path, case):
     tests_dir = str(Path(__file__).resolve().parents[1])
     env = dict(os.environ)
+    if case == "exhausted":
+        env["UIPC_CHECK_ACTIVE_SET_REUSE"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(
         path for path in (tests_dir, env.get("PYTHONPATH")) if path
     )
