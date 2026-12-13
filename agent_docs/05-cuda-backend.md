@@ -109,6 +109,12 @@ AL-IPC keeps the final backtrack for the next inner iteration and advances
 its collision-free state only through the usual outer CCD update.
 Strict mode promotes only Newton exhaustion to an iteration-limit error.
 
+Check the AL remaining weight even when there is no active-set manager.
+Each completed unconstrained outer update has a safe fraction of one.
+The configured delay counts outer updates, so a backtracked inner solve
+can take additional Newton steps. See `test_al_outer_progress_without_collisions`
+for a spring with an analytic endpoint and a strict budget control.
+
 The 12-tet drop in `94_fem_3d_line_search_exhaustion_continue` checks that
 Newton can continue at impact after the search limit. The Python contact
 export test checks the retained trial's energy and compares the next frame's

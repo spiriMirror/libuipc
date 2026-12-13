@@ -120,6 +120,59 @@ def advance_stiff_spring(path, pipeline, trials, *, strict=False, stiffness=4e7)
     return engine.frame_stats(), slot.geometry().positions().view()[1, :, 0].copy()
 
 
+@pytest.mark.parametrize("contact", [False, True])
+@pytest.mark.parametrize("budget", [2, 32])
+def test_al_outer_progress_without_collisions(tmp_path, contact, budget):
+    # A single spring cannot collide. Its motion should be independent of
+    # whether the contact manager was created.
+    scene, slot = stiff_spring_scene("al-ipc", 8, strict=True)
+    cfg = scene.config()
+    view(cfg.find("contact/enable"))[:] = int(contact)
+    view(cfg.find("newton/semi_implicit/enable"))[:] = 1
+    view(cfg.find("newton/semi_implicit/K_min"))[:] = 6
+    view(cfg.find("newton/max_iter"))[:] = budget
+    engine = Engine("cuda", str(tmp_path))
+    world = World(engine)
+    world.init(scene)
+    assert world.is_valid()
+    world.advance()
+    stats = engine.frame_stats()
+    assert not stats["hit_line_search_limit"]
+    if budget < 6:
+        assert stats["hit_newton_limit"] and not stats["converged"]
+        assert engine.status().has_error() and not world.is_valid()
+        return
+
+    assert world.is_valid() and stats["converged"]
+    assert stats["newton_iterations"] >= 6
+    world.retrieve()
+    # The implicit Euler minimizer lies along the inertial predictor.
+    # Endpoint mass is rho*A*L/2 and axial stiffness is k*A/L.
+    length, dt, density, stiffness = 0.1, 0.01, 1000.0, 4e7
+    predictor = np.array([length, 2.0 * dt, 0.0])
+    ratio = 2.0 * stiffness * dt**2 / (density * length**2)
+    predicted_length = np.linalg.norm(predictor)
+    expected_length = (predicted_length + ratio * length) / (1.0 + ratio)
+    expected = predictor * (expected_length / predicted_length)
+    endpoint = slot.geometry().positions().view()[1, :, 0]
+    np.testing.assert_allclose(endpoint, expected, atol=1e-9, rtol=1e-8)
+
+
+@pytest.mark.parametrize("enabled,k_min", [(0, 6), (1, 0), (1, 3)])
+def test_al_no_contact_honors_configured_delay(tmp_path, enabled, k_min):
+    cfg = Scene.default_config()
+    cfg["gravity"] = [[0.0], [0.0], [0.0]]
+    cfg["contact"].update(enable=False, constitution="al-ipc")
+    cfg["newton"]["semi_implicit"].update(enable=enabled, K_min=k_min)
+    cfg["extras"]["strict_mode"]["enable"] = 1
+    scene, engine, world, slot = make_world(tmp_path, cfg)
+    world.advance()
+    assert world.is_valid()
+    stats = engine.frame_stats()
+    assert stats["converged"]
+    assert stats["newton_iterations"] == (max(1, k_min) if enabled else 1)
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_ipc_keeps_final_trial_for_semi_implicit_progress(tmp_path, strict):
     stats, endpoint = advance_stiff_spring(tmp_path, "ipc", 1, strict=strict)

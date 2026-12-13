@@ -110,6 +110,12 @@ the one-step termination that otherwise changes a stiff scene's transient
 trajectory. `beta_tol` remains IPC-only. If semi-implicit mode is disabled, or
 if `K_min < 1`, AL-IPC uses an effective `K_min` of one.
 
+With contact disabled, a completed outer update applies the entire step
+(`alpha_CCD = 1`). The same weight test still applies. Backtracking in
+the inner solve does not increment the outer update count. For example,
+with the default threshold and `K_min = 6`, six completed updates may
+take more than six Newton iterations.
+
 An AL CCD fraction is counted only when it is finite, clamped into `[0, 1]`,
 and greater than `contact/al-ipc/alpha_lower_bound`. A rejected tiny step does
 not create false termination progress.

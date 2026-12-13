@@ -1,5 +1,10 @@
 # Handoff — Current State of the Repo
 
+> **AL-IPC termination (2026-12-13).** With contact off, each completed
+> outer update advances by a full step. Keep the remaining-weight check
+> and the configured semi-implicit delay. Exercise both contact settings
+> with the analytic spring in `python/tests/test_solver_history.py`.
+
 > **Line-search limits (2026-12-13, follow-up to #520, #531 and #532).**
 > IPC and AL-IPC keep the last evaluated trial when the search runs out
 > of steps, including in strict mode. Only an exhausted Newton budget
