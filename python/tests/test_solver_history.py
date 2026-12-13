@@ -171,6 +171,9 @@ def test_al_no_contact_honors_configured_delay(tmp_path, enabled, k_min):
     stats = engine.frame_stats()
     assert stats["converged"]
     assert stats["newton_iterations"] == (max(1, k_min) if enabled else 1)
+    # Racecheck can retain this frame until process shutdown on Windows.
+    # Finish the queued velocity update while the CUDA context is still live.
+    world.sync()
 
 
 @pytest.mark.parametrize("strict", [False, True])

@@ -1740,6 +1740,25 @@ Graph-stability design (no rebuilds from contact-pair fluctuation):
 - Check `isfinite`; add conservative guards for division by zero / square roots of negatives.
 - When modifying solvers/kernels, follow the debug loop in `.cursor/skills/simulation-dev/SKILL.md`.
 
+## Racecheck on Windows
+
+On Windows with CUDA 12.8.1 Compute Sanitizer, host backtraces can keep
+Python test frames and their engines alive until process shutdown. A test
+that only inspects frame statistics can still have a velocity update in
+flight. Finish the work with `world.sync()` after the assertions in
+`test_al_no_contact_honors_configured_delay`. A passing pytest line alone
+does not verify a clean exit. Check both the process status and the final
+Racecheck summary. For diagnosis, compare `--show-backtrace host` with
+`--show-backtrace device` while keeping hazard detection enabled.
+
+For the shared `block_updates_p` flag in the fused PCG direction kernel,
+compare the same input across graph modes 0, 1 and 2. A write-after-read
+report spanning successive WHILE body launches can occur even for a
+single block with one writer, an unconditional barrier and a final read.
+The same kernel in an unrolled graph runs cleanly. Check the reported
+addresses, access order and iteration data before classifying a new
+report. This observation does not cover global memory or other kernels.
+
 ## Performance Analysis Toolchain
 
 - `python -m uipc.cli.benchmark run/profile/analyze/compare/baseline/check`

@@ -4,6 +4,8 @@
 > outer update advances by a full step. Keep the remaining-weight check
 > and the configured semi-implicit delay. Exercise both contact settings
 > with the analytic spring in `python/tests/test_solver_history.py`.
+> For the separate test shutdown and PCG diagnostics, see
+> [Racecheck on Windows](05-cuda-backend.md#racecheck-on-windows).
 
 > **Line-search limits (2026-12-13, follow-up to #520, #531 and #532).**
 > IPC and AL-IPC keep the last evaluated trial when the search runs out
