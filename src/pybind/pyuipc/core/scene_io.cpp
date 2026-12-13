@@ -20,9 +20,9 @@ Args:
     class_SceneIO.def("write_surface",
                       &SceneIO::write_surface,
                       py::arg("filename"),
-                      R"(Write surface geometry to a file.
+                      R"(Write the labeled scene surface to an OBJ file.
 Args:
-    filename: Output file path.)");
+    filename: UTF-8 path ending in .obj.)");
     class_SceneIO.def(
         "simplicial_surface",
         [](SceneIO& self, IndexT dim) { return self.simplicial_surface(dim); },
@@ -36,18 +36,18 @@ Returns:
         "load",
         [](std::string_view filename) { return SceneIO::load(filename); },
         py::arg("filename"),
-        R"(Load a scene from a file.
+        R"(Load a scene snapshot from a JSON or BSON file.
 Args:
-    filename: Input file path.
+    filename: UTF-8 path ending in .json or .bson.
 Returns:
     Scene: Loaded scene.)");
     class_SceneIO.def(
         "save",
         [](SceneIO& self, std::string_view file) { self.save(file); },
         py::arg("filename"),
-        R"(Save the scene to a file.
+        R"(Save a scene snapshot to a JSON or BSON file.
 Args:
-    filename: Output file path.)");
+    filename: UTF-8 path ending in .json or .bson.)");
     class_SceneIO.def("to_json",
                       &SceneIO::to_json,
                       R"(Convert scene to JSON representation.
@@ -68,34 +68,28 @@ Returns:
         { return self.commit(last, filename); },
         py::arg("last"),
         py::arg("name"),
-        R"(Commit scene changes to a file.
+        R"(Save the changes since the reference snapshot to a file.
 Args:
     last: Last scene snapshot for comparison.
-    name: Output file path.
-Returns:
-    SceneSnapshot: New scene snapshot after commit.)");
+    name: UTF-8 path ending in .json or .bson.)");
 
     class_SceneIO.def(
         "update",
         [](SceneIO& self, std::string_view filename)
         { return self.update(filename); },
         py::arg("filename"),
-        R"(Update scene from a file.
+        R"(Apply a saved change set to the scene in place.
 Args:
-    filename: Input file path.
-Returns:
-    SceneSnapshot: Scene snapshot after update.)");
+    filename: UTF-8 path ending in .json or .bson.)");
 
     class_SceneIO.def(
         "update_from_json",
         [](SceneIO& self, const Json& json)
         { return self.update_from_json(json); },
         py::arg("commit_json"),
-        R"(Update scene from JSON.
+        R"(Apply a JSON change set to the scene in place.
 Args:
-    commit_json: JSON dictionary containing scene updates.
-Returns:
-    SceneSnapshot: Scene snapshot after update.)");
+    commit_json: JSON dictionary containing scene updates.)");
 
     class_SceneIO.def(
         "commit_to_json",

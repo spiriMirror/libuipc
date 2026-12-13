@@ -1,6 +1,7 @@
 #pragma once
 #include <uipc/core/i_sanity_checker.h>
 #include <uipc/common/demangle.h>
+#include <uipc/common/utf8_path.h>
 #include <backends/common/sanity_checker_auto_register.h>
 #include <filesystem>
 
@@ -18,13 +19,12 @@ class BackendSanityChecker : public core::ISanityChecker
 
     std::string_view workspace() const noexcept { return m_ctx.workspace(); }
 
-    std::string this_output_path() const noexcept
+    std::string this_output_path(std::string_view filename) const
     {
-        namespace fs = std::filesystem;
-        fs::path path{workspace()};
-        path /= fmt::format("{}", get_id());
-        fs::exists(path) || fs::create_directories(path);
-        return path.string();
+        auto path =
+            uipc::detail::path_from_utf8(workspace()) / fmt::format("{}", get_id());
+        std::filesystem::create_directories(path);
+        return uipc::detail::path_to_utf8(path / uipc::detail::path_from_utf8(filename));
     }
 
     S<const core::Object> find_object(IndexT id) const noexcept

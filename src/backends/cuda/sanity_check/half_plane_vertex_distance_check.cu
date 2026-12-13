@@ -414,11 +414,7 @@ class HalfPlaneVertexDistanceCheck final : public BackendSanityChecker
         auto sanity_check_mode = ctx.config().find<std::string>("sanity_check/mode");
         if(sanity_check_mode->view()[0] == "normal")
         {
-            auto output_path = this_output_path();
-            namespace fs     = std::filesystem;
-            fs::path path{output_path};
-            path /= fmt::format("{}.obj", name);
-            auto path_str = path.string();
+            auto path_str = this_output_path(fmt::format("{}.obj", name));
 
             geometry::SimplicialComplexIO io;
             io.write(path_str, close_mesh);

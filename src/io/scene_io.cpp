@@ -1,4 +1,5 @@
 #include <uipc/io/scene_io.h>
+#include <uipc/common/utf8_path.h>
 #include <uipc/core/scene_factory.h>
 #include <Eigen/Geometry>
 #include <algorithm>
@@ -114,6 +115,73 @@ namespace detail
                 break;
         }
     }
+
+    static fs::path scene_path(std::string_view filename)
+    {
+        if(filename.find('\0') != std::string_view::npos)
+            throw SceneIOError("Scene filename contains a null character.");
+        return uipc::detail::path_from_utf8(filename);
+    }
+
+    static void prepare_output(const fs::path& path, std::string_view filename)
+    {
+        if(path.has_parent_path())
+        {
+            std::error_code ec;
+            fs::create_directories(path.parent_path(), ec);
+            if(ec)
+                throw SceneIOError(fmt::format("Failed to create the directory for {} (filesystem error {}).",
+                                               filename,
+                                               ec.value()));
+        }
+    }
+
+    static void write_scene_file(std::string_view filename, const Json& data)
+    {
+        const auto path = scene_path(filename);
+        const auto ext  = path.extension();
+        if(ext != ".json" && ext != ".bson")
+            throw SceneIOError(fmt::format("Unsupported file format when writing {}.", filename));
+
+        // Serialize before opening an existing file with truncation.
+        auto write = [&](const auto& bytes, std::ios::openmode mode)
+        {
+            prepare_output(path, filename);
+            std::ofstream file(path, mode);
+            if(!file)
+                throw SceneIOError(fmt::format("Failed to open file {} for writing.", filename));
+            file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            file.close();
+            if(!file)
+                throw SceneIOError(fmt::format("Failed to write file {}.", filename));
+        };
+        if(ext == ".bson")
+            write(Json::to_bson(data), std::ios::binary);
+        else
+            write(data.dump(4), std::ios::out);
+    }
+
+    static Json read_scene_file(std::string_view filename)
+    {
+        const auto path = scene_path(filename);
+        const auto ext  = path.extension();
+        if(ext != ".json" && ext != ".bson")
+            throw SceneIOError(fmt::format("Unsupported file format when loading {}.", filename));
+
+        std::ifstream file(path, ext == ".bson" ? std::ios::binary : std::ios::in);
+        if(!file)
+            throw SceneIOError(fmt::format("Failed to open file {} for reading.", filename));
+
+        if(ext == ".bson")
+        {
+            std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                                            std::istreambuf_iterator<char>());
+            return Json::from_bson(bytes);
+        }
+        Json data;
+        file >> data;
+        return data;
+    }
 }  // namespace detail
 
 
@@ -128,14 +196,12 @@ void SceneIO::write_surface_obj(std::string_view filename)
 
     auto merged_surface = simplicial_surface();
 
-    fs::path path = fs::absolute(fs::path{filename});
-
-    fs::exists(path.parent_path()) || fs::create_directories(path.parent_path());
-
+    const auto path = detail::scene_path(filename);
+    detail::prepare_output(path, filename);
     SimplicialComplexIO io;
-    io.write_obj(path.string(), merged_surface);
+    io.write_obj(filename, merged_surface);
 
-    auto abs_path = fs::absolute(path).string();
+    auto abs_path = uipc::detail::path_to_utf8(fs::absolute(path));
     logger::info("Scene surface with Faces({}), Edges({}), Vertices({}) written to {}",
                  merged_surface.triangles().size(),
                  merged_surface.edges().size(),
@@ -145,8 +211,8 @@ void SceneIO::write_surface_obj(std::string_view filename)
 
 void SceneIO::write_surface(std::string_view filename)
 {
-    fs::path path = filename;
-    auto     ext  = path.extension();
+    const auto path = detail::scene_path(filename);
+    auto       ext  = path.extension();
     if(ext == ".obj")
     {
         write_surface_obj(filename);
@@ -179,47 +245,8 @@ geometry::SimplicialComplex SceneIO::simplicial_surface(IndexT dim) const
 
 void SceneIO::save(const Scene& scene, std::string_view filename)
 {
-    fs::path path{filename};
-    path = fs::absolute(path);
-
-    auto ext = path.extension();
-
     SceneFactory sf;
-    auto         scene_json = sf.to_json(scene);
-
-    if(ext == ".json")
-    {
-        fs::exists(path.parent_path()) || fs::create_directories(path.parent_path());
-        std::ofstream file(path.string());
-        if(file)
-        {
-            file << scene_json.dump(4);
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for writing.",
-                                           path.string()));
-        }
-    }
-    else if(ext == ".bson")
-    {
-        fs::exists(path.parent_path()) || fs::create_directories(path.parent_path());
-        std::vector<std::uint8_t> v = Json::to_bson(scene_json);
-        std::ofstream             file(path, std::ios::binary);
-        if(file)
-        {
-            file.write(reinterpret_cast<const char*>(v.data()), v.size());
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for writing.",
-                                           path.string()));
-        }
-    }
-    else
-    {
-        throw SceneIOError(fmt::format("Unsupported file format when writing {}.", filename));
-    }
+    detail::write_scene_file(filename, sf.to_json(scene));
 }
 
 void SceneIO::save(std::string_view filename) const
@@ -229,138 +256,18 @@ void SceneIO::save(std::string_view filename) const
 
 Scene SceneIO::load(std::string_view filename)
 {
-    fs::path path{filename};
-    path = fs::absolute(path);
-
-    auto ext = path.extension();
-
     SceneFactory sf;
-    if(ext == ".json")
-    {
-        std::ifstream file(path.string());
-        if(file)
-        {
-            Json scene_json;
-            file >> scene_json;
-            return sf.from_snapshot(sf.from_json(scene_json));
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for reading.",
-                                           path.string()));
-        }
-    }
-    else if(ext == ".bson")
-    {
-        std::ifstream file(path, std::ios::binary);
-        if(file)
-        {
-            std::vector<std::uint8_t> v((std::istreambuf_iterator<char>(file)),
-                                        std::istreambuf_iterator<char>());
-            Json                      scene_json = Json::from_bson(v);
-            return sf.from_snapshot(sf.from_json(scene_json));
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for reading.",
-                                           path.string()));
-        }
-    }
-    else
-    {
-        throw SceneIOError(fmt::format("Unsupported file format when loading {}.", filename));
-    }
-
-    return Scene{};
+    return sf.from_snapshot(sf.from_json(detail::read_scene_file(filename)));
 }
 
 void SceneIO::commit(const SceneSnapshot& last, std::string_view filename)
 {
-    fs::path path{filename};
-    path = fs::absolute(path);
-
-    auto ext = path.extension();
-
-    Json commit_json = commit_to_json(last);
-
-    if(ext == ".json")
-    {
-        fs::exists(path.parent_path()) || fs::create_directories(path.parent_path());
-        std::ofstream file(path.string());
-        if(file)
-        {
-            file << commit_json.dump(4);
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for writing.",
-                                           path.string()));
-        }
-    }
-    else if(ext == ".bson")
-    {
-        fs::exists(path.parent_path()) || fs::create_directories(path.parent_path());
-        std::vector<std::uint8_t> v = Json::to_bson(commit_json);
-        std::ofstream             file(path, std::ios::binary);
-        if(file)
-        {
-            file.write(reinterpret_cast<const char*>(v.data()), v.size());
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for writing.",
-                                           path.string()));
-        }
-    }
-    else
-    {
-        throw SceneIOError(fmt::format("Unsupported file format when writing {}.", filename));
-    }
+    detail::write_scene_file(filename, commit_to_json(last));
 }
 
 void SceneIO::update(std::string_view filename)
 {
-    fs::path path{filename};
-    path = fs::absolute(path);
-
-    auto ext = path.extension();
-
-    Json commit_json;
-
-    if(ext == ".json")
-    {
-        std::ifstream file(path.string());
-        if(file)
-        {
-            file >> commit_json;
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for reading.",
-                                           path.string()));
-        }
-    }
-    else if(ext == ".bson")
-    {
-        std::ifstream file(path, std::ios::binary);
-        if(file)
-        {
-            std::vector<std::uint8_t> v((std::istreambuf_iterator<char>(file)),
-                                        std::istreambuf_iterator<char>());
-            commit_json = Json::from_bson(v);
-        }
-        else
-        {
-            throw SceneIOError(fmt::format("Failed to open file {} for reading.",
-                                           path.string()));
-        }
-    }
-    else
-    {
-        throw SceneIOError(fmt::format("Unsupported file format when loading {}.", filename));
-    }
-
-    update_from_json(commit_json);
+    update_from_json(detail::read_scene_file(filename));
 }
 
 Json SceneIO::to_json() const

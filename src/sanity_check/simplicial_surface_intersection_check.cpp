@@ -160,7 +160,7 @@ class SimplicialSurfaceIntersectionCheck final : public SanityChecker
         auto attr_v_instance_id =
             scene_surface.vertices().find<IndexT>("sanity_check/instance_id");
         UIPC_ASSERT_THROW(attr_v_instance_id,
-                    "`sanity_check/instance_id` is not found in scene surface");
+                          "`sanity_check/instance_id` is not found in scene surface");
         auto VInstanceIds = attr_v_instance_id->view();
 
         auto attr_v_object_id =
@@ -171,7 +171,7 @@ class SimplicialSurfaceIntersectionCheck final : public SanityChecker
         auto attr_self_collision =
             scene_surface.vertices().find<IndexT>("sanity_check/self_collision");
         UIPC_ASSERT_THROW(attr_self_collision,
-                    "`sanity_check/self_collision` is not found in scene surface");
+                          "`sanity_check/self_collision` is not found in scene surface");
         auto SelfCollision = attr_self_collision->view();
 
         vector<geometry::BVH::AABB> tri_aabbs(Fs.size());
@@ -200,120 +200,119 @@ class SimplicialSurfaceIntersectionCheck final : public SanityChecker
         // key: {geo_id_0, geo_id_1}, value: {obj_id_0, obj_id_1}
         map<Vector2i, Vector2i> intersected_geo_ids;
 
-        bvh.query(
-            edge_aabbs,
-            [&](IndexT i, IndexT j)
-            {
-                Vector2i E = Es[i];
-                Vector3i F = Fs[j];
+        bvh.query(edge_aabbs,
+                  [&](IndexT i, IndexT j)
+                  {
+                      Vector2i E = Es[i];
+                      Vector3i F = Fs[j];
 
-                // 1) if there is a common point, don't consider it as an intersection
-                {
-                    Vector2i sorted_E = E;
-                    Vector3i sorted_F = F;
+                      // 1) if there is a common point, don't consider it as an intersection
+                      {
+                          Vector2i sorted_E = E;
+                          Vector3i sorted_F = F;
 
-                    std::sort(sorted_E.begin(), sorted_E.end());
-                    std::sort(sorted_F.begin(), sorted_F.end());
+                          std::sort(sorted_E.begin(), sorted_E.end());
+                          std::sort(sorted_F.begin(), sorted_F.end());
 
-                    vector<int> same_points;
-                    same_points.reserve(3);
-                    std::ranges::set_intersection(
-                        sorted_E, sorted_F, std::back_inserter(same_points));
-                    if(same_points.size() > 0)
-                        return;
-                }
+                          vector<int> same_points;
+                          same_points.reserve(3);
+                          std::ranges::set_intersection(
+                              sorted_E, sorted_F, std::back_inserter(same_points));
+                          if(same_points.size() > 0)
+                              return;
+                      }
 
-                // 2) if this is a self-collision
-                UIPC_ASSERT_THROW(VInstanceIds[E[0]] == VInstanceIds[E[1]],
-                            "Why Edge({},{}) is not in the same instance?",
-                            E[0],
-                            E[1]);
-                UIPC_ASSERT_THROW(VInstanceIds[F[0]] == VInstanceIds[F[1]]
-                                && VInstanceIds[F[1]] == VInstanceIds[F[2]],
-                            "Why Triangle({},{},{}) is not in the same instance?",
-                            F[0],
-                            F[1],
+                      // 2) if this is a self-collision
+                      UIPC_ASSERT_THROW(VInstanceIds[E[0]] == VInstanceIds[E[1]],
+                                        "Why Edge({},{}) is not in the same instance?",
+                                        E[0],
+                                        E[1]);
+                      UIPC_ASSERT_THROW(VInstanceIds[F[0]] == VInstanceIds[F[1]]
+                                            && VInstanceIds[F[1]] == VInstanceIds[F[2]],
+                                        "Why Triangle({},{},{}) is not in the same instance?",
+                                        F[0],
+                                        F[1],
 
-                            F[2]);
+                                        F[2]);
 
-                if(VInstanceIds[E[0]] == VInstanceIds[F[0]])
-                {
-                    // if self-collision is not enabled, skip it
-                    if(!SelfCollision[E[0]])
-                        return;
-                }
+                      if(VInstanceIds[E[0]] == VInstanceIds[F[0]])
+                      {
+                          // if self-collision is not enabled, skip it
+                          if(!SelfCollision[E[0]])
+                              return;
+                      }
 
-                Vector2i SCidEs = {SCIds[E[0]], SCIds[E[1]]};
-                Vector3i SCidFs = {SCIds[F[0]], SCIds[F[1]], SCIds[F[2]]};
+                      Vector2i SCidEs = {SCIds[E[0]], SCIds[E[1]]};
+                      Vector3i SCidFs = {SCIds[F[0]], SCIds[F[1]], SCIds[F[2]]};
 
-                // 3) if subscene contact is not enabled between two subscene, skip it
-                if(!need_contact(subscene_tabular, SCidEs, SCidFs))
-                    return;
+                      // 3) if subscene contact is not enabled between two subscene, skip it
+                      if(!need_contact(subscene_tabular, SCidEs, SCidFs))
+                          return;
 
 
-                Vector2i CidEs = {CIds[E[0]], CIds[E[1]]};
-                Vector3i CidFs = {CIds[F[0]], CIds[F[1]], CIds[F[2]]};
+                      Vector2i CidEs = {CIds[E[0]], CIds[E[1]]};
+                      Vector3i CidFs = {CIds[F[0]], CIds[F[1]], CIds[F[2]]};
 
-                // 3) if contact is not enabled between two elements, skip it
-                if(!need_contact(contact_tabular, CidEs, CidFs))
-                    return;
+                      // 3) if contact is not enabled between two elements, skip it
+                      if(!need_contact(contact_tabular, CidEs, CidFs))
+                          return;
 
-                bool intersected = geometry::tri_edge_intersect(
-                    Vs[F[0]], Vs[F[1]], Vs[F[2]], Vs[E[0]], Vs[E[1]]);
+                      bool intersected = geometry::tri_edge_intersect(
+                          Vs[F[0]], Vs[F[1]], Vs[F[2]], Vs[E[0]], Vs[E[1]]);
 
-                if(intersected)
-                {
-                    edge_intersected[i] = 1;
-                    tri_intersected[j]  = 1;
+                      if(intersected)
+                      {
+                          edge_intersected[i] = 1;
+                          tri_intersected[j]  = 1;
 
-                    vertex_intersected[E[0]] = 1;
-                    vertex_intersected[E[1]] = 1;
+                          vertex_intersected[E[0]] = 1;
+                          vertex_intersected[E[1]] = 1;
 
-                    vertex_intersected[F[0]] = 1;
-                    vertex_intersected[F[1]] = 1;
-                    vertex_intersected[F[2]] = 1;
+                          vertex_intersected[F[0]] = 1;
+                          vertex_intersected[F[1]] = 1;
+                          vertex_intersected[F[2]] = 1;
 
-                    has_intersection = true;
+                          has_intersection = true;
 
-                    auto GeoIdL = VGeoIds[E[0]];
-                    auto GeoIdR = VGeoIds[F[1]];
+                          auto GeoIdL = VGeoIds[E[0]];
+                          auto GeoIdR = VGeoIds[F[1]];
 
-                    auto ObjIdL = VObjectIds[E[0]];
-                    auto ObjIdR = VObjectIds[F[1]];
+                          auto ObjIdL = VObjectIds[E[0]];
+                          auto ObjIdR = VObjectIds[F[1]];
 
-                    auto InstIdL = VInstanceIds[E[0]];
-                    auto InstIdR = VInstanceIds[F[1]];
+                          auto InstIdL = VInstanceIds[E[0]];
+                          auto InstIdR = VInstanceIds[F[1]];
 
-                    auto SelfCollL = SelfCollision[InstIdL];
-                    auto SelfCollR = SelfCollision[InstIdR];
+                          auto SelfCollL = SelfCollision[InstIdL];
+                          auto SelfCollR = SelfCollision[InstIdR];
 
-                    logger::error(
-                        "Intersection detected between Edge({},{}) in Geometry({}) "
-                        "Instance({}) Object[{}] and Triangle({},{},{}) in "
-                        "Geometry({}) Instance({}) Object[{}], SelfColl({},{})",
-                        E[0],
-                        E[1],
-                        GeoIdL,
-                        InstIdL,
-                        ObjIdL,
-                        F[0],
-                        F[1],
-                        F[2],
-                        GeoIdR,
-                        InstIdR,
-                        ObjIdR,
-                        SelfCollL,
-                        SelfCollR);
+                          logger::error(
+                              "Intersection detected between Edge({},{}) in Geometry({}) "
+                              "Instance({}) Object[{}] and Triangle({},{},{}) in "
+                              "Geometry({}) Instance({}) Object[{}], SelfColl({},{})",
+                              E[0],
+                              E[1],
+                              GeoIdL,
+                              InstIdL,
+                              ObjIdL,
+                              F[0],
+                              F[1],
+                              F[2],
+                              GeoIdR,
+                              InstIdR,
+                              ObjIdR,
+                              SelfCollL,
+                              SelfCollR);
 
-                    if(GeoIdL > GeoIdR)
-                    {
-                        std::swap(GeoIdL, GeoIdR);
-                        std::swap(ObjIdL, ObjIdR);
-                    }
+                          if(GeoIdL > GeoIdR)
+                          {
+                              std::swap(GeoIdL, GeoIdR);
+                              std::swap(ObjIdL, ObjIdR);
+                          }
 
-                    intersected_geo_ids[{GeoIdL, GeoIdR}] = {ObjIdL, ObjIdR};
-                }
-            });
+                          intersected_geo_ids[{GeoIdL, GeoIdR}] = {ObjIdL, ObjIdR};
+                      }
+                  });
 
         if(has_intersection)
         {
@@ -352,11 +351,7 @@ class SimplicialSurfaceIntersectionCheck final : public SanityChecker
             auto sanity_check_mode = scene.config().find<std::string>("sanity_check/mode");
             if(sanity_check_mode->view()[0] == "normal")
             {
-                auto output_path = this_output_path();
-                namespace fs     = std::filesystem;
-                fs::path path{output_path};
-                path /= fmt::format("{}.obj", name);
-                auto path_str = path.string();
+                auto path_str = this_output_path(fmt::format("{}.obj", name));
 
                 geometry::SimplicialComplexIO io;
                 {

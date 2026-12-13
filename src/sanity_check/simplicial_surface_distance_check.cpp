@@ -196,7 +196,7 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
         auto attr_v_instance_id =
             scene_surface.vertices().find<IndexT>("sanity_check/instance_id");
         UIPC_ASSERT_THROW(attr_v_instance_id,
-                    "`sanity_check/instance_id` is not found in scene surface");
+                          "`sanity_check/instance_id` is not found in scene surface");
         auto VInstanceIds = attr_v_instance_id->view();
 
         auto attr_v_object_id =
@@ -207,7 +207,7 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
         auto attr_self_collision =
             scene_surface.vertices().find<IndexT>("sanity_check/self_collision");
         UIPC_ASSERT_THROW(attr_self_collision,
-                    "`sanity_check/self_collision` is not found in scene surface");
+                          "`sanity_check/self_collision` is not found in scene surface");
         auto SelfCollision = attr_self_collision->view();
 
         auto attr_v_thickness = scene_surface.vertices().find<Float>(builtin::thickness);
@@ -376,9 +376,9 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
 
                 // 2) if this is a self-collision
                 UIPC_ASSERT_THROW(VInstanceIds[E[0]] == VInstanceIds[E[1]],
-                            "Why Edge({},{}) is not in the same instance?",
-                            E[0],
-                            E[1]);
+                                  "Why Edge({},{}) is not in the same instance?",
+                                  E[0],
+                                  E[1]);
 
                 if(VInstanceIds[CodimP] == VInstanceIds[E[0]])
                 {
@@ -446,11 +446,11 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
 
                 // 2) if this is a self-collision
                 UIPC_ASSERT_THROW(VInstanceIds[T[0]] == VInstanceIds[T[1]]
-                                && VInstanceIds[T[1]] == VInstanceIds[T[2]],
-                            "Why Triangle({},{},{}) is not in the same instance?",
-                            T[0],
-                            T[1],
-                            T[2]);
+                                      && VInstanceIds[T[1]] == VInstanceIds[T[2]],
+                                  "Why Triangle({},{},{}) is not in the same instance?",
+                                  T[0],
+                                  T[1],
+                                  T[2]);
                 if(VInstanceIds[P] == VInstanceIds[T[0]])
                 {
                     // if self-collision is not enabled, skip it
@@ -513,14 +513,14 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
 
                 // 2) if this is a self-collision
                 UIPC_ASSERT_THROW(VInstanceIds[E0[0]] == VInstanceIds[E0[1]],
-                            "Why Edge({},{}) is not in the same instance?",
-                            E0[0],
-                            E0[1]);
+                                  "Why Edge({},{}) is not in the same instance?",
+                                  E0[0],
+                                  E0[1]);
 
                 UIPC_ASSERT_THROW(VInstanceIds[E1[0]] == VInstanceIds[E1[1]],
-                            "Why Edge({},{}) is not in the same instance?",
-                            E1[0],
-                            E1[1]);
+                                  "Why Edge({},{}) is not in the same instance?",
+                                  E1[0],
+                                  E1[1]);
 
                 if(VInstanceIds[E0[0]] == VInstanceIds[E1[0]])
                 {
@@ -605,11 +605,7 @@ class SimplicialSurfaceDistanceCheck final : public SanityChecker
 
             if(sanity_check_mode->view()[0] == "normal")
             {
-                auto output_path = this_output_path();
-                namespace fs     = std::filesystem;
-                fs::path path{output_path};
-                path /= fmt::format("{}.obj", name);
-                auto path_str = path.string();
+                auto path_str = this_output_path(fmt::format("{}.obj", name));
 
                 geometry::SimplicialComplexIO io;
                 io.write(path_str, close_mesh);

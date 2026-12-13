@@ -2,6 +2,7 @@
 #include <type_define.h>
 #include <cuda_tool/cuda_tool.h>
 #include <uipc/common/vector.h>
+#include <uipc/common/utf8_path.h>
 #include <fmt/printf.h>
 #include <uipc/common/log.h>
 #include <cstdint>
@@ -134,7 +135,7 @@ class BufferDump
     {
         auto size_bytes = byte_buffer.size();
 
-        std::ofstream ofs(std::string{path}, std::ios::binary);
+        std::ofstream ofs(uipc::detail::path_from_utf8(path), std::ios::binary);
         if(!ofs.is_open())
         {
             logger::warn("Failed to open file {} when dumping buffer", path);
@@ -157,7 +158,8 @@ class BufferDump
 
     bool load_(std::string_view path, size_t stride, std::optional<size_t> expected_count)
     {
-        std::ifstream file{std::string{path}, std::ios::binary | std::ios::ate};
+        std::ifstream file{uipc::detail::path_from_utf8(path),
+                           std::ios::binary | std::ios::ate};
         if(!file)
         {
             logger::warn("Failed to open {} for checkpoint recovery", path);

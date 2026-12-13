@@ -5,6 +5,7 @@
 #include <uipc/backend/module_init_info.h>
 #include <uipc/backend/engine_create_info.h>
 #include <uipc/common/uipc.h>
+#include <uipc/common/utf8_path.h>
 #include <filesystem>
 #include <uipc/common/log_pattern_guard.h>
 #include <fstream>
@@ -108,15 +109,19 @@ class Engine::Impl
 
         m_module = load_module(m_backend_name);
 
-        m_workspace = fs::absolute(workspace).string();
-        if(!fs::exists(m_workspace))  // create workspace
-        {
-            fs::create_directory(m_workspace);
-        }
-        else if(!fs::is_directory(m_workspace))
-        {
+        if(workspace.find('\0') != std::string_view::npos)
+            throw EngineException{"Engine workspace contains a null character."};
+        std::error_code ec;
+        const auto path = fs::absolute(uipc::detail::path_from_utf8(workspace), ec);
+        if(!ec)
+            fs::create_directories(path, ec);
+        if(ec)
+            throw EngineException{fmt::format("Cannot create workspace [{}] (filesystem error {}).",
+                                              workspace,
+                                              ec.value())};
+        if(!fs::is_directory(path, ec))
             throw EngineException{fmt::format("Workspace [{}] is not a directory.", workspace)};
-        }
+        m_workspace = uipc::detail::path_to_utf8(path);
 
         auto creator = m_module->get_function<IEngine*(EngineCreateInfo*)>("uipc_create_engine");
         if(!creator)

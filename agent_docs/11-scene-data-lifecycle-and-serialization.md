@@ -184,6 +184,9 @@ objects and do not create separate solvers.
 
 ## Snapshots, Full Serialization, and Incremental Commits
 
+See [workspace paths and scene files](workspace-paths-and-scene-files.md)
+for Windows path conversion, checkpoint layout and filesystem tests.
+
 These three concepts are related but not interchangeable:
 
 | Mechanism | Purpose | Includes | Important limits |
