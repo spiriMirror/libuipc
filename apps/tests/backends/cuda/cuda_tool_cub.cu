@@ -35,7 +35,11 @@ TEST_CASE("CUB grows the stream workspace before dispatch", "[cuda][cuda_tool][c
     // Reproduce a small operation followed by a larger one on the same stream.
     // A real OneSweep sort may already issue a memset on the undersized path.
     using namespace cuda_tool::details;
-    cuda_tool::release_current_device_cub_workspaces();
+    cuda_tool::SideStream owner;
+    const auto            stream    = owner.fork();
+    auto&                 workspace = cub_workspace(stream);
+    // A new stream may reuse a previously destroyed stream's handle.
+    workspace.release(stream);
     int executions = 0;
     int undersized = 0;
     for(size_t required : {size_t{16}, size_t{4096}, size_t{0}})
@@ -56,11 +60,12 @@ TEST_CASE("CUB grows the stream workspace before dispatch", "[cuda][cuda_tool][c
                 ++executions;
                 return cudaSuccess;
             },
-            nullptr);
+            stream);
     }
     CHECK(undersized == 0);
     CHECK(executions == 3);
-    cuda_tool::release_current_device_cub_workspaces();
+    workspace.release(stream);
+    owner.join();
 }
 
 TEST_CASE("cuda_tool CUB wrappers grow the stream's cached workspace", "[cuda][cuda_tool][cub]")

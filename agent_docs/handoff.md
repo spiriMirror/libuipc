@@ -8,7 +8,10 @@
 > **CUDA 12.8 wheel regression (2026-12-15).** Reproduce with the unmodified
 > forward sample 46. Check the first direct Stable Neo-Hookean launch and
 > the CUB workspace before investigating downstream PCG errors. Run
-> `backend_cuda "[cub]"` and the GPU sample suite after changes.
+> `uipc_test_backend_cuda "[cub]"` and the GPU sample suite after changes.
+> The growth test creates its own stream before querying the device.
+> On Windows CUDA 12.8, a cold `cudaGetDevice` can succeed while Memcheck
+> with `--report-api-errors all` reports an internal `cuCtxGetDevice` 201.
 
 > **AL-IPC termination (2026-12-13).** With contact off, each completed
 > outer update advances by a full step. Keep the remaining-weight check
