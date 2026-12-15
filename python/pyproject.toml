@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyuipc"
-version = "1.0.0"
+version = "1.0.1"
 requires-python = ">=3.10, <3.15"
 
 dependencies = [
