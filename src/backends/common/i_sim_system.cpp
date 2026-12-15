@@ -3,6 +3,7 @@
 #include <backends/common/module.h>
 #include <filesystem>
 #include <backends/common/backend_path_tool.h>
+#include <uipc/common/utf8_path.h>
 
 namespace uipc::backend
 {
@@ -106,7 +107,7 @@ std::string_view ISimSystem::BaseInfo::workspace() const noexcept
 std::string ISimSystem::BaseInfo::dump_path(std::string_view _file_) const noexcept
 {
     BackendPathTool tool{m_workspace};
-    return tool.workspace(_file_, "dump").string();
+    return uipc::detail::path_to_utf8(tool.workspace(_file_, "dump"));
 }
 
 const Json& ISimSystem::BaseInfo::config() const noexcept

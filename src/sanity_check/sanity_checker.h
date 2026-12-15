@@ -23,7 +23,7 @@ class SanityChecker : public core::ISanityChecker
     SanityChecker(SanityCheckerCollection& c, core::internal::Scene& s) noexcept;
 
     std::string_view workspace() const noexcept;
-    std::string      this_output_path() const noexcept;
+    std::string      this_output_path(std::string_view filename) const;
 
   protected:
     virtual std::string get_name() const noexcept override;

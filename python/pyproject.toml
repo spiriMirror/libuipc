@@ -75,7 +75,7 @@ dev = ["pytest>=9.0.3"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"*" = ["*.dll", "*.so*", "*.dylib", "*.pyd", "*.pyi", "*.json"]
+"*" = ["*.dll", "*.so*", "*.dylib", "*.pyd", "*.pyi", "*.json", "py.typed"]
 
 [tool.pytest.ini_options]
 addopts = ["-s", "-m", "not example and not cuda"]

@@ -11,6 +11,12 @@
 The Python binding build checks for `typing_extensions` as well as
 `pybind11_stubgen` and NumPy. Stub generation uses
 `typing_extensions.Buffer` on Python versions that lack `collections.abc.Buffer`.
+Check the generated package with `python/tests/test_package_typing.py`.
+Both staging paths keep the binary distribution metadata, the `py.typed`
+marker and the shared stub generator. Keep the SCM archive fallback in
+sync with the native and development versions when bumping a release.
+Standalone CMake places stubs under `<prefix>/uipc` even when the native
+install directory is the prefix itself.
 When changing native class layouts, rebuild all sources using those classes.
 If Ninja prints localized MSVC include traces without tracking the headers,
 check the dependencies with `ninja -t deps` before reusing the build.
@@ -123,7 +129,7 @@ ctest --test-dir build --build-config Release --label-regex fast \
 
 **Catch2 v3.8 filtering, empirically verified**: multiple specs as separate argv entries are combined with **AND** (intersection) — often causing "No tests ran"; **OR must be written inside a single argv separated by commas**: `uipc_test_sim_case "0_abd_gravity,13_fem_3d_gravity"`. List cases: `--list-tests --verbosity quiet` (one case name per line).
 
-**sim_case isolated-process/shard mode**: `python scripts/run_sim_case_isolated.py [--filter '3*'] [--start-from <case>] [--shard-count N --shard-index I] [--timeout 900]` discovers and alphabetically sorts the Catch names, then assigns stable round-robin shards and spawns one process per selected case. `--list-only --manifest <json>` produces a machine-readable selection without running. This remains complementary to the 95-case single-process aggregate, which is required to expose cross-case global-state pollution.
+**Isolated simulation cases.** `python scripts/run_sim_case_isolated.py [--filter '3*'] [--start-from <case>] [--shard-count N --shard-index I] [--timeout 900]` sorts the Catch names, assigns stable round-robin shards and runs each selected case in a fresh process. Use `--list-only --manifest <json>` to save the selection without running. The runner keeps native output as bytes and escapes undecodable bytes in failure diagnostics. Also run the single-process aggregate to catch cross-case global-state pollution.
 
 **Solver diagnostics.** Both pipelines warn and retain the last evaluated
 trial when line search reaches its limit. Inspect `alpha_last`, `E0`,
@@ -196,17 +202,17 @@ standalone `magic_enum_bitwise.hpp` introduced in 0.10.0, used by XMake.
 - docker: `artifacts/` provides compose services such as dev-cmake-cu128/cu130 and dev-xmake.
 - For the version tag and release workflow, see `.cursor/skills/push-tag/SKILL.md`.
 
-`python-wheels.yml` runs `scripts/smoke_test_wheel.py` and the portable pytest
-suite against each installed wheel, then publishes the complete ten-wheel matrix to
-TestPyPI. The release job waits for the index JSON to contain every expected
-CPython/platform variant, installs the exact TestPyPI version, and repeats the
-smoke test before official PyPI publication. A final job performs the same
-matrix/install check against PyPI. `scripts/verify_pypi_release.py` is also the
-local propagation diagnostic. The hosted no-GPU smoke test verifies import,
-native files, version, and `Engine("none")`; the wheel audit separately proves
-that the CUDA backend has no dynamic Toolkit dependency. Neither proves
-driver/GPU execution. That needs a GPU runner/doctor probe before a release can
-be described as CUDA-validated.
+The [Python wheel release procedure](python-wheel-release.md) describes how
+`python-wheels.yml` shares one tested batch across a tag push, a GitHub Release
+and retries. Each wheel runs the portable pytest suite and
+`scripts/smoke_test_wheel.py`. Both package indexes must match the original
+filenames and SHA256 digests. Each index gets a Linux CPython 3.11 smoke test
+using the verified file URL. For an independent comparison, pass the batch
+manifest to `scripts/verify_pypi_release.py --manifest manifest.json --version VERSION`.
+
+The hosted smoke test verifies import, native files, version and
+`Engine("none")`. A separate audit checks the CUDA backend for dynamic Toolkit
+dependencies. Driver and GPU execution require a GPU runner or doctor probe.
 
 The Linux wheel `CIBW_BEFORE_ALL` installs OS build tools with CUDA repositories
 disabled for each `yum` invocation; the pinned image already contains the
@@ -219,8 +225,8 @@ settings are not changed by this retry loop.
 Pull requests that only change `docs/`, `agent_docs/`, README/license prose,
 editor metadata, xmake files, or the independent CMake/docs/xmake workflows are
 excluded from `python-wheels.yml`. The native CMake and xmake workflows also
-ignore `agent_docs/`-only changes. Push, release, and manual publication behavior
-is unchanged: release events still build and validate the full wheel matrix.
+ignore `agent_docs/`-only changes. Branch and manual builds test the wheel
+matrix without publishing packages.
 
 `hotfix_publish.yml` retries the failed jobs of the specified release run.
 GitHub retains the original event, commit, publication environment and wheel

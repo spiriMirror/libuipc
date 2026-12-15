@@ -1,12 +1,35 @@
 from __future__ import annotations
 
+import io
+import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.run_sim_case_isolated import manifest_payload, select_cases
+from scripts.run_sim_case_isolated import main, manifest_payload, select_cases
 
 
 class SimCaseShardTests(unittest.TestCase):
+    def test_non_utf8_diagnostics_preserve_exit_status_and_failure_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            case = Path(directory) / "case.py"
+            case.write_text(
+                "import sys\n"
+                "sys.stdout.buffer.write(b'Error: payload \\xff\\n')\n"
+                "sys.stderr.buffer.write(b'FAILED: details \\xff\\n')\n"
+                "sys.exit(3)\n",
+                encoding="utf-8",
+            )
+            output = io.StringIO()
+            with patch("scripts.run_sim_case_isolated.list_cases", return_value=[str(case)]), \
+                 patch.object(sys, "argv", ["runner", "--exe", sys.executable]), \
+                 redirect_stdout(output):
+                self.assertEqual(main(), 1)
+            self.assertIn("Error: payload", output.getvalue())
+            self.assertIn("FAILED: details", output.getvalue())
+
     def test_shards_are_sorted_disjoint_and_complete(self) -> None:
         cases = ["case_4", "case_1", "case_3", "case_0", "case_2"]
         shards = [

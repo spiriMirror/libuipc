@@ -3,6 +3,7 @@
 #include <context.h>
 #include <spdlog/spdlog.h>
 #include <filesystem>
+#include <uipc/common/utf8_path.h>
 
 namespace uipc::sanity_check
 {
@@ -10,10 +11,14 @@ SanityCheckerCollection::SanityCheckerCollection(std::string_view workspace) noe
 {
     namespace fs = std::filesystem;
 
-    fs::path path{workspace};
-    path /= "sanity_check";
-    fs::exists(path) || fs::create_directories(path);
-    m_workspace = path.string();
+    const auto path = uipc::detail::path_from_utf8(workspace) / "sanity_check";
+    m_workspace     = uipc::detail::path_to_utf8(path);
+    std::error_code ec;
+    fs::create_directories(path, ec);
+    if(ec)
+        logger::warn("Cannot create sanity-check workspace {} (filesystem error {})",
+                     m_workspace,
+                     ec.value());
 }
 
 SanityCheckerCollection::~SanityCheckerCollection() = default;

@@ -167,24 +167,14 @@ void SimEngine::advance_AL()
         return true;
     };
 
-    auto convergence_check = [&]() -> bool
+    auto convergence_check = [&](Float toi_threshold) -> bool
     {
         if(m_dump_surface->view()[0])
         {
             dump_global_surface();
         }
 
-        if(!animation_reach_target())
-            return false;
-
-        if(m_global_active_set_manager)
-        {
-            auto toi_threshold = m_global_active_set_manager->toi_threshold();
-            if(remaining_weight > toi_threshold)
-                return false;
-        }
-
-        return true;
+        return animation_reach_target() && remaining_weight <= toi_threshold;
     };
 
 
@@ -294,6 +284,16 @@ void SimEngine::advance_AL()
             // 4. Nonlinear-Newton Iteration
             m_newton_tolerance_manager->pre_newton(m_current_frame);
 
+            // AL progress also applies without an active set. In that case
+            // each completed outer step is collision-free and has alpha = 1.
+            const Float toi_threshold =
+                m_global_active_set_manager ?
+                    m_global_active_set_manager->toi_threshold() :
+                    world()
+                        .scene()
+                        .config()
+                        .find<Float>("contact/al-ipc/toi_threshold")
+                        ->view()[0];
             auto   newton_max_iter = m_newton_max_iter->view()[0];
             auto   newton_min_iter = m_newton_min_iter->view()[0];
             IndexT newton_iter     = 0;
@@ -388,6 +388,7 @@ void SimEngine::advance_AL()
 
                 // 7) CCD for AL contact
                 m_state = SimEngineState::AdvanceNonPenetrate;
+                alpha   = 1.0;
                 if(m_global_active_set_manager)
                 {
                     Timer timer{"Advance Non-Penetrating Positions"};
@@ -426,7 +427,7 @@ void SimEngine::advance_AL()
                 remaining_weight = details::al_update_remaining_weight(
                     remaining_weight, alpha, completed_outer_steps, k_min);
 
-                bool converged = convergence_check();
+                bool converged = convergence_check(toi_threshold);
                 bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
 
                 if(terminated)

@@ -32,6 +32,17 @@ that World; create a new Engine/World/Scene chain after fixing the input.
 
 ## What a Scene Stores
 
+Scene construction accepts a complete or partial nested JSON object.
+Slash-separated names belong to attribute and schema lookups. In
+`src/core/core/scene_default_config.cpp`, `apply_config_json` checks each
+supplied leaf against the schema before the generic attribute reader can
+narrow an integer or fall back to a default. Only flags marked
+`acceptsBoolean` convert booleans to integer storage. Gravity must have
+three rows containing one finite number each. Both construction and
+`Scene::validate_config` check the relationships between configured
+limits. Follow `apps/tests/core/scene_config.cpp` and
+`python/tests/test_scene_config_schema.py` when adding a new input type.
+
 | Component | Storage model | Important consequence |
 |---|---|---|
 | config | size-one `AttributeCollection` with slash-separated names | `Scene(Json)` validates and copies values; later edits to the input JSON do nothing |
@@ -147,6 +158,11 @@ argument is a Geometry.
 - The built-in default model is enabled with friction `0.5` and resistance
   `1 GPa`; it is not marked “user set” until `default_model(...)` is called.
 - Pair insertion is symmetric. A missing pair resolves to model index 0.
+- Both setters check finite, non-negative friction and finite resistance
+  before inserting or overwriting a row. Negative finite resistance keeps
+  its adaptive-stiffness meaning. `Scene::validate_config` (also called by
+  `World::init`) and `SceneSnapshot` recheck the coefficient columns because
+  mutable views can bypass the setters.
 - `insert` and `default_model` accept only an empty JSON object `{}` for
   per-model `config`; non-empty or non-object values are rejected. `create`
   takes a name, not a config. Returned model configs are empty objects.
@@ -167,6 +183,9 @@ Subscenes filter whether collision/contact is allowed; they are not nested Scene
 objects and do not create separate solvers.
 
 ## Snapshots, Full Serialization, and Incremental Commits
+
+See [workspace paths and scene files](workspace-paths-and-scene-files.md)
+for Windows path conversion, checkpoint layout and filesystem tests.
 
 These three concepts are related but not interchangeable:
 

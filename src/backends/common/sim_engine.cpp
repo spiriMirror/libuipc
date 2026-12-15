@@ -8,6 +8,7 @@
 #include <uipc/backend/engine_create_info.h>
 #include <uipc/backend/visitors/world_visitor.h>
 #include <backends/common/backend_path_tool.h>
+#include <uipc/common/utf8_path.h>
 #include <algorithm>
 #include <vector>
 
@@ -72,18 +73,18 @@ void SimEngine::dump_system_info() const
 
     logger::debug("Built systems:\n{}", m_system_collection);
 
-    fs::path p = fs::absolute(fs::path{workspace()} / "systems.json");
+    fs::path p = fs::absolute(BackendPathTool{workspace()}.workspace() / "systems.json");
     {
         std::ofstream ofs(p);
         ofs << to_json().dump(4);
     }
-    logger::info("System info dumped to {}", p.string());
+    logger::info("System info dumped to {}", uipc::detail::path_to_utf8(p));
 }
 
 std::string SimEngine::dump_path(std::string_view _file_) const noexcept
 {
     BackendPathTool tool{workspace()};
-    return tool.workspace(_file_, "dump").string();
+    return uipc::detail::path_to_utf8(tool.workspace(_file_, "dump"));
 }
 
 span<ISimSystem* const> SimEngine::systems() noexcept
@@ -145,7 +146,7 @@ std::string_view SimEngine::workspace() const noexcept
 
 static constexpr std::string_view dump_file_name = "state";
 
-static bool find_max_dump_frame(std::string_view path, SizeT& max_frame)
+static bool find_max_dump_frame(const std::filesystem::path& path, SizeT& max_frame)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -155,7 +156,7 @@ static bool find_max_dump_frame(std::string_view path, SizeT& max_frame)
     {
         if(!it->is_regular_file(ec))
             continue;
-        const auto                 name = it->path().filename().string();
+        const auto name = uipc::detail::path_to_utf8(it->path().filename());
         const std::string_view     file{name};
         constexpr std::string_view prefix = "state.", suffix = ".json";
         if(!file.starts_with(prefix) || !file.ends_with(suffix)
@@ -184,8 +185,9 @@ bool SimEngine::do_dump()
         return false;
     namespace fs                 = std::filesystem;
     const auto     current_frame = frame();
-    const fs::path marker = fs::path(dump_path(UIPC_RELATIVE_SOURCE_FILE))
-                            / fmt::format("{}.{}.json", dump_file_name, current_frame);
+    const fs::path marker =
+        uipc::detail::path_from_utf8(dump_path(UIPC_RELATIVE_SOURCE_FILE))
+        / fmt::format("{}.{}.json", dump_file_name, current_frame);
     const fs::path pending =
         marker.parent_path() / fmt::format("pending-checkpoint.{}", current_frame);
     // A visible state.<frame>.json identifies a completed checkpoint. A
@@ -257,7 +259,7 @@ bool SimEngine::do_recover(SizeT dst_frame)
         if(try_recover_frame == ~0ull)  // Try to find the max frame
         {
             SizeT max_frame;
-            if(find_max_dump_frame(path, max_frame))
+            if(find_max_dump_frame(uipc::detail::path_from_utf8(path), max_frame))
             {
                 try_recover_frame = max_frame;
             }
@@ -274,7 +276,7 @@ bool SimEngine::do_recover(SizeT dst_frame)
     Json metadata;
     // 2. Check if the dump file is valid
     {
-        std::ifstream ifs(dump_file_path);
+        std::ifstream ifs(uipc::detail::path_from_utf8(dump_file_path));
         if(!ifs)
         {
             logger::info("No dump file {} found, so skip recovery.", dump_file_path);

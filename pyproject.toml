@@ -127,5 +127,7 @@ UIPC_BUILD_PYTHON_WHEEL = "ON"
 UIPC_WITH_CUDA_BACKEND = "ON"
 
 [tool.setuptools_scm]
+# Source archives can lack both the Git checkout and sdist metadata.
+fallback_version = "1.0.0"
 local_scheme = "no-local-version"
 version_scheme = "release-branch-semver"

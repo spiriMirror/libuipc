@@ -87,6 +87,25 @@ before reading positions/transforms or exporting that frame.
   <figcaption>The montage shows successive retrieved frames of one tetrahedron, not multiple bodies in one scene.</figcaption>
 </figure>
 
+## Workspaces, scene files, and checkpoints
+
+Give each world its own writable engine workspace. The engine creates
+missing parent directories. Python accepts Unicode strings for workspace
+and scene file paths. For C++ string arguments, pass UTF-8 bytes. This also
+works on Windows when the system code page differs from UTF-8.
+
+Use `SceneIO(scene).save(filename)` and `SceneIO.load(filename)` for a full
+scene in `.json` or `.bson` format. To transfer just the changes, take a
+`SceneSnapshot` before editing and call `commit(reference, filename)` on the
+edited scene's `SceneIO`. Apply the file with `update(filename)` on a scene
+matching the reference. In Python, `commit`, `update`, and `update_from_json`
+return `None`. Call `commit_to_json(reference)` to obtain a dictionary.
+
+To resume a CUDA run, check that `world.dump()` succeeds. Restore the same
+scene layout and simulation settings, then call `world.recover(frame)` or
+`world.recover()` for the latest saved frame in that workspace. Check the
+return value before advancing.
+
 ## Choose topology, constitution, and constraints together
 
 | Intended behavior | Geometry | Primary constitution | Fixed-state attribute |

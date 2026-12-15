@@ -16,6 +16,21 @@ ROOT = Path(__file__).resolve().parents[2]
 CMAKE = shutil.which("cmake")
 
 
+class PythonStageTests(unittest.TestCase):
+    def test_staging_keeps_binary_distribution_and_package_metadata(self):
+        from scripts.after_build_pyuipc import copy_python_source_code
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            copy_python_source_code(ROOT, root)
+            for relative in ("setup.py", "pyproject.toml", "README.md", "LICENSE",
+                             "src/uipc/py.typed"):
+                self.assertEqual(
+                    (root / "python" / relative).read_bytes(),
+                    (ROOT / "python" / relative).read_bytes(),
+                )
+
+
 @unittest.skipUnless(CMAKE, "CMake is required")
 class CMakePythonRequirementTests(unittest.TestCase):
     def setUp(self):

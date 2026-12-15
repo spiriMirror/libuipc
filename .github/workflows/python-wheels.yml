@@ -41,13 +41,35 @@ on:
 
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  # Serialize the two events for the same tag, including direct releases.
+  group: ${{ github.workflow }}-${{ github.event_name == 'release' && 'push' || github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  resolve-batch:
+    name: Find a tested wheel batch for this tag
+    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ steps.batch.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wheel_release.py resolve
+
   build-wheels:
     name: Build Wheel ${{ matrix.python-version }}-${{ matrix.os }}-cu${{ matrix.cuda }}
-    # This job runs on ALL triggers: PRs, pushes to main, tags, and releases
+    needs: resolve-batch
+    # PR and branch builds have no batch. Either a tag push or a direct release
+    # can be first. The second event and full reruns reuse the recorded run.
+    if: >-
+      !cancelled() && (needs.resolve-batch.result == 'skipped' ||
+      (needs.resolve-batch.result == 'success' && needs.resolve-batch.outputs.run_id == ''))
     runs-on: ${{ matrix.os }}
     concurrency:
       group: ${{ github.event_name }}-${{ github.ref }}-${{ github.base_ref }}-${{ github.head_ref }}-build-wheel-${{ matrix.python-version }}-${{ matrix.os }}-cu${{ matrix.cuda }}
@@ -213,135 +235,177 @@ jobs:
           path: "${{ env.WORKSPACE }}/build/wheelhouse/*.whl"
           overwrite: true
 
-  publish-test-pypi:
-    name: Publish to Test PyPI
+  prepare-batch:
+    name: Record the ten tested wheels or reuse the original run
+    needs: [resolve-batch, build-wheels]
+    if: >-
+      !cancelled() && needs.resolve-batch.result == 'success' &&
+      (needs.build-wheels.result == 'success' || needs.resolve-batch.outputs.run_id != '')
     runs-on: ubuntu-latest
-    needs: build-wheels
-    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     permissions:
-      id-token: write  # Required for trusted publishing (OIDC)
-      contents: read   # Required to read repository contents
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ needs.resolve-batch.outputs.run_id || steps.retry.outputs.run_id || github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # A failed-jobs retry can inherit a plan made before another run sealed
+      # the batch. Check again before recording any new manifest.
+      - id: retry
+        if: needs.resolve-batch.outputs.run_id == '' && github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wheel_release.py resolve
+
+      - name: Collect tested wheels
+        if: needs.resolve-batch.outputs.run_id == '' && steps.retry.outputs.run_id == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: pyuipc-cp*
+          merge-multiple: true
+          path: batch
+
+      - name: Validate the exact release matrix and record SHA256 digests
+        if: needs.resolve-batch.outputs.run_id == '' && steps.retry.outputs.run_id == ''
+        run: python3 scripts/wheel_release.py seal
+
+      - name: Save the batch before uploading anything to a package index
+        if: needs.resolve-batch.outputs.run_id == '' && steps.retry.outputs.run_id == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pyuipc-batch-${{ github.ref_name }}-${{ github.sha }}
+          path: batch/manifest.json
+          if-no-files-found: error
+
+  publish-test-pypi:
+    name: Publish missing wheels to TestPyPI
+    runs-on: ubuntu-latest
+    needs: prepare-batch
+    if: >-
+      !cancelled() && needs.prepare-batch.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     environment:
       name: test-pypi
       url: https://test.pypi.org/p/pyuipc
-    
     steps:
-      - name: Download all wheels
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download the original wheels and manifest
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare-batch.outputs.run_id }}
           pattern: pyuipc-*
           merge-multiple: true
-          path: wheelhouse
+          path: batch
 
-      - name: Publish to Test PyPI
+      - name: Verify hashes and stage missing wheels
+        id: stage
+        run: python3 scripts/wheel_release.py stage
+
+      - name: Publish to TestPyPI
+        if: steps.stage.outputs.publish == 'true'
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
-          packages-dir: wheelhouse
+          packages-dir: upload
           print-hash: true
-          skip-existing: true
           verify-metadata: true
 
-  publish-pypi:
-    name: Publish to PyPI
+  verify-test-pypi:
+    name: Verify TestPyPI release
     runs-on: ubuntu-latest
-    needs: verify-test-pypi
-    if: github.event_name == 'release'
+    needs: [prepare-batch, publish-test-pypi]
+    if: >-
+      !cancelled() && needs.prepare-batch.result == 'success' &&
+      needs.publish-test-pypi.result == 'success'
     permissions:
-      id-token: write  # Required for trusted publishing (OIDC)
-      contents: read   # Required to read repository contents
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: '3.11'
+
+      - name: Download the tested manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare-batch.outputs.run_id }}
+          name: pyuipc-batch-${{ github.ref_name }}-${{ github.sha }}
+          path: batch
+
+      - name: Verify all SHA256 digests and smoke-test the exact TestPyPI file
+        run: |
+          python scripts/wheel_release.py verify
+          UIPC_EXPECTED_VERSION="${GITHUB_REF_NAME#v}" python scripts/smoke_test_wheel.py
+
+  publish-pypi:
+    name: Publish missing wheels to PyPI
+    runs-on: ubuntu-latest
+    needs: [prepare-batch, verify-test-pypi]
+    if: >-
+      !cancelled() && needs.prepare-batch.result == 'success' &&
+      github.event_name == 'release' && needs.verify-test-pypi.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     environment:
       name: pypi
       url: https://pypi.org/p/pyuipc
     steps:
-      - name: Download all wheels
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download the original wheels and manifest
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare-batch.outputs.run_id }}
           pattern: pyuipc-*
           merge-multiple: true
-          path: wheelhouse
+          path: batch
 
-      - name: List downloaded wheels
-        run: |
-          echo "Downloaded wheels:"
-          find wheelhouse -name "*.whl" -type f || echo "No wheels found in wheelhouse/"
-          ls -la wheelhouse/ || true
+      - name: Verify hashes and stage missing wheels
+        id: stage
+        run: python3 scripts/wheel_release.py stage --pypi
 
       - name: Publish to PyPI
+        if: steps.stage.outputs.publish == 'true'
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
         with:
-          packages-dir: wheelhouse
-          print-hash: true
-          skip-existing: true
           attestations: true
-
-  verify-test-pypi:
-    name: Verify Test PyPI release
-    runs-on: ubuntu-latest
-    needs: publish-test-pypi
-    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
-        with:
-          python-version: '3.11'
-
-      - name: Resolve release version
-        id: version
-        shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify Test PyPI wheel matrix
-        run: >-
-          python scripts/verify_pypi_release.py
-          --repository-url https://test.pypi.org
-          --version "${{ steps.version.outputs.version }}"
-
-      - name: Install and smoke-test Test PyPI wheel
-        env:
-          UIPC_EXPECTED_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          python -m pip install --no-cache-dir \
-            --index-url https://test.pypi.org/simple/ \
-            --extra-index-url https://pypi.org/simple/ \
-            "pyuipc==${{ steps.version.outputs.version }}"
-          python scripts/smoke_test_wheel.py
+          packages-dir: upload
+          print-hash: true
+          verify-metadata: true
 
   verify-pypi:
     name: Verify PyPI release
     runs-on: ubuntu-latest
-    needs: publish-pypi
-    if: github.event_name == 'release'
+    needs: [prepare-batch, publish-pypi]
+    if: >-
+      !cancelled() && needs.prepare-batch.result == 'success' &&
+      needs.publish-pypi.result == 'success'
     permissions:
+      actions: read
       contents: read
     steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: '3.11'
 
-      - name: Resolve release version
-        id: version
-        shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Download the tested manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare-batch.outputs.run_id }}
+          name: pyuipc-batch-${{ github.ref_name }}-${{ github.sha }}
+          path: batch
 
-      - name: Verify PyPI wheel matrix
-        run: >-
-          python scripts/verify_pypi_release.py
-          --version "${{ steps.version.outputs.version }}"
-
-      - name: Install and smoke-test PyPI wheel
-        env:
-          UIPC_EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+      - name: Verify all SHA256 digests and smoke-test the exact PyPI file
         run: |
-          python -m pip install --no-cache-dir \
-            "pyuipc==${{ steps.version.outputs.version }}"
-          python scripts/smoke_test_wheel.py
+          python scripts/wheel_release.py verify --pypi
+          UIPC_EXPECTED_VERSION="${GITHUB_REF_NAME#v}" python scripts/smoke_test_wheel.py

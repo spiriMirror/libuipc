@@ -27,6 +27,15 @@ def generate_uipc_stubs(source_dir: Path, output_dir: Path) -> None:
             "json",
         ]
     )
+    # EngineStatus and its nested Type retain a runtime "None" alias for
+    # getattr and __members__. Only None_ is a legal Python declaration.
+    core_stub = package_dir / "_native" / "pyuipc" / "core.pyi"
+    if core_stub.is_file():
+        lines = core_stub.read_text(encoding="utf-8").splitlines(keepends=True)
+        core_stub.write_text(
+            "".join(line for line in lines if not line.lstrip().startswith("None:")),
+            encoding="utf-8",
+        )
 
 
 def main() -> int:

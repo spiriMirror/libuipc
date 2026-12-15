@@ -1,4 +1,5 @@
 #include <uipc/io/simplicial_complex_io.h>
+#include <uipc/common/utf8_path.h>
 #include <uipc/geometry/utils/factory.h>
 #include <uipc/common/list.h>
 #include <igl/readMSH.h>
@@ -367,10 +368,20 @@ SimplicialComplex SimplicialComplexIO::read_stl(std::string_view file_name)
     return trimesh(Vs_new, Fs_new);
 }
 
+static std::FILE* open_mesh_output(std::string_view filename)
+{
+    const auto path = uipc::detail::path_from_utf8(filename);
+#ifdef _WIN32
+    return ::_wfopen(path.c_str(), L"w");
+#else
+    return std::fopen(path.c_str(), "w");
+#endif
+}
+
 void SimplicialComplexIO::write(std::string_view file_name, const SimplicialComplex& sc)
 {
-    fs::path path{file_name};
-    auto     ext = path.extension().string();
+    const auto path = uipc::detail::path_from_utf8(file_name);
+    auto       ext  = path.extension().string();
     // lowercase the extension
     std::ranges::transform(ext, ext.begin(), ::tolower);
     if(ext == ".obj")
@@ -399,7 +410,7 @@ void SimplicialComplexIO::write_obj(std::string_view file_name, const Simplicial
                                           sc.dim())};
     }
 
-    auto fp = std::fopen(file_name.data(), "w");
+    auto fp = open_mesh_output(file_name);
 
     if(!fp)
     {
@@ -504,7 +515,7 @@ void SimplicialComplexIO::write_msh(std::string_view file_name, const Simplicial
 {
     const auto Dim = sc.dim();
 
-    auto fp = std::fopen(file_name.data(), "w");
+    auto fp = open_mesh_output(file_name);
 
     if(!fp)
     {

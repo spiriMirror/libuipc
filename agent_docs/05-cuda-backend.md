@@ -109,6 +109,12 @@ AL-IPC keeps the final backtrack for the next inner iteration and advances
 its collision-free state only through the usual outer CCD update.
 Strict mode promotes only Newton exhaustion to an iteration-limit error.
 
+Check the AL remaining weight even when there is no active-set manager.
+Each completed unconstrained outer update has a safe fraction of one.
+The configured delay counts outer updates, so a backtracked inner solve
+can take additional Newton steps. See `test_al_outer_progress_without_collisions`
+for a spring with an analytic endpoint and a strict budget control.
+
 The 12-tet drop in `94_fem_3d_line_search_exhaustion_continue` checks that
 Newton can continue at impact after the search limit. The Python contact
 export test checks the retained trial's energy and compares the next frame's
@@ -1733,6 +1739,25 @@ Graph-stability design (no rebuilds from contact-pair fluctuation):
 - For debugging, use `cuda_tool::debug_sync_all()` as a fail-fast barrier; kernel assertions use `UIPC_KERNEL_ASSERT` (gated by `uipc::RUNTIME_CHECK`).
 - Check `isfinite`; add conservative guards for division by zero / square roots of negatives.
 - When modifying solvers/kernels, follow the debug loop in `.cursor/skills/simulation-dev/SKILL.md`.
+
+## Racecheck on Windows
+
+On Windows with CUDA 12.8.1 Compute Sanitizer, host backtraces can keep
+Python test frames and their engines alive until process shutdown. A test
+that only inspects frame statistics can still have a velocity update in
+flight. Finish the work with `world.sync()` after the assertions in
+`test_al_no_contact_honors_configured_delay`. A passing pytest line alone
+does not verify a clean exit. Check both the process status and the final
+Racecheck summary. For diagnosis, compare `--show-backtrace host` with
+`--show-backtrace device` while keeping hazard detection enabled.
+
+For the shared `block_updates_p` flag in the fused PCG direction kernel,
+compare the same input across graph modes 0, 1 and 2. A write-after-read
+report spanning successive WHILE body launches can occur even for a
+single block with one writer, an unconditional barrier and a final read.
+The same kernel in an unrolled graph runs cleanly. Check the reported
+addresses, access order and iteration data before classifying a new
+report. This observation does not cover global memory or other kernels.
 
 ## Performance Analysis Toolchain
 

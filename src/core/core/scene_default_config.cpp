@@ -1,6 +1,7 @@
 #include "scene_default_config.h"
 #include <uipc/common/unit.h>
 #include <cmath>
+#include <limits>
 
 namespace uipc::core
 {
@@ -51,7 +52,7 @@ static SceneConfigContract make_scene_config_contract()
         entries[key_string] = std::move(entry);
     };
 
-    const Json flag{{"enum", Json::array({0, 1})}};
+    const Json flag{{"enum", Json::array({0, 1})}, {"acceptsBoolean", true}};
 
     add("dt",
         Float{0.01},
@@ -435,18 +436,6 @@ Json scene_config_schema()
                 {"entries", std::move(entries)}};
 }
 
-static SizeT numeric_component_count(const Json& value)
-{
-    if(value.is_number())
-        return 1;
-    if(!value.is_array())
-        return 0;
-    SizeT count = 0;
-    for(auto& child : value)
-        count += numeric_component_count(child);
-    return count;
-}
-
 static void validate_finite(std::string_view path, const Json& value)
 {
     if(value.is_number_float())
@@ -476,17 +465,30 @@ static void validate_config_value(std::string_view path, const Json& value, cons
                       value.type_name(),
                       value.dump());
 
-    if(entry.value("finite", false))
-        validate_finite(path, value);
+    if(value.is_number_integer() && type == "integer")
+    {
+        // Check before narrowing, including unsigned JSON numbers above INT64_MAX.
+        const auto number = value.get<double>();
+        UIPC_ASSERT_THROW(number >= std::numeric_limits<IndexT>::lowest()
+                              && number <= std::numeric_limits<IndexT>::max(),
+                          "Invalid scene config '{}': {} is outside the IndexT range.",
+                          path,
+                          value.dump());
+    }
     if(entry.contains("componentCount"))
     {
         const auto expected = entry["componentCount"].get<SizeT>();
-        UIPC_ASSERT_THROW(numeric_component_count(value) == expected,
-                          "Invalid scene config '{}': expected {} numeric components, got {}.",
+        UIPC_ASSERT_THROW(value.size() == expected,
+                          "Invalid scene config '{}': expected a {}-row column vector.",
                           path,
-                          expected,
-                          numeric_component_count(value));
+                          expected);
+        for(const auto& row : value)
+            UIPC_ASSERT_THROW(row.is_array() && row.size() == 1 && row[0].is_number(),
+                              "Invalid scene config '{}': each column vector row must contain one number.",
+                              path);
     }
+    if(entry.value("finite", false))
+        validate_finite(path, value);
     if(entry.contains("const"))
     {
         UIPC_ASSERT_THROW(value == entry["const"],
@@ -536,6 +538,25 @@ static void validate_config_value(std::string_view path, const Json& value, cons
                           entry["exclusiveMaximum"].get<double>());
 }
 
+static void validate_config_relationships(const geometry::AttributeCollection& config)
+{
+    auto number = [&](std::string_view name)
+    { return config.find(name)->to_json(0).get<double>(); };
+
+    UIPC_ASSERT_THROW(number("newton/min_iter") <= number("newton/max_iter"),
+                      "Invalid scene config: newton/min_iter must not exceed "
+                      "newton/max_iter.");
+    const auto min_kappa  = number("contact/adaptive/min_kappa");
+    const auto init_kappa = number("contact/adaptive/init_kappa");
+    const auto max_kappa  = number("contact/adaptive/max_kappa");
+    UIPC_ASSERT_THROW(min_kappa <= init_kappa && init_kappa <= max_kappa,
+                      "Invalid scene config: require contact/adaptive/min_kappa <= "
+                      "init_kappa <= max_kappa (got {}, {}, {}).",
+                      min_kappa,
+                      init_kappa,
+                      max_kappa);
+}
+
 void validate_scene_config(const geometry::AttributeCollection& config)
 {
     const auto  schema  = scene_config_schema();
@@ -563,21 +584,7 @@ void validate_scene_config(const geometry::AttributeCollection& config)
         validate_config_value(name, attribute->to_json(0), entry);
     }
 
-    auto number = [&](std::string_view name)
-    { return config.find(name)->to_json(0).get<double>(); };
-
-    UIPC_ASSERT_THROW(number("newton/min_iter") <= number("newton/max_iter"),
-                      "Invalid scene config: newton/min_iter must not exceed "
-                      "newton/max_iter.");
-    const auto min_kappa  = number("contact/adaptive/min_kappa");
-    const auto init_kappa = number("contact/adaptive/init_kappa");
-    const auto max_kappa  = number("contact/adaptive/max_kappa");
-    UIPC_ASSERT_THROW(min_kappa <= init_kappa && init_kappa <= max_kappa,
-                      "Invalid scene config: require contact/adaptive/min_kappa <= "
-                      "init_kappa <= max_kappa (got {}, {}, {}).",
-                      min_kappa,
-                      init_kappa,
-                      max_kappa);
+    validate_config_relationships(config);
 }
 
 static Json& nested_json(Json& j, const std::string_view path)
@@ -619,96 +626,55 @@ Json to_config_json(const geometry::AttributeCollection& config)
     return j;
 }
 
-static const Json* find_nested_json(const Json& j, const std::string_view path)
+static void apply_config_json(geometry::AttributeCollection& config,
+                              const Json&                    entries,
+                              const Json&                    object,
+                              const std::string&             prefix)
 {
-    size_t      pos     = 0;
-    const Json* current = &j;
-    while(true)
+    for(const auto& [key, value] : object.items())
     {
-        size_t next_pos = path.find('/', pos);
-        auto   key      = path.substr(pos, next_pos - pos);
-
-        if(!current->is_object())
+        const std::string path = prefix.empty() ? key : fmt::format("{}/{}", prefix, key);
+        UIPC_ASSERT_THROW(key.find('/') == std::string::npos,
+                          "Invalid scene config key '{}': use nested objects instead of slash-separated keys.",
+                          path);
+        auto entry = entries.find(path);
+        if(entry != entries.end())
         {
-            return nullptr;
-        }
-
-        auto it = current->find(key);
-        if(it == current->end())
-        {
-            return nullptr;
-        }
-
-        if(next_pos == std::string_view::npos)
-        {
-            return &(*it);
-        }
-
-        current = &(*it);
-        pos     = next_pos + 1;
-    }
-}
-
-static void throw_on_unknown_config_keys(const geometry::AttributeCollection& schema,
-                                         const Json&        j,
-                                         const std::string& prefix)
-{
-    if(!j.is_object())
-        return;
-    for(const auto& [key, value] : j.items())
-    {
-        std::string path = prefix.empty() ? key : fmt::format("{}/{}", prefix, key);
-        if(schema.find(path) != nullptr)
-            continue;  // registered leaf key
-        if(value.is_object())
-        {
-            // intermediate node: acceptable only if some registered key lives below it
-            bool is_prefix_of_registered = false;
-            for(auto& name : schema.names())
-            {
-                if(name.size() > path.size() && name.starts_with(path)
-                   && name[path.size()] == '/')
-                {
-                    is_prefix_of_registered = true;
-                    break;
-                }
-            }
-            UIPC_ASSERT_THROW(is_prefix_of_registered,
-                              "Unknown scene config key \"{}\": nothing is registered under it "
-                              "(typo, or a missing default registration in scene_default_config.cpp)",
-                              path);
-            throw_on_unknown_config_keys(schema, value, path);
+            // Only explicit flags accept JSON booleans. Validate the raw input
+            // before the generic attribute reader can truncate or ignore it.
+            Json input = value;
+            if(value.is_boolean() && entry->value("acceptsBoolean", false))
+                input = static_cast<IndexT>(value.get<bool>());
+            validate_config_value(path, input, *entry);
+            auto attr = config.find(path);
+            UIPC_ASSERT_THROW(attr, "Scene config attribute '{}' is missing.", path);
+            attr->from_json_array(Json::array({input}));
             continue;
         }
-        UIPC_ASSERT_THROW(false,
-                          "Unknown scene config key \"{}\" (typo, or a missing default "
-                          "registration in scene_default_config.cpp)",
+
+        const auto branch     = path + "/";
+        bool       registered = false;
+        for(const auto& [name, _] : entries.items())
+        {
+            if(name.starts_with(branch))
+            {
+                registered = true;
+                break;
+            }
+        }
+        UIPC_ASSERT_THROW(registered, "Unknown scene config key '{}'.", path);
+        UIPC_ASSERT_THROW(value.is_object(),
+                          "Invalid scene config '{}': expected a nested object.",
                           path);
+        apply_config_json(config, entries, value, path);
     }
 }
 
 void from_config_json(geometry::AttributeCollection& config, const Json& j)
 {
-    // Reject unknown keys up front: the forward loop below only visits keys that
-    // are registered in the default schema, so unregistered keys set by the user
-    // would otherwise be silently dropped (a real source of "parameter set but
-    // never applied" bugs).
-    throw_on_unknown_config_keys(config, j, "");
-
-    auto names = config.names();
-    for(auto& name : names)
-    {
-        auto attr = config.find(name);
-        UIPC_ASSERT_THROW(attr != nullptr, "Attribute '{}' not found in config.", name);
-        auto sub_json = find_nested_json(j, name);
-        if(sub_json != nullptr)
-        {
-            // wrap it in an array to use from_json_array
-            Json wrapper_array = Json::array();
-            wrapper_array.push_back(*sub_json);
-            attr->from_json_array(wrapper_array);
-        }
-    }
-    validate_scene_config(config);
+    UIPC_ASSERT_THROW(j.is_object(), "Scene config must be a JSON object.");
+    const auto schema = scene_config_schema();
+    apply_config_json(config, schema.at("entries"), j, "");
+    validate_config_relationships(config);
 }
 }  // namespace uipc::core
