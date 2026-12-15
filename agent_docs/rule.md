@@ -83,6 +83,12 @@ record it here in the same commit.**
   `external/METIS` or `external/GKlib` source trees or targets. Keep the CMake
   and XMake source boundary equivalent. (Set 2026-09-03.)
 
+- **Verify the TestPyPI wheel on a real GPU before publishing to PyPI.**
+  Download the actual release wheel from TestPyPI, match it to the batch
+  manifest, and run forward samples 46 through 51 and Wrecking Balls with
+  their default frame counts. Require successful CUDA convergence throughout.
+  (Set 2026-12-15.)
+
 ## Geometry
 
 - **Native tetrahedralization belongs in `src/geometry/tetrahedralization/`.**

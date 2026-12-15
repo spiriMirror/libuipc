@@ -15,11 +15,8 @@
  * limitations under the License.
  */
 
-// cuda_tool's CUB wrappers run on the stream's cached workspace: a call that
-// fits runs once, a call that needs more temporary storage than the
-// workspace holds (CUB returns cudaErrorInvalidValue before it launches
-// anything) grows the workspace and runs again; either way the result is
-// CUB's.
+// Query each operation's scratch requirement before dispatch and reuse the
+// stream's cached workspace whenever it fits.
 // DeviceRadixSort::SortPairs sorts by the requested bit range.
 
 #include <app/app.h>
@@ -32,6 +29,44 @@
 #include <vector>
 
 namespace cuda_tool = uipc::backend::cuda_tool;
+
+TEST_CASE("CUB grows the stream workspace before dispatch", "[cuda][cuda_tool][cub][cub_workspace]")
+{
+    // Reproduce a small operation followed by a larger one on the same stream.
+    // A real OneSweep sort may already issue a memset on the undersized path.
+    using namespace cuda_tool::details;
+    cuda_tool::SideStream owner;
+    const auto            stream    = owner.fork();
+    auto&                 workspace = cub_workspace(stream);
+    // A new stream may reuse a previously destroyed stream's handle.
+    workspace.release(stream);
+    int executions = 0;
+    int undersized = 0;
+    for(size_t required : {size_t{16}, size_t{4096}, size_t{0}})
+    {
+        run_with_temp_storage(
+            [&](void* storage, size_t& bytes, cudaStream_t) -> cudaError_t
+            {
+                if(!storage)
+                {
+                    bytes = required;
+                    return cudaSuccess;
+                }
+                if(bytes < required)
+                {
+                    ++undersized;
+                    return cudaErrorInvalidValue;
+                }
+                ++executions;
+                return cudaSuccess;
+            },
+            stream);
+    }
+    CHECK(undersized == 0);
+    CHECK(executions == 3);
+    workspace.release(stream);
+    owner.join();
+}
 
 TEST_CASE("cuda_tool CUB wrappers grow the stream's cached workspace", "[cuda][cuda_tool][cub]")
 {

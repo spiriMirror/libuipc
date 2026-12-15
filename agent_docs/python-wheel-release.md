@@ -1,10 +1,10 @@
 # Publishing the tested Python wheels
 
 The release workflow uses one batch of ten wheels for a stable tag and commit.
-A tag push exercises TestPyPI. Publishing a GitHub Release also enables the
-production PyPI jobs. A release created directly on GitHub can start the batch
-when the tag push has not run. The two events for the same tag share a
-concurrency group, so an event that arrives during a build waits for it.
+Push the tag and wait for the TestPyPI jobs. Verify a downloaded wheel on
+a GPU and attach the report to a draft GitHub Release before publishing it.
+Publication triggers the production PyPI jobs. Both events share a concurrency
+group for the tag.
 
 ## How the workflow selects files
 
@@ -26,8 +26,35 @@ concurrency group, so an event that arrives during a build waits for it.
    come from PyPI. The production upload also rechecks the entire TestPyPI
    matrix before it stages any files.
 
+## Verify the TestPyPI wheel on a GPU
+
+Check out the tag and initialize `libuipc-samples`. Extract `manifest.json`
+from the tag run's batch artifact. Use an isolated Python environment on a
+CUDA machine. Select the affected Python and platform for a regression
+(for v1.0.1 use Windows CPython 3.12). Set `VERSION` to the numeric version
+and `WHEEL` to the path of the downloaded file.
+
+```bash
+git submodule update --init libuipc-samples
+python scripts/verify_pypi_release.py --version "$VERSION" --manifest manifest.json --repository-url https://test.pypi.org
+python -m pip download --no-cache-dir --only-binary=:all: --no-deps --index-url https://test.pypi.org/simple "pyuipc==$VERSION" -d output/test-wheel
+python -m pip install "$WHEEL"
+python scripts/verify_release_gpu.py --manifest manifest.json --wheel "$WHEEL" --output-dir output/release-check
+```
+
+The script compares the installed package with the batch wheel, extracts the
+tag's pinned sample inputs, and requires completed, converged CUDA frames for
+forward samples 46 through 51 and Wrecking Balls (870 frames). Keep the detailed
+`report.json` and logs private. Attach only `output/release-check/release-gpu.json`
+to the draft. This maintainer-provided report identifies the tested wheel and
+sample revision. The production workflow validates it against the original
+batch and checks each benchmark's frame counts before staging any files.
+
 ## Recovering a failed run
 
+- If the release was published early, wait for TestPyPI verification, complete
+  the GPU check, attach the passing report and rerun the failed production jobs.
+  A failed simulation blocks publication. Fix the issue and cut a new version.
 - For a failed build or temporary index outage, retry failed jobs on the
   original run. The manual hotfix workflow accepts a GitHub Release run ID.
   Repeating a partial upload stages only the remaining matching batch files.

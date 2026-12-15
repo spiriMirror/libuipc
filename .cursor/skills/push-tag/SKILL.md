@@ -28,11 +28,15 @@ Push a new tag to the upstream repository. Optionally create a GitHub release.
 
 3. **Create and push tag**
    ```bash
-   git tag <TAG>
+   git tag <TAG> <VERIFIED_COMMIT>
    git push origin refs/tags/<TAG>
    ```
 
-4. **Create release (if requested)**
+4. **Verify the downloaded TestPyPI wheel on a GPU before publication**
+   - Wait for the tag workflow and follow the [release GPU check](../../../agent_docs/python-wheel-release.md#verify-the-testpypi-wheel-on-a-gpu).
+   - Require all seven pinned samples to pass. Keep the full report and logs local.
+
+5. **Create release (if requested)**
    - **Generate structured release notes** (do not use `--generate-notes`):
      1. Get commits between previous tag and `<TAG>`:
         ```bash
@@ -47,8 +51,8 @@ Push a new tag to the upstream repository. Optionally create a GitHub release.
      4. Use concise, user-facing language. Group related changes. Avoid raw commit hashes or jargon unless helpful.
      5. Write notes to a temp file (e.g. `release_notes.md`) and create the release:
         ```bash
-        gh release create <TAG> --repo spiriMirror/libuipc --notes-file release_notes.md
-        rm release_notes.md
+        gh release create <TAG> output/release-check/release-gpu.json --verify-tag --draft --repo spiriMirror/libuipc --notes-file release_notes.md
+        gh release edit <TAG> --repo spiriMirror/libuipc --draft=false
         ```
 
 **Note:** Always use `--repo spiriMirror/libuipc` to reference the upstream repository.

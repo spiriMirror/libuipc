@@ -1387,13 +1387,16 @@ grids. The later call (`prelaunch_assembly(true)`) issues the rest: the
 kinetic term, the beside-contact reporters and their gradient additions on a
 second stream that starts from the clears, then on the FEM stream the
 remaining doublet additions, the join of the second stream, the fix-up and
-`in_place_done()`. When its 256-thread grid exceeds the cap,
-`StableNeoHookean3D` launches the narrowest of 384, 416, 448 and 480 threads
+`in_place_done()`. `StableNeoHookean3D` queries occupancy for its direct
+gradient/Hessian kernel. The doublet kernel can use fewer registers,
+so its recommended block size can exceed the direct kernel's legal limit.
+The direct path checks each launch before marking gradients as written.
+When its default grid exceeds the cap, it launches the narrowest of 384, 416, 448 and 480 threads
 per block that covers its elements in one round within the cap
 (`StableNeoHookean3D_compute_direct_gradient_hessian_wide_kernel<Wide>`,
 `__launch_bounds__(Wide, 1)`, so that one block still fills an SM: a round on
 a full SM is bound by its FP64 pipe and lasts in proportion to the block
-width); a cap that would need wider blocks keeps the 256-thread kernel, which
+width). A cap that would need wider blocks keeps the default kernel, which
 then loops over the elements with `block_cap()` blocks. Every element runs
 the same code in every variant. The `in_place_prelaunch` backend test drives
 this call too
@@ -1415,7 +1418,9 @@ legacy-stream shell producers `fem_mas_soft_vertex_stitch_regression` saw
 triplets with a row index and a cleared column index). The in-place
 prelaunch checks this whenever the producers' extents change: it launches
 them while a blocking stream captures (`LegacyStreamCheck`), so a launch
-into the legacy stream fails and the assertion names the contract.
+into the legacy stream fails. `finish()` checks both the pending launch
+error and the capture result. A successful capture alone cannot prove that
+a producer ran.
 
 ### Warp-cooperative ABD diagonal inversion
 
@@ -1780,7 +1785,7 @@ report. This observation does not cover global memory or other kernels.
 | `launch.h` | `best_block_dim/best_grid_dim` (occupancy-based block size / grid computation); `spread_block_dim/spread_grid_dim` (one-warp blocks for FP64-heavy per-item kernels over short lists) |
 | `buffer.h` | `DeviceVector/DeviceBuffer/DeviceVar/DeviceBuffer2D`, `BufferLaunch`. `resize()` value-initializes growth; `resize_discard()` is for fully regenerated output and grows to 150% of the latest requirement; `resize_preserve()` retains the old logical range without initializing the new range. Exact and amortized preserve/discard reserve variants make ownership and growth policy explicit. `PinnedHostBuffer` is a page-locked host array whose `copy_from` enqueues a device-to-host copy without blocking, so several small read-backs share one stream synchronization (a copy into pageable memory waits for the stream on its own). `ReadbackBuffer` holds read-backs whose producer stores them directly (see "Read-backs" below): `device_data()` is where the producer stores, `enqueue_copy(s)` follows it, `data()` is read after synchronizing `s`; `mapped_readbacks()` decides the path, and `store_value()` stores a host value into device memory or a read-back slot. `device_allocation_epoch()` counts every allocation, free and move of a `DeviceVar`/`DeviceVector` (work recorded with buffer pointers, such as a cached graph, stays valid while it is unchanged). |
 | `copy_batch.h` | `CopyBatch` collects device-to-device copies and zero fills of non-overlapping ranges (`copy()`, `zero()`) and enqueues them with `launch()` as one kernel over 8-byte words (a range that is not made of whole words gets its own `cudaMemcpyAsync`/`cudaMemsetAsync`): the same bytes, one launch. Used for the copies that open a line search |
-| `cub.h` | Thin wrappers (pointer-style) for `DeviceReduce/Scan/Select/Partition/RadixSort/MergeSort/RunLengthEncode` + warp-level cub headers; **temporary storage uses a stream-level workspace cache** (`details::cub_temp_storage`, grows 2× on demand, reused across calls — per-call cudaMalloc/cudaFree costs ~10-100µs each and implicitly synchronizes with the device, which once caused a ~15%/frame performance regression in the 6_wrecking_balls scene). Each wrapper calls CUB once, on the stream's whole workspace (`details::run_with_temp_storage`): CUB returns `cudaErrorInvalidValue` before it launches anything when the storage is too small, and only then is the size queried, the workspace grown and the call repeated (a separate size query would repeat the dispatch's host work, about 2.5 µs per call). Every call's error is checked, so a wrapper's callable returns CUB's `cudaError_t` |
+| `cub.h` | Pointer-style CUB wrappers and warp utilities. `details::run_with_temp_storage` queries the size before dispatch and reuses the per-device, per-stream workspace, growing it to twice the requested size when needed. An undersized buffer can reach a device operation inside OneSweep radix sort before CUB returns an error. A zero-byte operation still needs a non-null pointer for execution. Check the return code of both calls. |
 | `linear_system.h` + `linear_reduction.h` + `linear_system/views.h` | `DeviceTripletMatrix/DoubletVector/DenseVector/BCOOMatrix/BSRMatrix/DenseMatrix` + full set of views (Triplet/Doublet/DenseVector/BCOO) + `LinearSystemContext`; dot/norm use named partial-reduction kernels, persistent geometrically grown partial/result buffers, the per-stream CUB workspace, and scaled-square norm accumulation without cuBLAS |
 | `eigen.h` + `eigen/` | Device-side small-matrix math (`eigen::evd/svd/pd/inverse/atomic_add`). The family originated in the MUDA migration; current `svd/pd` use `algorithm/qr_svd.hpp` with signed-SVD fixup and native float/double precision. |
 | `debug.h` | `debug_sync_all/check_finite` + the `UIPC_KERNEL_ASSERT/ERROR/WARN` macro family (gated by `uipc::RUNTIME_CHECK`) |

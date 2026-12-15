@@ -599,25 +599,31 @@ namespace
         ~LegacyStreamCheck()
         {
             if(m_stream)
-                (void)passed();
+                (void)end_capture();
         }
         LegacyStreamCheck(const LegacyStreamCheck&)            = delete;
         LegacyStreamCheck& operator=(const LegacyStreamCheck&) = delete;
-        // false: a producer used the legacy stream (its launch did not run)
-        bool passed()
+        void               finish()
         {
             if(!m_stream)
-                return true;
+                return;
+            // A failed producer launch can leave the capture itself valid.
+            // Report the launch error before consuming any unwritten blocks.
+            const cudaError_t capture = end_capture();
+            CUDA_TOOL_CHECK(cudaGetLastError());
+            CUDA_TOOL_CHECK(capture);
+        }
+
+      private:
+        cudaError_t end_capture() noexcept
+        {
             cudaGraph_t graph = nullptr;
             cudaError_t e     = cudaStreamEndCapture(m_stream, &graph);
             if(graph)
                 cudaGraphDestroy(graph);
             m_stream = nullptr;
-            (void)cudaGetLastError();  // the failed launch's error
-            return e == cudaSuccess;
+            return e;
         }
-
-      private:
         cudaStream_t m_stream = nullptr;
     };
 }  // namespace
@@ -654,9 +660,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_ahead(GlobalLinearSystem::Pre
                            ahead_gradients,
                            &ahead_added_directly,
                            info.elastic_block_cap());
-        UIPC_ASSERT(guard.passed(),
-                    "A FEM producer launched outside AssembleInfo::stream() "
-                    "(after-contact reporter)");
+        guard.finish();
     }
     ahead_stream  = stream;
     ahead_pending = true;
@@ -672,9 +676,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_rest(GlobalLinearSystem::Prel
         LegacyStreamCheck guard{stream_check_stream, ahead_check};
         _compute_kinetic(false, H, light);
         _compute_reporters(false, H, light, ReporterSet::BesideContact);
-        UIPC_ASSERT(guard.passed(),
-                    "A FEM producer launched outside AssembleInfo::stream() "
-                    "(kinetic or beside-contact reporter)");
+        guard.finish();
     }
     stream_checked_hessians  = prelaunched_hessian_count;
     stream_checked_gradients = prelaunched_gradient_count;
@@ -754,9 +756,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
         LegacyStreamCheck guard{stream_check_stream, check};
         _compute_kinetic(false, H, stream);
         _compute_reporters(false, H, stream, ReporterSet::BesideContact);
-        UIPC_ASSERT(guard.passed(),
-                    "A FEM producer launched outside AssembleInfo::stream() "
-                    "(kinetic or beside-contact reporter)");
+        guard.finish();
     }
 
     // after the contact assembly kernels (ahead of them: right away)
@@ -788,9 +788,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
                            G,
                            &added_directly,
                            info.ahead_of_contact() ? info.elastic_block_cap() : 0);
-        UIPC_ASSERT(guard.passed(),
-                    "A FEM producer launched outside AssembleInfo::stream() "
-                    "(after-contact reporter)");
+        guard.finish();
     }
     stream_checked_hessians  = prelaunched_hessian_count;
     stream_checked_gradients = prelaunched_gradient_count;
