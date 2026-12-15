@@ -434,10 +434,10 @@ class StableNeoHookean3D final : public FEM3DConstitution
         if(n > 0 && !engine().is_backward() && info.direct_gradients_available()
            && !info.gradient_only())
         {
-            // same launch shape as the doublet kernel, within the grid cap
+            // The direct kernel can use more registers per thread than the doublet kernel.
+            // Size the block for the actual launch before applying the grid cap.
             auto k = StableNeoHookean3D_compute_direct_gradient_hessian_kernel;
-            auto d = StableNeoHookean3D_do_compute_gradient_hessian_kernel<true>;
-            const int default_bd = cuda_tool::best_block_dim(d);
+            const int default_bd = cuda_tool::best_block_dim(k);
             int       grid       = (n + default_bd - 1) / default_bd;
             if(info.block_cap() > 0 && grid > info.block_cap())
             {
@@ -476,6 +476,7 @@ class StableNeoHookean3D final : public FEM3DConstitution
                         info.rest_volumes(),
                         info.dt(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                     info.gradients_added_directly();
                     return;
                 }
@@ -491,6 +492,7 @@ class StableNeoHookean3D final : public FEM3DConstitution
                                                           info.rest_volumes(),
                                                           info.dt(),
                                                           n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
                 info.gradients_added_directly();
                 return;
             }
@@ -509,6 +511,7 @@ class StableNeoHookean3D final : public FEM3DConstitution
                                               info.rest_volumes(),
                                               info.dt(),
                                               n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
             info.gradients_added_directly();
             return;
         }

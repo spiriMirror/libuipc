@@ -95,28 +95,17 @@ namespace details
         return reinterpret_cast<std::byte*>(buf.data());
     }
 
-    // Run on the stream's workspace in one call: cub sizes its temporaries
-    // on every call and, when the storage it is given is too small, returns
-    // cudaErrorInvalidValue before it launches anything. Only then query,
-    // grow the workspace and run. Where the temporaries live changes no
-    // result; the size query would repeat the dispatch's host work.
+    // Query before each dispatch. An undersized workspace can reach a device
+    // operation inside CUB (e.g. a OneSweep radix-sort memset) before CUB
+    // returns an error. Keep reusing the allocation on this stream.
     template <typename Fn>
     void run_with_temp_storage(Fn&& fn, cudaStream_t stream)
     {
-        auto& buf = cub_workspace(stream);
-        if(buf.capacity() > 0)
-        {
-            size_t capacity = buf.capacity();
-            cudaError_t e = fn(reinterpret_cast<std::byte*>(buf.data()), capacity, stream);
-            if(e == cudaSuccess)
-                return;
-            if(e != cudaErrorInvalidValue)
-                CUDA_TOOL_CHECK(e);
-        }
         size_t temp_bytes = 0;
-        CUDA_TOOL_CHECK(fn(nullptr, temp_bytes, stream));  // query
-        std::byte* temp = temp_bytes ? cub_temp_storage(temp_bytes, stream) : nullptr;
-        CUDA_TOOL_CHECK(fn(temp, temp_bytes, stream));  // run
+        CUDA_TOOL_CHECK(fn(nullptr, temp_bytes, stream));
+        // A null pointer always means a size query, even for zero scratch bytes.
+        std::byte* temp = cub_temp_storage(temp_bytes ? temp_bytes : 1, stream);
+        CUDA_TOOL_CHECK(fn(temp, temp_bytes, stream));
     }
 }  // namespace details
 

@@ -1,5 +1,12 @@
 # 09 — Known Issues, Tech Debt, and Roadmap
 
+The v1.0.0 Windows CPython 3.12 wheel can fail on sample 46. On an RTX 4090
+the CUDA 12.8 build launched 320 threads for a direct kernel limited to 256.
+Launch error 701 left invalid Hessian indices, later reported as offset -3
+and error 719. The fix sizes the block for the actual kernel and checks
+the launch. A separate invalid OneSweep memset during workspace growth
+is fixed by querying CUB before execution. Keep the original sample inputs.
+
 The December 2026 audit added regression coverage for optimizer closures,
 rest-dependent mass at initialization, external frame-zero writes, BDF2
 velocity updates, callback lifetimes, scene persistence, sparse object IDs,

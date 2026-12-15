@@ -1,5 +1,10 @@
 # Handoff — Current State of the Repo
 
+> **CUDA 12.8 wheel regression (2026-12-15).** Reproduce with the unmodified
+> forward sample 46. Check the first direct Stable Neo-Hookean launch and
+> the CUB workspace before investigating downstream PCG errors. Run
+> `backend_cuda "[cub]"` and the GPU sample suite after changes.
+
 > **AL-IPC termination (2026-12-13).** With contact off, each completed
 > outer update advances by a full step. Keep the remaining-weight check
 > and the configured semi-implicit delay. Exercise both contact settings
