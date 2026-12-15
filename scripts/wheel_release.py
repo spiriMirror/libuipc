@@ -17,14 +17,17 @@ from pathlib import Path
 
 if __package__:
     from . import verify_pypi_release as index
+    from . import verify_release_gpu
 else:
     import verify_pypi_release as index
+    import verify_release_gpu
 
 
 PACKAGE = "pyuipc"
 TEST_PYPI = "https://test.pypi.org"
 PYPI = "https://pypi.org"
 MANIFEST = Path("batch/manifest.json")
+GPU_REPORT = Path("release-gpu.json")
 UPLOAD = Path("upload")
 
 
@@ -178,6 +181,9 @@ def main() -> None:
         hashes = index.read_manifest(MANIFEST, PACKAGE, version, revision)
         repository = PYPI if args.pypi else TEST_PYPI
         if args.action == "stage":
+            if args.pypi:
+                evidence = json.loads(GPU_REPORT.read_text(encoding="utf-8"))
+                verify_release_gpu.validate_evidence(evidence, version, revision, hashes)
             publish = stage_upload(MANIFEST.parent, UPLOAD, repository, version, hashes)
             output("publish", str(publish).lower())
         else:

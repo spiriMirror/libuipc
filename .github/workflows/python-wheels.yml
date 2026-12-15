@@ -368,7 +368,12 @@ jobs:
           merge-multiple: true
           path: batch
 
-      - name: Verify hashes and stage missing wheels
+      - name: Download the GPU verification report for this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern release-gpu.json
+
+      - name: Verify GPU results and hashes before staging missing wheels
         id: stage
         run: python3 scripts/wheel_release.py stage --pypi
 
