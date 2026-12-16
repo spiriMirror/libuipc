@@ -17,10 +17,11 @@ int main()
     Engine engine{"cuda", workspace};
     World  world{engine};
 
-    auto config                = Scene::default_config();
-    config["dt"]               = 0.01;
-    config["gravity"]          = Vector3{0.0, -9.8, 0.0};
-    config["contact"]["d_hat"] = 0.005;
+    auto config                         = Scene::default_config();
+    config["dt"]                        = 0.01;
+    config["gravity"]                   = Vector3{0.0, -9.8, 0.0};
+    config["contact"]["d_hat_relative"] = 0.0;  // Use d_hat in meters.
+    config["contact"]["d_hat"]          = 0.005;
     Scene scene{config};
 
     scene.contact_tabular().default_model(0.3, 100.0_MPa);

@@ -544,6 +544,8 @@ class SceneGUI:
                 )
                 if changed:
                     slot[0] = new_val
+                if path == 'contact/d_hat_relative':
+                    imgui.TextWrapped(metadata['description'])
                 return
 
             if (
@@ -598,6 +600,7 @@ class SceneGUI:
             'contact/friction/enable',
             'contact/constitution',
             'contact/d_hat',
+            'contact/d_hat_relative',
             'contact/adaptive/min_kappa',
             'contact/adaptive/init_kappa',
             'contact/adaptive/max_kappa',

@@ -97,6 +97,14 @@ reserved at exactly `0` until a real consumer exists. Contact/Subscene per-model
 
 **Default kappa policy**: the scene-adaptive corridor (Stiff-GIPC `suggestKappa`/`upperBoundKappa` ported with the $/dt^2$ conversion, computed at `GlobalContactManager::init` from scene diagonal, mean mass and `d_hat`) rules all clamping; `contact/adaptive/{min,max}_kappa` are only the fallback when the corridor is not computable. If `default_model(...)` is never called, the effective default stiffness is the corridor lower bound; a user-set value is clamped into the corridor with a range-printing warning; negative kappa (adaptive-kappa opt-in marker) is never clamped. The evaluation scale is configurable via `contact/adaptive/kappa_eval_scale` (default `1e-16`, Stiff's value; the $/dt^2$ conversion makes it dt-independent).
 
+**Contact activation distance.** Check both keys before editing a scene.
+At initialization, a positive `contact/d_hat_relative` overrides `contact/d_hat`
+with that fraction of the initial scene bounding box diagonal. For a fixed
+distance set `config["contact"]["d_hat_relative"] = 0.0` and supply
+`config["contact"]["d_hat"]` in meters. The defaults are 0.0 and 0.01 m
+respectively. The absolute value must remain positive in either mode.
+Both entries in `Scene.config_schema()` explain the switch.
+
 See `docs/specification/scene_config.md` for the full key table.
 
 ## RMR (Reporter-Manager-Receiver) and the SimSystem Hierarchy

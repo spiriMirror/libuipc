@@ -60,6 +60,8 @@ def test_scene_config_schema_matches_public_defaults() -> None:
         lambda config: config.__setitem__("dt", 0.0),
         lambda config: config["integrator"].__setitem__("type", "rk4"),
         lambda config: config["newton"].__setitem__("use_adaptive_tol", 1),
+        # A relative override still requires a valid stored absolute distance.
+        lambda config: config["contact"].update(d_hat=0.0, d_hat_relative=1e-3),
         lambda config: config["contact"]["al-ipc"].__setitem__(
             "mu_scale_mode", "unknown"
         ),
@@ -201,3 +203,13 @@ def test_config_schema_cli_selects_one_key(capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert payload["default"] == pytest.approx(0.01)
     assert payload["unit"] == "s"
+
+
+@pytest.mark.parametrize("key,default", [("d_hat", 0.01), ("d_hat_relative", 0.0)])
+def test_contact_distance_cli_explains_the_override(capsys, key, default) -> None:
+    # A single-key lookup must tell callers how to return to absolute distance.
+    assert config_schema_main([f"contact/{key}"]) == 0
+    entry = json.loads(capsys.readouterr().out)
+    assert entry["default"] == pytest.approx(default)
+    assert "d_hat_relative = 0.0" in entry["description"]
+    assert "overrides" in entry["description"]

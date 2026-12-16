@@ -163,7 +163,8 @@ controls material pairs, and the cloth still needs `label_surface`.
 For cloth, inspect these values together:
 
 - one-sided `thickness` radius $r$ on vertices;
-- `contact/d_hat` or `contact/d_hat_relative`;
+- [contact activation distance](coupled_contact.md#choosing-the-contact-activation-distance)
+  (`d_hat_relative > 0` overrides `d_hat`);
 - triangle size and aspect ratio;
 - `contact/eps_velocity` when friction is enabled; and
 - contact resistance, which is independent of membrane and bending stiffness.

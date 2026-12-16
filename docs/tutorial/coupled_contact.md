@@ -35,6 +35,30 @@ The two bodies keep different state models:
 Grouping geometries under one object would not couple them mechanically.
 Contact couples them because their surfaces share an enabled table entry.
 
+## Choosing the contact activation distance
+
+A positive `d_hat_relative` takes priority over `d_hat`. For example,
+`d_hat_relative = 1e-3` uses 0.1% of the initial scene bounding box diagonal.
+To switch an existing configuration to **1 mm** before constructing the scene,
+set both fields.
+
+=== "C++"
+
+    ```cpp
+    config["contact"]["d_hat_relative"] = 0.0;
+    config["contact"]["d_hat"] = 0.001;  // Meters
+    ```
+
+=== "Python"
+
+    ```python
+    config["contact"]["d_hat_relative"] = 0.0
+    config["contact"]["d_hat"] = 0.001  # Meters
+    ```
+
+New scenes default to an absolute distance of 0.01 m.
+See the [comparison of both modes](../specification/scene_config.md#contact-activation-distance).
+
 ## How the contact table is resolved
 
 `ContactTabular` is symmetric: inserting `(rigid, soft)` defines both lookup

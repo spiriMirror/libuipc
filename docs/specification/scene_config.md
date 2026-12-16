@@ -46,6 +46,7 @@ single slash-separated key:
 ```bash
 python -m uipc config-schema
 python -m uipc config-schema contact/d_hat
+python -m uipc config-schema contact/d_hat_relative
 ```
 
 ## Creating and editing a configuration
@@ -198,8 +199,8 @@ termination logic and tuning guidance.
 | Key | Type | Default | Valid domain / choices | Meaning |
 | --- | --- | --- | --- | --- |
 | `contact/enable` | flag | `1` | `0`, `1` | Builds contact detection and response systems. Disable for a deliberately contact-free scene. |
-| `contact/d_hat` | float, m | `0.01` | `> 0` | Absolute IPC activation distance. |
-| `contact/d_hat_relative` | float | `0.0` | `> 0` enables; `<= 0` disables | Overrides `d_hat` with `value * rest_scene_bbox_diagonal`. |
+| `contact/d_hat` | float, m | `0.01` | `> 0` | Absolute IPC activation distance. Set `d_hat_relative = 0.0` to use it. A positive relative value takes precedence. |
+| `contact/d_hat_relative` | float, dimensionless | `0.0` | `> 0` enables, `<= 0` disables | A positive value overrides `d_hat` with this fraction of the initial scene bounding box diagonal. [Switch modes](#contact-activation-distance). |
 | `contact/friction/enable` | flag | `1` | `0`, `1` | Enables frictional contact terms. Normal non-penetration remains active when disabled. |
 | `contact/eps_velocity` | float, m/s | `0.01` | `> 0` | Absolute friction transition velocity. |
 | `contact/eps_velocity_relative` | float | `0.0` | `> 0` enables; `<= 0` disables | Overrides `eps_velocity` with `value * rest_scene_bbox_diagonal`. |
@@ -299,6 +300,21 @@ Relative controls are useful when the same scene recipe is run at different
 scales. Absolute controls are easier to reason about when mesh units are known
 and stable. Do not enable both with the expectation that they are added: a
 positive relative value overrides the absolute value.
+
+### Contact activation distance
+
+**To use an absolute distance, set `d_hat_relative = 0.0` and set `d_hat` in meters.**
+Changing only `d_hat` has no effect on the scene-wide activation distance
+while `d_hat_relative` is positive. Configure both before `world.init(scene)`.
+
+| Settings | Scene-wide activation distance for a 2 m initial diagonal |
+| --- | --- |
+| Defaults (`d_hat_relative = 0.0`, `d_hat = 0.01`) | 10 mm |
+| `d_hat_relative = 0.001`, `d_hat = 0.001` | 2 mm (0.001 times 2 m) |
+| `d_hat_relative = 0.0`, `d_hat = 0.001` | 1 mm |
+
+The CUDA backend measures the initial scene bounding box once during
+initialization. Keep `d_hat` positive even when the relative value overrides it.
 
 ## Source map
 

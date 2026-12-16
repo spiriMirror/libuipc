@@ -173,6 +173,15 @@ record it here in the same commit.**
     code analysis or a reproducer before changing the hot path or treating the
     finding as a merge blocker. (Set 2026-09-11 and refined 2026-11-25.)
 
+## Contact activation distance
+
+- When explaining or changing `contact/d_hat`, check `contact/d_hat_relative`
+  as well. Positive values take precedence and scale the initial scene
+  bounding box diagonal. When switching to an absolute distance, set
+  `d_hat_relative = 0.0` and set `d_hat` in meters before initialization.
+  See the [configuration examples](../docs/specification/scene_config.md#contact-activation-distance).
+  (Set 2026-12-17.)
+
 ## Cloth material selection
 
 - For `StrainLimitingBaraffWitkinShell`, explain only the energy coefficient
