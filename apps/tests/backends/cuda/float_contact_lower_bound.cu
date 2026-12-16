@@ -371,7 +371,7 @@ namespace
 ****************************************************/
 
 // filter_toi's large_enough_toi and ACCD iteration limit.
-constexpr Float LargeEnoughToi = 1.1;
+constexpr Float LargeEnoughToi = distance::trajectory_ccd::initial_toi;
 constexpr int   AccdMaxIter    = 1000;
 constexpr int   SweptSamples   = 64;
 
@@ -474,8 +474,8 @@ UIPC_DEVICE Float filter_toi_reference(bool           point_triangle,
 // rejection by the swept bound is wrong when the pair comes within expand at
 // some sampled time of the step (the FP64 distance at the end point is the
 // accepted position that the next Newton iteration reuses), or when filter_toi
-// would report a TOI below large_enough_toi for eta = 0.1 (IPC) or 0.001
-// (AL-IPC). Sampling over-estimates the smallest distance, so it never flags
+// would report a TOI below large_enough_toi for either IPC or AL-IPC.
+// Sampling over-estimates the smallest distance, so it never flags
 // a correct rejection.
 __global__ void float_contact_lower_bound_swept_kernel(const Vector3* xs,
                                                        const Vector3* dxs,
@@ -525,7 +525,8 @@ __global__ void float_contact_lower_bound_swept_kernel(const Vector3* xs,
 
     const Float relative[SweptRelative] = {1.0 + 1e-9, 1.0 + 1e-6, 1.0 + 1e-3, 1.5, 0.5, 0.1};
     const Float absolute[SweptAbsolute] = {1e-3, 1e-2, 1e-1};
-    const Float etas[]                  = {0.1, 0.001};
+    const Float etas[]                  = {distance::trajectory_ccd::ipc_eta,
+                                           distance::trajectory_ccd::al_ipc_eta};
 
     int wrong = 0, rejected = 0, kept = 0;
     if(dmin2 >= 0.0)

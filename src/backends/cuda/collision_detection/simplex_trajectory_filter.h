@@ -33,6 +33,7 @@
 #include <global_geometry/global_body_manager.h>
 #include <contact_system/global_contact_manager.h>
 #include <cuda_tool/cuda_tool.h>
+#include <utils/distance/accd_parameters.h>
 #include <utils/dump_utils.h>
 
 namespace uipc::backend::cuda
@@ -202,7 +203,7 @@ class SimplexTrajectoryFilter : public TrajectoryFilter
         SimSystemSlot<GlobalSimplicialSurfaceManager> global_simplicial_surface_manager;
         SimSystemSlot<GlobalContactManager> global_contact_manager;
         SimSystemSlot<GlobalBodyManager>    global_body_manager;
-        Float                               toi_safety_margin = 0.1;
+        Float toi_safety_margin = distance::trajectory_ccd::ipc_eta;
 
         cuda_tool::CBufferView<Vector4i> PTs;
         cuda_tool::CBufferView<Vector4i> EEs;

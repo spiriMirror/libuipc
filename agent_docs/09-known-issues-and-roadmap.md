@@ -374,8 +374,9 @@ is structural host/device overhead (nsys evidence, case2 stacking phase):
    clearly exceeds `d_hat + thickness`; see doc 05. The PT and EE trajectory
    predicates first reject pairs that stay apart for the whole step and that
    ACCD would not hit (`utils/distance/swept_lower_bound.h`); the ACCD guard
-   constant `kAccd` assumes `large_enough_toi == 1.1` and `eta <= 0.1`, which
-   no compile-time check ties together yet. The EE and PT queries start only
+   constant `kAccd` now derives from the same initial TOI and safety margins
+   used for simplex filtering. Static assertions enforce the bound and the
+   candidate reuse condition. The EE and PT queries start only
    from a vertex cover of the contact tabular (doc 05); the cover is recomputed
    when the tabular buffer pointer, its size or a primitive count changes, not
    when its contents are edited in place, which the backend does not do (the

@@ -69,7 +69,7 @@ namespace
 {
     constexpr SizeT max_iter = 1000;
 
-    constexpr Float large_enough_toi = 1.1;
+    constexpr Float large_enough_toi = distance::trajectory_ccd::initial_toi;
 
     /****************************************************
     *                   Broad Phase

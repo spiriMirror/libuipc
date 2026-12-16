@@ -1,5 +1,9 @@
 # Handoff — Current State of the Repo
 
+> **Simplex CCD (2026-12-16).** Keep the initial TOI and both pipeline
+> margins in `accd_parameters.h`. Check changes with the swept lower-bound
+> and candidate-reuse tests. The active-pair step cap has independent inputs.
+
 > **Differentiable samples (2026-12-16).** The samples pin includes the
 > `Body.slice` annotation fix and tests for `DiffSimLR.close()` on every
 > retry and on exceptions. All 120 backward sample tests passed on CPython 3.12.

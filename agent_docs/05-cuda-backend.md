@@ -1102,9 +1102,9 @@ every `eta <= 0.1` (`toi_safety_margin`: 0.1 for IPC, 0.001 for AL-IPC), so
 DCD bound above or, as a fallback for slivers and near-parallel edges, the gap
 of both primitives projected onto an approximate FP32 closest direction (any
 unit axis gives a lower bound). The active set and the TOI therefore do not
-change; only the candidate list shrinks. `kAccd` is tied to `large_enough_toi`
-and to `eta <= 0.1` by this argument only; changing either requires revisiting
-it. The `float_contact_lower_bound` backend test checks the DCD and swept
+change; only the candidate list shrinks. `utils/distance/accd_parameters.h` supplies the initial TOI
+and both pipeline margins. Compile-time checks bind the padded bound
+(including its FP32 conversion) and candidate reuse to these values. The `float_contact_lower_bound` backend test checks the DCD and swept
 bounds in device code.
 
 Before those, every trajectory detect runs the two swept rejections on FP32

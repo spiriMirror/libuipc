@@ -101,7 +101,9 @@ void SimplexTrajectoryFilter::do_build()
     m_impl.global_body_manager    = require<GlobalBodyManager>();
     const auto constitution =
         world().scene().config().find<std::string>("contact/constitution")->view()[0];
-    m_impl.toi_safety_margin       = constitution == "al-ipc" ? 0.001 : 0.1;
+    m_impl.toi_safety_margin       = constitution == "al-ipc" ?
+                                         distance::trajectory_ccd::al_ipc_eta :
+                                         distance::trajectory_ccd::ipc_eta;
     auto& global_trajectory_filter = require<GlobalTrajectoryFilter>();
 
     BuildInfo info;
