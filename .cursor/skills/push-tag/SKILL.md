@@ -34,7 +34,7 @@ Push a new tag to the upstream repository. Optionally create a GitHub release.
 
 4. **Verify the downloaded TestPyPI wheel on a GPU before publication**
    - Wait for the tag workflow and follow the [release GPU check](../../../agent_docs/python-wheel-release.md#verify-the-testpypi-wheel-on-a-gpu).
-   - Require all seven pinned samples to pass. Keep the full report and logs local.
+   - Require all ten backward finite-difference cases and seven pinned samples to pass. Keep the full report and logs local.
 
 5. **Create release (if requested)**
    - **Generate structured release notes** (do not use `--generate-notes`):

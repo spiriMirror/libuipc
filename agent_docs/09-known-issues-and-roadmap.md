@@ -585,13 +585,11 @@ assertions).
   workaround for 0.0.27: install CUDA 12.8 side-by-side and expose its `bin`
   directory, or build from current source. The source tree now replaces the
   remaining cuBLAS dot/norm calls with persistent raw-CUDA/CUB reductions and
-  audits every wheel for dynamic Toolkit dependencies. Future wheels require a
-  compatible NVIDIA driver rather than a local Toolkit: the base CUDA 12.x
-  floor applies to packaged SASS, while PTX-only GPUs require the recorded CUDA
-  12.8 JIT-driver floor. Remaining before
-  calling the release-level issue closed: publish those wheels and add a
-  GPU-capable CI job that constructs the CUDA engine; hosted binary inspection
-  plus the no-GPU smoke test cannot prove actual driver/GPU execution.
+  audits every wheel for dynamic Toolkit dependencies. Published v1.0.1
+  wheels use the packaged runtime. The Windows CPython 3.12 wheel passed
+  real GPU verification on TestPyPI and PyPI. Subsequent releases also
+  require the ten backward FD cases. Hardware coverage remains limited to
+  the tested platform. A Linux GPU runner is still useful.
 - **CUDA-graph capture crash in the C++ suite binary (worked around)**: with
   Timer objects created inside the captured call chain, the single-process
   suite deterministically fail-fasted (0xC0000409) at the second engine's

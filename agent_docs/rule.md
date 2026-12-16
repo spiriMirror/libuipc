@@ -87,7 +87,8 @@ record it here in the same commit.**
   Download the actual release wheel from TestPyPI, match it to the batch
   manifest, and run forward samples 46 through 51 and Wrecking Balls with
   their default frame counts. Require successful CUDA convergence throughout.
-  (Set 2026-12-15.)
+  Include analytic backward gradients checked against finite differences
+  on the same installed wheel. (Set 2026-12-15, expanded 2026-12-16.)
 
 ## Geometry
 

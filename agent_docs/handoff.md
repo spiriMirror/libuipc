@@ -19,10 +19,12 @@
 > `Body.slice` annotation fix and tests for `DiffSimLR.close()` on every
 > retry and on exceptions. All 120 backward sample tests passed on CPython 3.12.
 
-> **Python releases (2026-12-15).** Push the tag first. Follow the
+> **Python releases (2026-12-16).** Push the tag first. Follow the
 > [release GPU check](python-wheel-release.md#verify-the-testpypi-wheel-on-a-gpu)
 > and attach `release-gpu.json` to the draft before publishing it.
-> Use the affected Windows CPython 3.12 wheel for the v1.0.1 check.
+> Install pytest and PyTorch on the GPU machine. The v2 report requires
+> ten passing backward finite-difference cases and 870 forward frames
+> from the same installed wheel.
 
 > **CUDA 12.8 wheel regression (2026-12-15).** Reproduce with the unmodified
 > forward sample 46. Check the first direct Stable Neo-Hookean launch and

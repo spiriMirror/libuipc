@@ -31,24 +31,33 @@ group for the tag.
 Check out the tag and initialize `libuipc-samples`. Extract `manifest.json`
 from the tag run's batch artifact. Use an isolated Python environment on a
 CUDA machine. Select the affected Python and platform for a regression
-(for v1.0.1 use Windows CPython 3.12). Set `VERSION` to the numeric version
+(v1.0.1 used Windows CPython 3.12). Set `VERSION` to the numeric version
 and `WHEEL` to the path of the downloaded file.
 
 ```bash
 git submodule update --init libuipc-samples
 python scripts/verify_pypi_release.py --version "$VERSION" --manifest manifest.json --repository-url https://test.pypi.org
 python -m pip download --no-cache-dir --only-binary=:all: --no-deps --index-url https://test.pypi.org/simple "pyuipc==$VERSION" -d output/test-wheel
-python -m pip install "$WHEEL"
+python -m pip install "$WHEEL" "pytest>=8" "torch>=2.4"
 python scripts/verify_release_gpu.py --manifest manifest.json --wheel "$WHEEL" --output-dir output/release-check
 ```
 
-The script compares the installed package with the batch wheel, extracts the
-tag's pinned sample inputs, and requires completed, converged CUDA frames for
-forward samples 46 through 51 and Wrecking Balls (870 frames). Keep the detailed
-`report.json` and logs private. Attach only `output/release-check/release-gpu.json`
-to the draft. This maintainer-provided report identifies the tested wheel and
-sample revision. The production workflow validates it against the original
-batch and checks each benchmark's frame counts before staging any files.
+The script compares the installed package with the batch wheel. Only the
+GPU validation environment needs pytest and PyTorch. A CPU build of PyTorch
+works because the native solver runs on CUDA.
+
+1. The verifier extracts the release commit's Python tests and their helpers.
+   It checks ten finite-difference cases covering tetrahedral ARAP material
+   and rest shape, point-triangle contact and joint controls. The worker
+   verifies the runtime it actually imported. Skips, expected failures, missing
+   cases, duplicate results and teardown errors block the release.
+2. It runs forward samples 46 through 51 and Wrecking Balls from the pinned
+   samples commit. All 870 frames must complete and converge on CUDA.
+3. Keep `report.json`, `backward-fd.log` and the scene logs private. Attach only
+   `output/release-check/release-gpu.json` to the draft. Production staging
+   verifies the schema v2 report, batch identity, ten exact FD case IDs,
+   samples revision and frame counts. The forward-only v1 report from the
+   v1.0.1 workflow cannot satisfy this check.
 
 ## Recovering a failed run
 

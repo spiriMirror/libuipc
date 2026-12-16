@@ -214,9 +214,10 @@ manifest to `scripts/verify_pypi_release.py --manifest manifest.json --version V
 The hosted smoke test verifies import, native files, version and
 `Engine("none")`. A separate audit checks the CUDA backend for dynamic Toolkit
 dependencies. Before publishing to PyPI, install a matching TestPyPI wheel on
-a GPU machine. Run `scripts/verify_release_gpu.py` on the pinned samples 46–51
-and Wrecking Balls. Attach its successful `release-gpu.json` to the draft release.
-Production staging checks its wheel digest, revision, samples and frame counts.
+a GPU machine with pytest and PyTorch. Run `scripts/verify_release_gpu.py`
+to check ten backward finite differences and the pinned samples 46–51 and
+Wrecking Balls. Attach its successful `release-gpu.json` to the draft release.
+Production staging checks the wheel digest, revision, FD cases and frame counts.
 
 The Linux wheel `CIBW_BEFORE_ALL` installs OS build tools with CUDA repositories
 disabled for each `yum` invocation; the pinned image already contains the
