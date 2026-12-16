@@ -37,64 +37,22 @@ edge energy; it is neither per-area nor derived from thickness.
 ## Choosing stretch stiffness
 
 !!! warning "Avoid counting stretch stiffness twice"
-    **Axial tangent stiffness = initial stiffness × extension multiplier.**
-    For each material direction under pure stretch,
+    **Extra cubic penalty coefficient = base stretch stiffness × `strain_rate`.**
 
-    $$
-    k_{\mathrm{tangent}} =
-    \underbrace{\frac{2E(2r)}{1-\nu^2}}_{\text{initial stiffness}}
-    \times
-    \underbrace{\left(1+3s\max(\varepsilon,0)\right)}_{\text{extension multiplier}}.
-    $$
+    Increasing the base stretch stiffness also increases the extra penalty
+    in tension. If the base stiffness already matches your material, set
+    **`strain_rate=0.0`**. Omitting it selects **`100`**.
 
-    Here $E$ and $\nu$ are the stretch inputs, $r$ is the one-sided
-    `thickness`, $s$ is `strain_rate`, and $\varepsilon$ is the fractional
-    length change. The multiplier is 1 in compression.
+For each material direction, the stretch energy per unit rest area is
 
-    If the stretch moduli already give the desired tensile response, pass
-    **`strain_rate=0.0`** explicitly. This keeps the base stretch resistance.
-    Omitting the argument selects **`100`**. At 1% extension that gives
-    **2.5 times the axial force and 4 times the tangent stiffness** of the
-    same material with `strain_rate=0.0`.
+$$
+W = K\varepsilon^2 + (K\,s)\max(\varepsilon,0)^3.
+$$
 
-For example, take $E=91$ kPa, $\nu=0.30$ and `thickness=0.0005` m
-(1 mm full thickness). The initial stiffness per unit reference width is
-200 N/m. At 1% extension with `strain_rate=100`, the multiplier is
-$1+3\times100\times0.01=4$, so the tangent stiffness is
-$200\times4=800$ N/m. Doubling $E$ with the other inputs unchanged
-doubles the result to 1600 N/m.
-
-Choose the coefficient according to what the material data represents.
-
-| What you have | How to set the material |
-| --- | --- |
-| A linear stretch model or an effective modulus already fitted at the working strain | Use the fitted stretch moduli and set `strain_rate=0.0`. |
-| A small-strain modulus and a measured increase in stiffness under tension | Use the small-strain modulus as the base and fit a positive `strain_rate` to the increase. |
-| An existing simulation to reproduce | Preserve its moduli, thickness and `strain_rate` together. |
-
-The coefficient is dimensionless. The extra resistance grows with the
-amount of extension, regardless of loading speed. Compression, shear and
-bending receive no extra penalty. Both stretch directions share the coefficient.
-
-??? info "Fitting the coefficient to a measured curve"
-    For one stretch direction the energy per unit rest area is
-
-    $$
-    W = K\left(\varepsilon^2 + s\max(\varepsilon,0)^3\right),
-    \qquad K = \frac{E(2r)}{1-\nu^2}.
-    $$
-
-    The quadratic energy term has no factor of $1/2$, so the initial
-    axial tangent stiffness is $2K$. For $\varepsilon>0$,
-    the tangent stiffness relative to its initial value is $R=1+3s\varepsilon$.
-    The force relative to the linear model at that same extension is
-    $Q=1+1.5s\varepsilon$.
-
-    Use $s=(R-1)/(3\varepsilon)$ for a measured tangent stiffness ratio,
-    or $s=(Q-1)/(1.5\varepsilon)$ for a force ratio. For example, a tangent
-    stiffness four times its initial value at 1% strain gives
-    $s=(4-1)/(3\cdot0.01)=100$. A single modulus alone does not specify
-    the amount of stiffening.
+Here $K=E(2r)/(1-\nu^2)$ is the base stretch coefficient, $s$ is
+`strain_rate`, and $\varepsilon$ is the fractional length change.
+The extra term only applies in tension. At `strain_rate=0.0` the base
+energy remains unchanged.
 
 ## Complete pinned-cloth scene
 
@@ -124,9 +82,9 @@ and thickness before the final `strain_rate` argument.
 Use the three-modulus overload to control stretch along the two existing
 rest-frame axes independently. All three moduli are required; the Python
 overload uses keywords to preserve the meaning of old positional calls.
-This example creates an XY triangle where `a` is X and `b` is Y. Here the
-two stretch moduli describe the small-strain response. We explicitly choose
-`strain_rate=100` to make each axis four times as stiff at 1% extension.
+This example creates an XY triangle where `a` is X and `b` is Y.
+With `strain_rate=100`, the extra cubic coefficients are `100 * Ka`
+and `100 * Kb`.
 
 === "C++"
 

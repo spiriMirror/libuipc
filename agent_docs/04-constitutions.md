@@ -47,15 +47,11 @@ Vertex positions are the DOFs; Empty/Particle/ARAP/SNH/HookeanSpring etc. all in
 | `strain_plastic_discrete_shell_bending.h` / `stress_plastic_discrete_shell_bending.h` | Shell bending with strain/stress plasticity |
 | `kirchhoff_rod_bending.h` | Kirchhoff rod bending |
 
-**Cloth stretch calibration.** When writing a scene, distinguish a modulus
-fitted at the working strain from a small-strain modulus. For an already
-matched tensile response, explicitly set `strain_rate=0.0`. For pure stretch,
-the axial tangent is `2 * K_i * (1 + 3 * strain_rate * max(eps, 0))` in N/m.
-Here `K_i = E_i * (2r) / (1 - nu_i^2)` is the energy coefficient and `eps`
-is the signed fractional length change. The default 100 adds a cubic
-penalty in tension. At 1% extension it multiplies axial force
-by 2.5 and tangent stiffness by 4. See the
-[material selection and fitting guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
+**Cloth stretch calibration.** The extra cubic penalty coefficient is
+`base stretch stiffness * strain_rate` on each axis. A stiffer base
+also increases the penalty in tension. If the base stiffness already
+matches the material, pass `strain_rate=0.0` explicitly. The default is 100.
+See the [cloth material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
 
 **SNK1 material calibration corrected (2026-10-19):** `StableNeoHookean::apply_to`
 stores `mu=mu_L` and `lambda=lambda_L+mu_L`, matching the active backend's

@@ -175,15 +175,11 @@ record it here in the same commit.**
 
 ## Cloth material selection
 
-- When setting up `StrainLimitingBaraffWitkinShell`, make the choice of
-  `strain_rate` explicit. If the supplied stretch moduli already give the target
-  tensile response, pass `strain_rate=0.0` to avoid double counting. Explain
-  the product when choosing a value. Each axis has tangent stiffness
-  `k0 * (1 + 3 * strain_rate * max(eps, 0))`, where `k0` is its initial
-  stiffness and `eps` is fractional length change. The default 100 gives
-  `4 * k0` at 1% extension.
-  Use a positive value for intentional stiffening or to reproduce a scene.
-  The magnitude of Young's modulus alone cannot determine this choice.
+- Explain `StrainLimitingBaraffWitkinShell` at the energy level only.
+  **Extra cubic penalty coefficient = base stretch stiffness × `strain_rate`.**
+  If the base stiffness already matches the material, explicitly pass
+  `strain_rate=0.0`. Omitting it selects 100. Use positive values for
+  intentional extra resistance in tension or to reproduce a scene.
   See the [cloth material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
   (Set 2026-12-17.)
 

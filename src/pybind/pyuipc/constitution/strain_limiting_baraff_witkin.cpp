@@ -13,14 +13,9 @@ PyStrainLimitingBaraffWitkinShell::PyStrainLimitingBaraffWitkinShell(py::module&
             "StrainLimitingBaraffWitkinShell",
             R"(Baraff-Witkin cloth with optional stiffening in tension.
 
-For each axis, the stretch modulus sets the initial tangent stiffness
-K0 = 2 * E * (2*r) / (1 - nu**2), where r is the one-sided thickness.
-At strain eps = current length / rest length - 1, the axial tangent
-stiffness is K0 * (1 + 3 * strain_rate * max(eps, 0)).
-
-Pass strain_rate=0.0 if the stretch moduli already give the desired response.
-Omitting it selects 100. At 1% extension this gives 2.5 times the axial force
-and 4 times the tangent stiffness of the same material with strain_rate=0.0.
+Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
+Increasing the base stiffness also increases the penalty in tension. If the base
+stiffness already matches the material, pass strain_rate=0.0. The default is 100.
 Compression, shear and bending receive no extra penalty.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
@@ -59,8 +54,9 @@ Returns:
         py::arg("strain_rate")  = 100.0,
         R"(Apply independent a-direction, b-direction and shear material parameters.
 
-Pass strain_rate=0.0 if the stretch moduli already give the desired response.
-The default 100 quadruples axial tangent stiffness at 1% extension in either direction.
+Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
+If the base stiffness already matches the material, pass strain_rate=0.0.
+Omitting it selects 100.
 
 Directions a=(1,0), b=(0,1) are fixed in each triangle's existing rest frame.
 Ka=Ea*(2*r)/(1-nua^2), Kb=Eb*(2*r)/(1-nub^2); shear uses mu without an
@@ -75,9 +71,8 @@ Args:
     shear_moduli: ElasticModuli2D for the independent shear coefficient.
     mass_density: Mass density (default: 200.0).
     thickness: One-sided collision offset r in meters (default: 0.001; full thickness 2r).
-    strain_rate: At fractional extension eps (0.01 for 1%), each axis has
-        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
-        Both axes share this dimensionless coefficient. Compression is unchanged.)");
+    strain_rate: Dimensionless multiplier for the extra penalty in tension.
+        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -99,8 +94,9 @@ Args:
         py::arg("strain_rate")  = 100.0,
         R"(Set stretch and shear independently.
 
-Pass strain_rate=0.0 if the stretch modulus already gives the desired response.
-The default 100 quadruples axial tangent stiffness at 1% extension.
+Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
+If the base stiffness already matches the material, pass strain_rate=0.0.
+Omitting it selects 100.
 
 Both stretch directions share one coefficient. Calling this overload clears
 any independent b-direction coefficient previously set on this geometry.
@@ -116,9 +112,8 @@ Args:
     shear_moduli: ElasticModuli2D for the shear mode (typically much softer, e.g. 1/100 of stretch).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: At fractional extension eps (0.01 for 1%), axial
-        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
-        This dimensionless coefficient leaves compression unchanged.)");
+    strain_rate: Dimensionless multiplier for the extra penalty in tension.
+        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -136,16 +131,16 @@ Args:
         py::arg("strain_rate")  = 100.0,
         R"(Use one moduli pair for stretch and shear.
 
-Pass strain_rate=0.0 if the modulus already gives the desired stretch response.
-The default 100 quadruples axial tangent stiffness at 1% extension.
+Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
+If the base stiffness already matches the material, pass strain_rate=0.0.
+Omitting it selects 100.
 
 Args:
     sc: SimplicialComplex to apply to.
     moduli: ElasticModuli2D (default: Young's modulus 1.0 MPa, Poisson's ratio 0.49).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: At fractional extension eps (0.01 for 1%), axial
-        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
-        This dimensionless coefficient leaves compression unchanged.)");
+    strain_rate: Dimensionless multiplier for the extra penalty in tension.
+        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
 }
 }  // namespace pyuipc::constitution
