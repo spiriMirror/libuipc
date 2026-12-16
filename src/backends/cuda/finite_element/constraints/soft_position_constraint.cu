@@ -266,6 +266,7 @@ class SoftPositionConstraint final : public FiniteElementConstraint
                 info.energies(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -286,6 +287,7 @@ class SoftPositionConstraint final : public FiniteElementConstraint
                 info.gradients(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -301,6 +303,7 @@ class SoftPositionConstraint final : public FiniteElementConstraint
                 info.hessians(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -398,6 +401,7 @@ class SoftPositionConstraintReplayer final : public AdjointMethodReplayer
             info.adjoint,
             info.parameter_gradient,
             m_fem->dof_offset(info.frame));
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void do_record(RecordInfo& info) override

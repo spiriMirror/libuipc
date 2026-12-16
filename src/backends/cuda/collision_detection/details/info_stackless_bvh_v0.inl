@@ -751,6 +751,7 @@ inline void InfoStacklessBVHV0::Impl::calcMaxBVFromBox(cuda_tool::CBufferView<AA
                                                        cuda_tool::VarView<AABB> scene_box)
 {
     InfoStacklessBVHV0_resetSceneBox_kernel<<<1, 1, 0, nullptr>>>(scene_box.viewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     if(aabbs.size() == 0)
         return;
@@ -759,8 +760,11 @@ inline void InfoStacklessBVHV0::Impl::calcMaxBVFromBox(cuda_tool::CBufferView<AA
     auto grid = (num + K_THREADS - 1) / K_THREADS;
 
     if(grid > 0)
+    {
         InfoStacklessBVHV0_calcMaxBVFromBox_kernel<<<grid, K_THREADS, 0, nullptr>>>(
             aabbs.size(), aabbs, scene_box.viewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVHV0::Impl::calcMCsFromBox(cuda_tool::CBufferView<AABB> aabbs,
@@ -770,8 +774,11 @@ inline void InfoStacklessBVHV0::Impl::calcMCsFromBox(cuda_tool::CBufferView<AABB
     auto k = InfoStacklessBVHV0_calcMCsFromBox_kernel;
     int  n = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             aabbs, scene_box.viewer(), codes, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVHV0::Impl::calcInverseMapping()
@@ -779,8 +786,11 @@ inline void InfoStacklessBVHV0::Impl::calcInverseMapping()
     auto k = InfoStacklessBVHV0_calcInverseMapping_kernel;
     int  n = static_cast<int>(sorted_id.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             sorted_id.view(), primMap.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVHV0::Impl::buildPrimitivesFromBox(cuda_tool::CBufferView<AABB> aabbs)
@@ -789,6 +799,7 @@ inline void InfoStacklessBVHV0::Impl::buildPrimitivesFromBox(cuda_tool::CBufferV
     auto k        = InfoStacklessBVHV0_buildPrimitivesFromBox_kernel;
     int  n        = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             ext_idx.view(),
             ext_aabb.view(),
@@ -800,6 +811,8 @@ inline void InfoStacklessBVHV0::Impl::buildPrimitivesFromBox(cuda_tool::CBufferV
             has_info,
             aabbs,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVHV0::Impl::calcExtNodeSplitMetrics()
@@ -807,8 +820,11 @@ inline void InfoStacklessBVHV0::Impl::calcExtNodeSplitMetrics()
     auto k = InfoStacklessBVHV0_calcExtNodeSplitMetrics_kernel;
     int  n = static_cast<int>(sorted_mtcode.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             sorted_mtcode.view(), metric.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVHV0::Impl::buildIntNodes(int size)
@@ -837,6 +853,7 @@ inline void InfoStacklessBVHV0::Impl::buildIntNodes(int size)
                                      int_cid.viewer(),
                                      flags.viewer(),
                                      int_par.viewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -853,6 +870,7 @@ inline void InfoStacklessBVHV0::Impl::calcIntNodeOrders(int size)
             offsetTable.viewer(),
             tkMap.viewer(),
             size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -866,6 +884,7 @@ inline void InfoStacklessBVHV0::Impl::updateBvhExtNodeLinks(int size)
         auto k = InfoStacklessBVHV0_updateBvhExtNodeLinks_kernel;
         k<<<cuda_tool::best_grid_dim(size, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             tkMap.viewer(), ext_lca.viewer(), ext_par.viewer(), size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -893,6 +912,7 @@ inline void InfoStacklessBVHV0::Impl::reorderNode(int int_size)
                 int_cid.viewer(),
                 nodes.viewer(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }
@@ -951,6 +971,7 @@ inline void InfoStacklessBVHV0::Impl::build(cuda_tool::CBufferView<AABB> aabbs,
         primMap.view(),
         int_bid.view(),
         int_cid.view());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     calcMaxBVFromBox(aabbs, scene_box.view());
     calcMCsFromBox(aabbs, scene_box.view(), mtcode.view());
@@ -990,6 +1011,7 @@ void InfoStacklessBVHV0::Impl::stacklessSelf(NodeCull                node_cull,
                                            buffer.viewer(),
                                            node_cull,
                                            pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1019,6 +1041,7 @@ void InfoStacklessBVHV0::Impl::stacklessOther(NodeCull node_cull,
                                            buffer.viewer(),
                                            node_cull,
                                            pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1036,8 +1059,11 @@ inline void InfoStacklessBVHV0::QueryBuffer::build(cuda_tool::CBufferView<AABB> 
     auto init = InfoStacklessBVHV0_initializeQueryState_kernel;
     auto n    = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         init<<<cuda_tool::best_grid_dim(n, init), cuda_tool::best_block_dim(init), 0, nullptr>>>(
             n, m_queryId.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
     Impl::calcMaxBVFromBox(aabbs, m_querySceneBox);
     Impl::calcMCsFromBox(aabbs, m_querySceneBox, m_queryMtCode.view());
     cuda_tool::DeviceRadixSort().SortPairs(m_queryMtCode.data(),

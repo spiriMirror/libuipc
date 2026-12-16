@@ -256,6 +256,7 @@ class SoftTransformConstraint final : public AffineBodyConstraint
                 info.energies(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -276,6 +277,7 @@ class SoftTransformConstraint final : public AffineBodyConstraint
                 info.gradients(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -291,6 +293,7 @@ class SoftTransformConstraint final : public AffineBodyConstraint
                 info.hessians(),
                 info.is_fixed(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

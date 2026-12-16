@@ -228,6 +228,7 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
 
         int n = (int)info.PHs().size();
         if(n > 0)
+        {
             do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 info.energies().viewer(),
                 info.PHs().viewer(),
@@ -241,6 +242,8 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
                 info.d_hats().viewer(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     virtual void do_assemble(ContactInfo& info) override
@@ -265,6 +268,7 @@ class IPCVertexHalfPlaneNormalContact final : public VertexHalfPlaneNormalContac
                 info.half_plane_vertex_offset(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -348,6 +352,7 @@ class IPCVertexHalfPlaneNormalContactDiffParm final : public VertexHalfPlaneNorm
                         info.d_hats(),
                         info.dt(),
                         eps_vh);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

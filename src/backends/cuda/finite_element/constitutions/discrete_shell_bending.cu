@@ -634,6 +634,7 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
             info.hessians,
             info.dt,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else
     {
@@ -654,6 +655,7 @@ void launch_discrete_shell_bending_gradient_hessian(const BendingGradientHessian
             info.hessians,
             info.dt,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -859,6 +861,7 @@ class DiscreteShellBending final : public FiniteElementExtraConstitution
                 info.energies(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1001,6 +1004,7 @@ class DiffDiscreteShellBending final : public FiniteElementExtraConstitutionDiff
                 constitution().h_bars.view(),
                 constitution().theta_bars.view(),
                 constitution().V_bars.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         {
@@ -1018,6 +1022,7 @@ class DiffDiscreteShellBending final : public FiniteElementExtraConstitutionDiff
                     diff_kappa_parm_indices.viewer(),
                     diff_kappa_stencil_indices.viewer(),
                     constitution().bending_stiffnesses.viewer());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -1047,6 +1052,7 @@ class DiffDiscreteShellBending final : public FiniteElementExtraConstitutionDiff
                 info.is_fixed(),
                 info.pGpP().subview(4 * diff_kappa_stencil_indices.size(), 4 * count),
                 info.dt());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         {
@@ -1082,6 +1088,7 @@ class DiffDiscreteShellBending final : public FiniteElementExtraConstitutionDiff
                     info.is_fixed().viewer(),
                     info.pGpP().viewer(),
                     info.dt());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }

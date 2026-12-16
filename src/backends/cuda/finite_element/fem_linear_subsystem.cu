@@ -686,8 +686,11 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_rest(GlobalLinearSystem::Prel
         auto k = FEMLinearSubsystem_assemble_kinetic_kernel;
         int  n = (int)kinetic_gradients.doublet_count();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, light>>>(
                 G, kinetic_gradients.cview(), fem().is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
     for(auto& R : reporters.view())
         if(R->launches_beside_contact())
@@ -709,6 +712,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_rest(GlobalLinearSystem::Prel
         auto k = FEMLinearSubsystem_fix_in_place_hessians_kernel;
         int  n = (int)prelaunched_hessian_count;
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
                 H.row_indices(),
                 H.col_indices(),
@@ -716,6 +720,8 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_rest(GlobalLinearSystem::Prel
                 fem().is_fixed.cview(),
                 info.in_place_block_offset(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
     info.in_place_done(stream);
 
@@ -768,8 +774,11 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
         auto k = FEMLinearSubsystem_assemble_kinetic_kernel;
         int  n = (int)kinetic_gradients.doublet_count();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, add>>>(
                 G, kinetic_gradients.cview(), fem().is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
     for(auto& R : reporters.view())
         if(R->launches_beside_contact())
@@ -805,6 +814,7 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
         auto k = FEMLinearSubsystem_fix_in_place_hessians_kernel;
         int  n = (int)prelaunched_hessian_count;
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
                 H.row_indices(),
                 H.col_indices(),
@@ -812,6 +822,8 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
                 fem().is_fixed.cview(),
                 info.in_place_block_offset(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
     prelaunch_add_stream.join(stream);
     info.in_place_done(stream);
@@ -828,11 +840,14 @@ void FEMLinearSubsystem::Impl::_add_reporter_gradients(cuda_tool::DenseVectorVie
 {
     auto k = FEMLinearSubsystem_assemble_reporters_kernel;
     if(count > 0)
+    {
         k<<<cuda_tool::best_grid_dim((int)count, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             dst,
             reporter_gradients.cview().subview(offset, count),
             fem().is_fixed.cview(),
             (int)count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void FEMLinearSubsystem::Impl::_compute_kinetic(bool gradient_only,
@@ -886,6 +901,7 @@ void FEMLinearSubsystem::Impl::_assemble_kinetic_reporter_gradients(GlobalLinear
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.gradients(), kinetic_gradients.cview(), fem().is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -896,6 +912,7 @@ void FEMLinearSubsystem::Impl::_assemble_kinetic_reporter_gradients(GlobalLinear
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.gradients(), reporter_gradients.cview(), fem().is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }
@@ -928,6 +945,7 @@ void FEMLinearSubsystem::Impl::_gather_prelaunched_hessians(IndexT& hess_offset,
             info.hessians().subview(hess_offset, n),
             fem().is_fixed.cview(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     hess_offset += n;
 }
@@ -1043,6 +1061,7 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 fem().is_fixed.cview(), fem().fixed_dofs.cview(), info.gradients(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1063,6 +1082,7 @@ void FEMLinearSubsystem::Impl::_clear_fixed_vertex_hessians(IndexT begin,
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             fem().is_fixed.cview(), fem().fixed_dofs.cview(), info.hessians().subview(begin, n), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1083,6 +1103,7 @@ void FEMLinearSubsystem::Impl::_assemble_dytopo_effect_gradients(GlobalLinearSys
             finite_element_vertex_reporter->vertex_offset(),
             fem().is_fixed.cview(),
             (int)grad_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1110,6 +1131,7 @@ void FEMLinearSubsystem::Impl::_assemble_dytopo_effect_hessians(IndexT& hess_off
             dst_H3x3s,
             finite_element_vertex_reporter->vertex_offset(),
             hess_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     hess_offset += hess_count;
@@ -1139,6 +1161,7 @@ void FEMLinearSubsystem::Impl::retrieve_solution(GlobalLinearSystem::SolutionInf
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             dxs, info.solution(), fem().fixed_dofs.cview(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1158,6 +1181,7 @@ Float FEMLinearSubsystem::Impl::diag_norm(GlobalLinearSystem::DiagNormInfo& info
             fem().is_fixed.cview(),
             fem().fixed_dofs.cview(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     cuda_tool::DeviceReduce().Max(diag_blocks_norm.data(),
@@ -1178,6 +1202,7 @@ Float FEMLinearSubsystem::Impl::mass_norm(GlobalLinearSystem::DiagNormInfo& info
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             fem().masses.cview(), diag_blocks_norm.view(), fem().is_fixed.cview(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     cuda_tool::DeviceReduce().Max(diag_blocks_norm.data(),
@@ -1270,8 +1295,11 @@ void FEMLinearSubsystem::AssembleInfo::add_gradients(cuda_tool::CDoubletVectorVi
     auto k = FEMLinearSubsystem_assemble_reporters_kernel;
     int  n = (int)doublets.doublet_count();
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, m_stream>>>(
             m_direct_gradients, doublets, is_fixed(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 Float FEMLinearSubsystem::AssembleInfo::dt() const noexcept

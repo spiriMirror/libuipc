@@ -7,7 +7,9 @@ and error 719. The fix sizes the block for the actual kernel and checks
 the launch. Follow-up changes include the device and shared memory in the
 occupancy cache key and preserve the first exception during failed backward
 replay. A separate invalid OneSweep memset during workspace growth
-is fixed by querying CUB before execution. Keep the original sample inputs.
+is fixed by querying CUB before execution. All raw launches in the CUDA
+backend now check launch status immediately. Preserve the original sample
+inputs in release verification.
 
 The December 2026 audit added regression coverage for optimizer closures,
 rest-dependent mass at initialization, external frame-zero writes, BDF2

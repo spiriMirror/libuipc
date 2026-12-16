@@ -2674,6 +2674,7 @@ bool compact_active_lists(const std::array<CompactActiveList, 4>& lists, cudaStr
     }
     InfoStacklessBVHSimplexTrajectoryFilter_compact_active_kernel<<<blocks, CompactActiveThreads, 0, stream>>>(
         args);
+    CUDA_TOOL_CHECK(cudaGetLastError());
     return true;
 }
 
@@ -2684,7 +2685,10 @@ void launch_trajectory_prefix(const TrajectoryPrefix& prefix, cudaStream_t strea
         int  bd = cuda_tool::best_block_dim(k);
         int  n  = prefix.vertices;
         if(n > 0 || prefix.escaped)
+        {
             k<<<std::max(1, (n + bd - 1) / bd), bd, 0, stream>>>(prefix);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
     auto k      = InfoStacklessBVHSimplexTrajectoryFilter_prefix_kernel;
     int  bd     = cuda_tool::best_block_dim(k);
@@ -2692,7 +2696,10 @@ void launch_trajectory_prefix(const TrajectoryPrefix& prefix, cudaStream_t strea
     for(const auto& F : prefix.family)
         blocks += (F.n + bd - 1) / bd;
     if(blocks > 0)
+    {
         k<<<blocks, bd, 0, stream>>>(prefix);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 namespace
@@ -2837,6 +2844,7 @@ bool InfoStacklessBVHSimplexTrajectoryFilter::Impl::update_cover(DetectInfo& inf
             auto k = InfoStacklessBVHSimplexTrajectoryFilter_cover_count_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 cids, bins, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         };
         count(edge_cids, cover_counts.view(0, N + 1));
         count(point_cids, cover_counts.view(N + 1, N + 1));
@@ -2901,6 +2909,7 @@ bool InfoStacklessBVHSimplexTrajectoryFilter::Impl::update_cover(DetectInfo& inf
             auto k = InfoStacklessBVHSimplexTrajectoryFilter_cover_flag_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 cids, in_cover, cover_scratch.view(), s.is_query.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
             cuda_tool::DevicePartition().Flagged(
                 cover_scratch.data(), s.is_query.data(), s.ids.data(), count, n);
         };
@@ -2932,6 +2941,7 @@ bool InfoStacklessBVHSimplexTrajectoryFilter::Impl::update_cover(DetectInfo& inf
             auto k = InfoStacklessBVHSimplexTrajectoryFilter_cover_slots_kernel;
             k<<<cuda_tool::best_grid_dim(m, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 s.ids.view(0, gathered), s.slots.view(), m);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         };
         if(cover_EE)
             invert(cover_edges, edge_cids.size(), cover_edges.count);
@@ -2970,6 +2980,7 @@ bool InfoStacklessBVHSimplexTrajectoryFilter::Impl::update_cover(DetectInfo& inf
             s.bids.view(),
             s.cids.view(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     };
     if(cover_EE)
         gather(cover_edges, edge_aabbs, edge_bids, edge_cids, cover_edges.count);
@@ -3030,6 +3041,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         int  n = static_cast<int>(codimVs.size());
         auto k = InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel;
         if(!fused_prefix)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 codimVs,
                 Ps,
@@ -3043,6 +3055,8 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 info.d_hats(),
                 alpha,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     // build AABBs for surf vertices (including codim vertices)
@@ -3064,6 +3078,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 info.d_hats(),
                 alpha,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -3086,6 +3101,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 info.d_hats(),
                 alpha,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -3108,6 +3124,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 info.d_hats(),
                 alpha,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -3308,6 +3325,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 f32_positions.view(),
                 f32_steps.view(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         alle_alle_pred.f32_positions = f32_positions.view();
         alle_alle_pred.f32_steps     = f32_steps.view();
@@ -3515,6 +3533,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             out_PcT.m_cpNum.cview(),
             stored_escaped.view(),
             query_counts.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         std::array<IndexT, 8> host_counts{};
         query_counts.copy_to(host_counts.data());
@@ -3600,6 +3619,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 stored_flags.view(L.flags - stored_flags.data(), L.n),
                 judge_tile_counts.view(L.first_tile, list_tiles),
                 L.n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         };
 
         auto ee_pred               = alle_alle_pred;
@@ -3640,13 +3660,16 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                                                     counts,
                                                     queue,
                                                     L.n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<true>
                         <<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
                             ee_pred, flags, queue);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                     const int finish_blocks =
                         std::min(judge_sm_count * JudgeFinishBlocksPerSM, list_tiles);
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel<true>
                         <<<finish_blocks, JudgeTile>>>(ee_pred, flags, counts, queue);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
                 else
                 {
@@ -3655,6 +3678,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                             E.ids.view(0, E.count), E.is_query.view(), ee_pred};
                     InfoStacklessBVHSimplexTrajectoryFilter_judge_cover_ee_kernel<<<list_tiles, JudgeTile>>>(
                         stored[2]->view(), E.aabbs, edge_aabbs, cover, flags, counts, L.n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -3680,13 +3704,16 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                 InfoStacklessBVHSimplexTrajectoryFilter_judge_screen_ee_kernel<false>
                     <<<list_tiles, JudgeTile>>>(
                         stored[2]->view(), edge_aabbs, edge_aabbs, {}, ee_pred, flags, counts, queue, L.n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
                 InfoStacklessBVHSimplexTrajectoryFilter_judge_gap_ee_kernel<false>
                     <<<std::min(judge_sm_count * JudgeGapBlocksPerSM, list_tiles), JudgeTile>>>(
                         ee_pred, flags, queue);
+                CUDA_TOOL_CHECK(cudaGetLastError());
                 const int finish_blocks =
                     std::min(judge_sm_count * JudgeFinishBlocksPerSM, list_tiles);
                 InfoStacklessBVHSimplexTrajectoryFilter_judge_finish_ee_kernel<false>
                     <<<finish_blocks, JudgeTile>>>(ee_pred, flags, counts, queue);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
         else
@@ -3737,6 +3764,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
             stored_escaped.view(),
             cuda_tool::BufferView<IndexT>{judged_counts.device_data(), 8},
             judge_ee_queue_counts.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         if(tiles > 0)
         {
             // about four tiles per warp
@@ -3745,6 +3773,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                          (tiles + 4 * (JudgeTile / 32) - 1) / (4 * (JudgeTile / 32)));
             InfoStacklessBVHSimplexTrajectoryFilter_judge_scatter_kernel<<<scatter_blocks, JudgeTile>>>(
                 lists, judge_tile_counts.view(), judge_tile_offsets.view(), tiles);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         judged_counts.enqueue_copy(nullptr);
         if(!judged)
@@ -3782,8 +3811,11 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                   PT.m_cpNum.data());
         }
         if(remaps.segments > 0)
+        {
             InfoStacklessBVHSimplexTrajectoryFilter_cover_remap_judged_kernel<<<judge_sm_count, 256>>>(
                 remaps);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         info.before_read_back();
         CUDA_TOOL_CHECK(cudaEventSynchronize(judged));
@@ -3820,6 +3852,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                     other_shrink,
                     stored_escaped.view(),
                     n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             };
             if(!fused_prefix)
             {
@@ -3884,6 +3917,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
                     split ? other : uniform,
                     grown.view(),
                     n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             };
             const CoverSplit* E = cover_EE ? &cover_edges : nullptr;
             const CoverSplit* P = cover_PT ? &cover_points : nullptr;
@@ -3944,6 +3978,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info, boo
         auto k = InfoStacklessBVHSimplexTrajectoryFilter_cover_remap_pairs_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             query_pairs, query_ids, leaf_ids, ordered, pairs, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     };
     if(cover_EE)
     {
@@ -4006,6 +4041,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
             PP_view,
             info.d_hats(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_PCoimP;
     }
@@ -4027,6 +4063,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
             PE_view,
             info.d_hats(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_CodimPE;
         temp_PE_offset += N_CodimPE;
@@ -4072,6 +4109,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::launch_filter_active(FilterA
                 temp_EEs.view(),
                 info.d_hats(),
                 EE_n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -4287,6 +4325,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
                 n,
                 slot,
                 out(0));
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -4310,6 +4349,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
                 n,
                 slot,
                 out(1));
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -4333,6 +4373,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
                 n,
                 slot,
                 out(2));
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -4355,6 +4396,7 @@ void InfoStacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& in
                 n,
                 slot,
                 out(3));
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

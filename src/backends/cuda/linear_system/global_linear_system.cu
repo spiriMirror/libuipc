@@ -89,6 +89,7 @@ void GlobalLinearSystem::collect_dofs(cuda_tool::BufferView<Float>   selected,
         auto kernel = GlobalLinearSystem_select_dofs_kernel;
         kernel<<<cuda_tool::best_grid_dim(indices.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             selected, indices, m_impl.selected_state.cview());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -276,6 +277,7 @@ namespace
         const int grid_size = (n + FusedPcgBlockSize - 1) / FusedPcgBlockSize;
         fused_pcg_update_xr_segment_kernel<<<grid_size, FusedPcgBlockSize, 0, stream>>>(
             x, p, r, Ap, rz.cviewer(), pAp.cviewer(), converged.cviewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void launch_fused_pcg_dot_segment(cuda_tool::CDenseVectorView<Float> r,
@@ -290,6 +292,7 @@ namespace
         const int grid_size = (n + FusedPcgBlockSize - 1) / FusedPcgBlockSize;
         fused_pcg_dot_segment_kernel<<<grid_size, FusedPcgBlockSize, 0, stream>>>(
             r, z, rz_new.viewer(), converged.cviewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void launch_fused_pcg_identity_update_apply_dot(GlobalLinearSystem::FusedPcgUpdateApplyDotInfo& info)
@@ -309,6 +312,7 @@ namespace
             info.rz_new().viewer(),
             info.converged().cviewer(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }  // namespace
 
@@ -343,6 +347,7 @@ void launch_fused_pcg_block_diag_update_apply_dot(
             pAp.cviewer(),
             rz_new.viewer(),
             converged.cviewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -954,6 +959,7 @@ void GlobalLinearSystem::Impl::_clear_triplets()
         constexpr int block = 256;
         global_linear_system_clear_triplets_kernel<<<(end - begin + block - 1) / block, block>>>(
             triplet_A.row_indices(), triplet_A.col_indices(), triplet_A.values(), begin, end);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     };
 
     // Clear and invalidate previous values, except the prefixes that

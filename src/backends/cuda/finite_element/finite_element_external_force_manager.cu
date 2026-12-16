@@ -57,6 +57,7 @@ void FEMExternalForceManager::Impl::clear()
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             external_forces, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -80,6 +81,7 @@ void FEMExternalForceManager::Impl::step()
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             forces.cview(), force_accs, masses.cview(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

@@ -75,6 +75,7 @@ void VertexHalfPlaneTrajectoryFilter::Impl::label_active_vertices(
         auto k = VertexHalfPlaneTrajectoryFilter_label_active_vertices_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             PHs, info.vert_is_active(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

@@ -566,6 +566,7 @@ void Spmv::sym_spmv(Float                                a,
         {
             Spmv_scale_y_kernel<<<cuda_tool::best_grid_dim(n, Spmv_scale_y_kernel), cuda_tool::best_block_dim(Spmv_scale_y_kernel), 0, nullptr>>>(
                 b, y, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     else
@@ -578,6 +579,7 @@ void Spmv::sym_spmv(Float                                a,
     {
         Spmv_sym_spmv_kernel<<<cuda_tool::best_grid_dim(triplet_count, Spmv_sym_spmv_kernel), cuda_tool::best_block_dim(Spmv_sym_spmv_kernel), 0, nullptr>>>(
             a, A, x, y, triplet_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -594,6 +596,7 @@ void Spmv::rbk_spmv(Float                                a,
         {
             Spmv_scale_y_kernel<<<cuda_tool::best_grid_dim(n, Spmv_scale_y_kernel), cuda_tool::best_block_dim(Spmv_scale_y_kernel), 0, nullptr>>>(
                 b, y, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     else
@@ -607,6 +610,7 @@ void Spmv::rbk_spmv(Float                                a,
     if(block_count > 0)
     {
         Spmv_rbk_spmv_kernel<<<block_count, block_dim, 0, nullptr>>>(a, A, x, y);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -624,6 +628,7 @@ void Spmv::rbk_sym_spmv(Float                                a,
         {
             Spmv_scale_y_kernel<<<cuda_tool::best_grid_dim(n, Spmv_scale_y_kernel), cuda_tool::best_block_dim(Spmv_scale_y_kernel), 0, nullptr>>>(
                 b, y, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     else
@@ -638,6 +643,7 @@ void Spmv::rbk_sym_spmv(Float                                a,
     if(triplet_count > 0)
     {
         Spmv_rbk_sym_spmv_kernel<<<block_count, block_dim, 0, nullptr>>>(a, A, x, y, triplet_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -658,6 +664,7 @@ void Spmv::rbk_sym_spmv_dot(Float                                a,
         {
             Spmv_scale_y_kernel<<<cuda_tool::best_grid_dim(n, Spmv_scale_y_kernel), cuda_tool::best_block_dim(Spmv_scale_y_kernel), 0, stream>>>(
                 b, y, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     else
@@ -665,7 +672,7 @@ void Spmv::rbk_sym_spmv_dot(Float                                a,
         cuda_tool::BufferLaunch(stream).fill<Float>(y.buffer_view(), 0);
     }
 
-    cudaMemsetAsync(d_dot.data(), 0, sizeof(Float), stream);
+    CUDA_TOOL_CHECK(cudaMemsetAsync(d_dot.data(), 0, sizeof(Float), stream));
 
     constexpr int block_dim = RbkSymSpmvDotBlockDim;
     const int cap_blocks = (int)((triplet_capacity + block_dim - 1) / block_dim);
@@ -680,6 +687,7 @@ void Spmv::rbk_sym_spmv_dot(Float                                a,
                                       Spmv_rbk_sym_spmv_dot_kernel<false, false>;
         kernel<<<block_count, block_dim, 0, stream>>>(
             a, A, x, y, d_dot.viewer(), d_triplet_count, nullptr, 0, nullptr, nullptr);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -719,6 +727,7 @@ void Spmv::rbk_sym_spmv_dot_pipelined(Float                                a,
                                                       (int)next_y.size(),
                                                       next_dot.data(),
                                                       converged.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

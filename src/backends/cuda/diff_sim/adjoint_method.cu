@@ -370,6 +370,7 @@ void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,
         auto kernel = AdjointMethod_prepare_rhs_kernel;
         kernel<<<cuda_tool::best_grid_dim(rhs.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             rhs, m_impl.frame_rhs.view(), affine_fixed, fem_fixed, fem_fixed_dofs, affine_offset, fem_offset);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     // Stable frame-local addresses allow reuse of the PCG graph across reverse frames.
     if(rhs.size() == 0)
@@ -405,6 +406,7 @@ void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,
         auto kernel = AdjointMethod_prepare_rhs_kernel;
         kernel<<<cuda_tool::best_grid_dim(rhs.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             lambda.as_const(), lambda, affine_fixed, fem_fixed, fem_fixed_dofs, affine_offset, fem_offset);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     m_impl.residual.buffer_view().copy_from(m_impl.frame_rhs.cview().buffer_view());
     system.spmv(-1, lambda.as_const(), 1, m_impl.residual.view());
@@ -512,6 +514,7 @@ void spmTv(cuda_tool::DenseVectorView<Float>          y,
         auto kernel = AdjointMethod_transpose_product_kernel<M, N>;
         kernel<<<cuda_tool::best_grid_dim(A.triplet_count(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             y, A, alpha, x, x_offset);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -521,6 +524,7 @@ void check_vector_nan(cuda_tool::CDenseVectorView<Float> vec)
     {
         auto kernel = AdjointMethod_check_finite_kernel;
         kernel<<<cuda_tool::best_grid_dim(vec.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(vec);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -541,6 +545,7 @@ void fill_dLdX(cuda_tool::DenseVectorView<Float> f,
                                              std::decay_t<decltype(dLdx.viewer())>>;
             kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                 task_count, f.viewer(), SDI.viewer(), dLdx.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }
@@ -566,6 +571,7 @@ void append_with_offset(cuda_tool::DeviceBuffer<IndexT>& dst,
                                              std::decay_t<decltype(offset)>>;
             kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                 task_count, dst_view.viewer(), src.viewer(), offset);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

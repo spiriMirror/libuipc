@@ -1,5 +1,10 @@
 # Handoff — Current State of the Repo
 
+> **CUDA launches (2026-12-16).** Check the launch before any branch marks
+> the result available. Run `python -m unittest scripts.tests.test_cuda_launches`
+> and verify the release binaries on the GPU. A launch check cannot detect
+> every failure that occurs later on the device.
+
 > **CUDA device handling (2026-12-16).** The occupancy cache includes
 > the current device and dynamic shared memory. Run `[launch_cache]` with
 > the backend tests. Recheck device switches on a multi-GPU machine.

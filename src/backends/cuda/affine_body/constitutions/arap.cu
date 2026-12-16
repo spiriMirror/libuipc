@@ -176,6 +176,7 @@ class ARAP final : public AffineBodyConstitution
             auto k = arap_compute_energy_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
                 info.energies(), info.qs(), kappas.cview(), info.volumes(), info.dt(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -198,6 +199,7 @@ class ARAP final : public AffineBodyConstitution
                 gradient_only,
                 !engine().is_backward(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

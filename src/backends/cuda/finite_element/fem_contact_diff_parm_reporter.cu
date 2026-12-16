@@ -96,6 +96,7 @@ void FEMContactDiffParmReporter::Impl::assemble(DiffParmInfo& info)
                 global_vertex_offset,
                 fem->is_fixed().viewer(),
                 dst_pGpP.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

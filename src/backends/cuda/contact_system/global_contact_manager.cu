@@ -546,8 +546,11 @@ Float GlobalContactManager::Impl::compute_cfl_condition()
                 int  n          = static_cast<int>(surf_verts.size());
                 vert_disp_norms.resize_discard(n);
                 if(n > 0)
+                {
                     compute_cfl_condition_kernel<<<cuda_tool::best_grid_dim(n, compute_cfl_condition_kernel), cuda_tool::best_block_dim(compute_cfl_condition_kernel), 0, nullptr>>>(
                         displacements.cviewer(), vert_disp_norms.viewer(), surf_verts, n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
+                }
             }
             else
             {
@@ -556,6 +559,7 @@ Float GlobalContactManager::Impl::compute_cfl_condition()
                 vert_disp_norms.resize_discard(n);
                 compute_cfl_condition_all_kernel<<<cuda_tool::best_grid_dim(n, compute_cfl_condition_all_kernel), cuda_tool::best_block_dim(compute_cfl_condition_all_kernel), 0, nullptr>>>(
                     displacements.cviewer(), vert_disp_norms.viewer(), n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 
@@ -623,6 +627,7 @@ void GlobalContactManager::Impl::launch_feasible_step(cudaStream_t stream)
         int  n = (int)n_pt;
         k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, stream>>>(
             PTs, positions, displacements, thicknesses, feasible_tois.view(off, n_pt), eta, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     off += n_pt;
     // EE
@@ -632,6 +637,7 @@ void GlobalContactManager::Impl::launch_feasible_step(cudaStream_t stream)
         int  n = (int)n_ee;
         k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, stream>>>(
             EEs, positions, displacements, thicknesses, feasible_tois.view(off, n_ee), eta, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     off += n_ee;
     // PE
@@ -641,6 +647,7 @@ void GlobalContactManager::Impl::launch_feasible_step(cudaStream_t stream)
         int  n = (int)n_pe;
         k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, stream>>>(
             PEs, positions, displacements, thicknesses, feasible_tois.view(off, n_pe), eta, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     off += n_pe;
     // PP
@@ -650,6 +657,7 @@ void GlobalContactManager::Impl::launch_feasible_step(cudaStream_t stream)
         int  n = (int)n_pp;
         k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, stream>>>(
             PPs, positions, displacements, thicknesses, feasible_tois.view(off, n_pp), eta, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     min_feasible_toi.resize_discard(1);

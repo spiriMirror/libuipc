@@ -232,6 +232,7 @@ void InitialStateDiff::update(GlobalDiffSimManager::DiffParmUpdateInfo& info)
             fem.xs.view(),
             fem.x_prevs.view(),
             fem.x_tildes.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         m_fem_vertices->request_attribute_update();
     }
     if(m_abd_indices.size())
@@ -244,6 +245,7 @@ void InitialStateDiff::update(GlobalDiffSimManager::DiffParmUpdateInfo& info)
             abd.body_id_to_q.view(),
             abd.body_id_to_q_prev.view(),
             abd.body_id_to_q_tilde.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         m_abd_vertices->request_attribute_update();
         // Passive targets and angle unwrapping must start from the updated q0.
         if(m_joints)
@@ -269,6 +271,7 @@ void InitialStateDiff::accumulate_inertia(SizeT frame,
             m_fem->dof_offset(frame),
             frame == 1,
             gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(m_abd_indices.size())
     {
@@ -281,6 +284,7 @@ void InitialStateDiff::accumulate_inertia(SizeT frame,
             m_abd->dof_offset(frame),
             frame == 1,
             gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

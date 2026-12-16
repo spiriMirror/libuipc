@@ -219,8 +219,11 @@ void GlobalVertexManager::Impl::init()
         auto k = GlobalVertexManager_propagate_relative_d_hat_kernel;
         int  n = (int)d_hats.size();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 d_hats.view(), default_d_hat, rel_d_hat, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
         default_d_hat = rel_d_hat;
     }
 }
@@ -257,6 +260,7 @@ void GlobalVertexManager::Impl::step_forward(Float alpha)
     {
         k<<<best_grid_dim(n, k), best_block_dim(k), 0, nullptr>>>(
             positions.view(), safe_positions.view(), displacements.view(), alpha, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -300,6 +304,7 @@ void GlobalVertexManager::Impl::setup_ccd(cuda_tool::CBufferView<Vector3> base_p
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             positions.view(), tmp_pos.view(), displacements.view(), base_positions, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     h_axis_max_disp_valid = false;
     axis_max_fused        = false;
@@ -364,6 +369,7 @@ void GlobalVertexManager::Impl::launch_axis_max_displacement(cuda_tool::VarView<
     {
         GlobalVertexManager_publish_axis_max_kernel<<<1, 1, 0, stream>>>(
             axis_max_slots.data() + (axis_max_generation & 1), max_disp.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         return;
     }
     cuda_tool::DeviceReduce(stream).Reduce((Float*)displacements.data(),

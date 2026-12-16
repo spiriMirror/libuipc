@@ -753,6 +753,7 @@ class DeviceVector
         int n = (int)v.size();
         details::buffer_fill_kernel<<<(n + default_block_dim - 1) / default_block_dim, default_block_dim, 0, s>>>(
             v, value);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // copies
@@ -1162,8 +1163,11 @@ class BufferLaunch
     BufferLaunch& fill(BufferView<T> dst, const T& value)
     {
         if(dst.size())
+        {
             details::buffer_fill_kernel<<<grid_dim_for((int)dst.size()), default_block_dim, 0, m_stream>>>(
                 dst, value);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
         return *this;
     }
     template <typename T>
@@ -1186,8 +1190,11 @@ class BufferLaunch
         if(dst.size() != src.size())
             throw std::runtime_error{"BufferLaunch::copy size mismatch"};
         if(dst.size())
+        {
             details::buffer_copy_kernel<<<grid_dim_for((int)dst.size()), default_block_dim, 0, m_stream>>>(
                 dst, src);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
         return *this;
     }
     template <typename T>

@@ -223,6 +223,7 @@ void launch_abd_diag_inverse(cuda_tool::CBufferView<Matrix12x12> diag_hessian,
     {
         abd_diag_preconditioner_do_assemble_kernel<<<grid_size, ABDDiagInverseThreads, 0, stream>>>(
             diag_hessian, diag_inv);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -257,6 +258,7 @@ void launch_fused_pcg_abd_update_apply_dot(cuda_tool::CBufferView<Matrix12x12> d
             pAp.cviewer(),
             rz_new.viewer(),
             converged.cviewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -299,6 +301,7 @@ class ABDDiagPreconditioner final : public LocalPreconditioner
             const int     grid      = (n + block_dim - 1) / block_dim;
             abd_diag_preconditioner_do_apply_kernel<<<grid, block_dim, 0, info.stream()>>>(
                 info.r(), info.z(), converged.cviewer(), diag_inv.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

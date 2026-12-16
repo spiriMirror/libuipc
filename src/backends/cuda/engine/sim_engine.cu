@@ -53,6 +53,7 @@ void say_hello_from_cuda()
 {
     // muda Launch() defaults to a 1x1 launch on the default stream
     say_hello_from_cuda_kernel<<<1, 1, 0, nullptr>>>(KernelCout::viewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
     CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
 }
 

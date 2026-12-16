@@ -105,6 +105,7 @@ class ABDToleranceChecker final : public NewtonToleranceChecker
             auto k = abd_tolerance_checker_do_check_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 dqs, success.view(), abs_tol, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         h_success_copy.resize_discard(1);

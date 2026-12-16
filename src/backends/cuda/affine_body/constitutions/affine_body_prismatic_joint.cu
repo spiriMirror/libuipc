@@ -956,6 +956,7 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
         auto k = affine_body_prismatic_joint_compute_current_distances_kernel;
         int  n = (int)body_ids.size();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 body_ids.cview(),
                 rest_cs.cview(),
@@ -964,6 +965,8 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
                 current_distances.view(),
                 init_distances.cview(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void write_scene()
@@ -1012,6 +1015,7 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
         auto k       = affine_body_prismatic_joint_compute_energy_kernel;
         int  n       = (int)body_ids.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 body_ids.cview(),
                 rest_cs.cview(),
@@ -1023,6 +1027,8 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
                 info.qs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_report_gradient_hessian_extent(GradientHessianExtentInfo& info) override
@@ -1052,6 +1058,7 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
                 info.qs(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1073,6 +1080,7 @@ class AffineBodyPrismaticJoint final : public InterAffineBodyConstitution
                                                       info.qs(),
                                                       info.hessians(),
                                                       n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     };
 
@@ -1364,6 +1372,7 @@ class AffineBodyDrivingPrismaticJoint : public InterAffineBodyConstraint
         auto k = affine_body_driving_prismatic_joint_compute_energy_kernel;
         int  n = (int)is_constrained.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 prismatic_joint->body_ids.cview(),
                 is_constrained.cview(),
@@ -1378,6 +1387,8 @@ class AffineBodyDrivingPrismaticJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_compute_gradient_hessian(InterAffineBodyAnimator::GradientHessianInfo& info) override
@@ -1400,6 +1411,7 @@ class AffineBodyDrivingPrismaticJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1425,6 +1437,7 @@ class AffineBodyDrivingPrismaticJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.hessians(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1601,6 +1614,7 @@ class AffineBodyPrismaticJointExternalForce final : public AffineBodyExternalFor
             constraint->is_constrained.cview(),
             abd->qs(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 };
 REGISTER_SIM_SYSTEM(AffineBodyPrismaticJointExternalForce);
@@ -1758,6 +1772,7 @@ class AffineBodyPrismaticJointLimit final : public InterAffineBodyConstitution
         auto k = affine_body_prismatic_joint_limit_compute_energy_kernel;
         int  n = (int)ref_qs.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 prismatic_joint->body_ids.cview(),
                 prismatic_joint->rest_cs.cview(),
@@ -1769,6 +1784,8 @@ class AffineBodyPrismaticJointLimit final : public InterAffineBodyConstitution
                 info.qs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_report_gradient_hessian_extent(GradientHessianExtentInfo& info) override
@@ -1797,6 +1814,7 @@ class AffineBodyPrismaticJointLimit final : public InterAffineBodyConstitution
                 info.qs(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1819,6 +1837,7 @@ class AffineBodyPrismaticJointLimit final : public InterAffineBodyConstitution
                 info.qs(),
                 info.hessians(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

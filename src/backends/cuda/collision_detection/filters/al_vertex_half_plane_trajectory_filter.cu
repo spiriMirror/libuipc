@@ -174,6 +174,7 @@ void ALVertexHalfPlaneTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             tois.view(),
             info.alpha(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(tois.size() > 0)

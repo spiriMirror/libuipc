@@ -1910,6 +1910,7 @@ void MASPreconditionerEngine::build_connect_mask_L0()
         part_to_real.cview(),
         real_to_part.cview(),
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -1927,6 +1928,7 @@ void MASPreconditionerEngine::prepare_prefix_sum_L0()
 
     MASPreconditionerEngine_prepare_prefix_sum_L0_kernel<<<num_blocks, block_size, 0, nullptr>>>(
         fine_connect_masks.view(), prefix_original.view(), part_to_real.cview(), N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -1979,6 +1981,7 @@ void MASPreconditionerEngine::build_level1()
         part_to_real.cview(),
         N,
         level1_begin);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2005,6 +2008,7 @@ void MASPreconditionerEngine::build_connect_mask_Lx(int level)
         level,
         m_total_nodes,
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2022,6 +2026,7 @@ void MASPreconditionerEngine::next_level_cluster(int level)
 
     MASPreconditionerEngine_next_level_cluster_kernel<<<num_blocks, block_size, 0, nullptr>>>(
         next_connect_masks.view(), next_prefixes.view(), N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2052,6 +2057,7 @@ void MASPreconditionerEngine::prefix_sum_Lx(int level)
         level,
         next_level_begin,
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2067,6 +2073,7 @@ void MASPreconditionerEngine::compute_next_level(int level)
     auto k = MASPreconditionerEngine_compute_next_level_kernel;
     k<<<cuda_tool::best_grid_dim(N, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
         coarse_space_tables.view(), next_connect_masks.cview(), level, N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2087,6 +2094,7 @@ void MASPreconditionerEngine::aggregation_kernel()
         level_sizes.cview(),
         level_num,
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ============================================================================
@@ -2210,6 +2218,7 @@ void MASPreconditionerEngine::scatter_hessian_to_clusters(
             col_ids,
             m_total_nodes,
             triplet_num);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(m_level_num <= 1)
@@ -2235,6 +2244,7 @@ void MASPreconditionerEngine::scatter_hessian_to_clusters(
         prefix_original.cview(),
         m_total_map_nodes,
         total_entries);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     // --- Pass 3: Propagate coarse levels bottom-up (level 1 -> 2 -> ...). ---
     for(int level = 1; level < m_level_num - 1; ++level)
@@ -2252,6 +2262,7 @@ void MASPreconditionerEngine::scatter_hessian_to_clusters(
             going_next.cview(0, m_total_num_clusters),
             level_sizes.cview(),
             cluster_hessians.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -2301,6 +2312,7 @@ void MASPreconditionerEngine::invert_cluster_matrices(
 
     MASPreconditionerEngine_invert_cluster_matrices_kernel<<<num_blocks, MAS_INVERT_THREADS, 0, stream>>>(
         cluster_inv, cluster_hess, skip_begin, skip_count);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ============================================================================
@@ -2339,6 +2351,7 @@ void MASPreconditionerEngine::build_multi_level_R(cuda_tool::CDenseVectorView<Fl
                                                 converged.cviewer(),
                                                 m_level_num,
                                                 N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2374,6 +2387,7 @@ void MASPreconditionerEngine::schwarz_local_solve(cuda_tool::CVarView<IndexT> co
         skip_begin,
         skip_count,
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ---------------------------------------------------------------------------
@@ -2408,6 +2422,7 @@ void MASPreconditionerEngine::collect_final_Z(cuda_tool::DenseVectorView<Float> 
         converged.cviewer(),
         level_num,
         N);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // ============================================================================
@@ -2516,6 +2531,7 @@ void MASPreconditionerEngine::fused_pcg_update_apply_dot(
                 converged.cviewer(),
                 m_level_num,
                 m_total_map_nodes);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     schwarz_local_solve(converged, stream);
@@ -2539,6 +2555,7 @@ void MASPreconditionerEngine::fused_pcg_update_apply_dot(
         converged.cviewer(),
         level_num,
         m_total_nodes);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void MASPreconditionerEngine::dump_cluster_matrices_debug(std::string_view output_dir,

@@ -125,6 +125,7 @@ void ABDLineSearchReporter::Impl::step_forward(LineSearcher::StepInfo& info)
             abd().body_id_to_dq.cview(),
             info.alpha,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -208,6 +209,7 @@ void ABDLineSearchReporter::Impl::reduce_energy(LineSearcher::ComputeEnergyInfo&
             abd().body_id_to_external_kinetic.cview(),
             body_id_to_kinetic_energy.view(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // Sum up the kinetic energy
@@ -230,6 +232,7 @@ void ABDLineSearchReporter::Impl::reduce_energy(LineSearcher::ComputeEnergyInfo&
         abd_shape_energy.cview(),
         total_reporter_energy.cview(),
         info.energy());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void ABDLineSearchReporter::do_init(LineSearchReporter::InitInfo& info)

@@ -149,6 +149,7 @@ void AffineBodyConstitutionDiffVolume::Impl::assemble(DiffParmInfo& info)
                 info.diff_rest_positions().viewer(),
                 info.v2b().viewer(),
                 info.Js().viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

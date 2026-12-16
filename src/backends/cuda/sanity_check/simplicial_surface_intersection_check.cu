@@ -248,6 +248,7 @@ class SimplicialSurfaceIntersectionCheck final : public BackendSanityChecker
                         tri_bids.view(),
                         tri_cids.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -268,6 +269,7 @@ class SimplicialSurfaceIntersectionCheck final : public BackendSanityChecker
                         edge_bids.view(),
                         edge_cids.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 

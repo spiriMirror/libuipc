@@ -450,6 +450,7 @@ bool GlobalTrajectoryFilter::reuse_active_set()
             m_impl.active_set_positions.cview(),
             m_impl.moved_vertices.viewer(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
         if(static_cast<IndexT>(m_impl.moved_vertices) != 0)
             return false;
     }

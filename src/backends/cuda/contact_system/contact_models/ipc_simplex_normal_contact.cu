@@ -1127,6 +1127,7 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
                                                      pe_end,
                                                      pp_offset,
                                                      launch_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     };
 
     if(info.gradient_only)
@@ -1156,6 +1157,7 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
             pt_count,
             ee_count,
             pe_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else if(info.project_hessian)
     {
@@ -1195,6 +1197,7 @@ void launch_ipc_simplex_normal_contact_assembly(const IPCSimplexNormalContactAss
             pe_end,
             pp_offset,
             launch_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else
         launch.operator()<false, false>();
@@ -1253,6 +1256,7 @@ class IPCSimplexNormalContactDiffParm final : public SimplexNormalContactDiffPar
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1291,6 +1295,7 @@ class IPCSimplexNormalContactDiffParm final : public SimplexNormalContactDiffPar
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1327,6 +1332,7 @@ class IPCSimplexNormalContactDiffParm final : public SimplexNormalContactDiffPar
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1363,6 +1369,7 @@ class IPCSimplexNormalContactDiffParm final : public SimplexNormalContactDiffPar
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

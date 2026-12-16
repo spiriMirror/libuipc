@@ -1101,6 +1101,7 @@ void LBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
         auto k = LBVHSimplexTrajectoryFilter_detect_k1_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             codimVs, Ps, dxs, codim_point_aabbs.view(), info.thicknesses(), info.d_hats(), alpha, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // build AABBs for surf vertices (including codim vertices)
@@ -1111,6 +1112,7 @@ void LBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             auto k = LBVHSimplexTrajectoryFilter_detect_k2_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 Vs, dxs, Ps, point_aabbs.view(), info.thicknesses(), info.d_hats(), alpha, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1122,6 +1124,7 @@ void LBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             auto k = LBVHSimplexTrajectoryFilter_detect_k3_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 Es, Ps, edge_aabbs.view(), dxs, info.thicknesses(), info.d_hats(), alpha, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1133,6 +1136,7 @@ void LBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             auto k = LBVHSimplexTrajectoryFilter_detect_k4_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 Fs, Ps, triangle_aabbs.view(), dxs, info.thicknesses(), info.d_hats(), alpha, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1265,6 +1269,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& info)
             PP_view,
             info.d_hats(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_PCoimP;
     }
@@ -1286,6 +1291,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& info)
             PE_view,
             info.d_hats(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_CodimPE;
         temp_PE_offset += N_CodimPE;
@@ -1311,6 +1317,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& info)
                 temp_PTs.view(),
                 info.d_hats(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         temp_PP_offset += N_PTs;
@@ -1336,6 +1343,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& info)
                 temp_EEs.view(),
                 info.d_hats(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         temp_PP_offset += N_EEs;
@@ -1477,6 +1485,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
                 info.toi_safety_margin(),
                 info.alpha(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1498,6 +1507,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
                 info.toi_safety_margin(),
                 info.alpha(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1519,6 +1529,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
                 info.toi_safety_margin(),
                 info.alpha(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1539,6 +1550,7 @@ void LBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
                 info.toi_safety_margin(),
                 info.alpha(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

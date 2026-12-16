@@ -338,6 +338,7 @@ class KirchhoffRodBending final : public FiniteElementExtraConstitution
                 info.dt(),
                 Pi,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -362,6 +363,7 @@ class KirchhoffRodBending final : public FiniteElementExtraConstitution
                 info.gradient_only(),
                 !engine().is_backward(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -443,6 +445,7 @@ class DiffKirchhoffRodBending final : public FiniteElementExtraConstitutionDiffP
                 m_bindings.cview(),
                 info.parameters(),
                 model().bending_stiffnesses.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -470,6 +473,7 @@ class DiffKirchhoffRodBending final : public FiniteElementExtraConstitutionDiffP
                 m_rest->rest_parameter_indices(),
                 info.pGpP().subview(0, 3 * material_count),
                 info.dt());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         if(m_has_rest && hinge_count)
         {
@@ -485,6 +489,7 @@ class DiffKirchhoffRodBending final : public FiniteElementExtraConstitutionDiffP
                 m_rest->rest_parameter_indices(),
                 info.pGpP().subview(3 * material_count, 27 * hinge_count),
                 info.dt());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

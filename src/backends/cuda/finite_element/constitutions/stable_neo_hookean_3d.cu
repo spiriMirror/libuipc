@@ -425,6 +425,7 @@ class StableNeoHookean3D final : public FEM3DConstitution
                 info.rest_volumes(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -537,6 +538,7 @@ class StableNeoHookean3D final : public FEM3DConstitution
                                               info.dt(),
                                               info.gradient_only(),
                                               n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

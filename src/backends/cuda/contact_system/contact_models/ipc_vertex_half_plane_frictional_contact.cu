@@ -340,6 +340,7 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
 
         int n = (int)info.friction_PHs().size();
         if(n > 0)
+        {
             do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 info.energies().viewer(),
                 info.friction_PHs().viewer(),
@@ -355,6 +356,8 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
                 info.half_plane_vertex_offset(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     virtual void do_assemble(ContactInfo& info) override
@@ -382,6 +385,7 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
                 info.half_plane_vertex_offset(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -454,6 +458,7 @@ class IPCVertexHalfPlaneFrictionalContactDiffDof final : public VertexHalfPlaneF
                     info.d_hats(),
                     info.dt(),
                     eps_vh);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -536,6 +541,7 @@ class IPCVertexHalfPlaneFrictionalContactDiffParm final : public VertexHalfPlane
                         info.d_hats(),
                         info.dt(),
                         eps_vh);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

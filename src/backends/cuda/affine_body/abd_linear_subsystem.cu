@@ -996,8 +996,11 @@ void launch_abd_kinetic_shape_hessian_blocks(cuda_tool::TripletMatrixView<Float,
 {
     int n = (int)shape_hessian.size() * 16;
     if(n > 0)
+    {
         abd_linear_subsystem_assemble_kinetic_shape_k2_kernel<<<(n + ABDHessianBlockThreads - 1) / ABDHessianBlockThreads, ABDHessianBlockThreads, 0, stream>>>(
             dst, is_fixed, is_external_kinetic, shape_hessian, kinetic_hessian, diag_hessian, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void launch_abd_reporter_hessian_blocks(cuda_tool::TripletMatrixView<Float, 3> dst,
@@ -1008,8 +1011,11 @@ void launch_abd_reporter_hessian_blocks(cuda_tool::TripletMatrixView<Float, 3> d
 {
     int n = src.triplet_count() * 16;
     if(n > 0)
+    {
         abd_linear_subsystem_assemble_reporters_k2_kernel<<<(n + ABDHessianBlockThreads - 1) / ABDHessianBlockThreads, ABDHessianBlockThreads, 0, stream>>>(
             dst, src, diag_hessian, is_fixed, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 REGISTER_SIM_SYSTEM(ABDLinearSubsystem);
@@ -1140,6 +1146,7 @@ SizeT ABDLinearSubsystem::Impl::_prepare_dytopo_body_pair_aggregation()
             dytopo_body_pair_block_offsets.view(),
             counts,
             static_cast<int>(receiver_count));
+        CUDA_TOOL_CHECK(cudaGetLastError());
         dytopo_body_pair_count_readback.enqueue_copy();
         CUDA_TOOL_CHECK(cudaEventRecord(dytopo_body_pair_count_event, nullptr));
         return receiver_count;
@@ -1160,6 +1167,7 @@ SizeT ABDLinearSubsystem::Impl::_prepare_dytopo_body_pair_aggregation()
         affine_body_vertex_reporter->vertex_offset(),
         dytopo_body_pair_col_bits,
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     DeviceRadixSort().SortPairs(dytopo_body_pair_keys_input.data(),
                                 dytopo_body_pair_keys.data(),
@@ -1194,6 +1202,7 @@ SizeT ABDLinearSubsystem::Impl::_prepare_dytopo_body_pair_aggregation()
         dytopo_unique_body_pair_count_dev.cviewer(),
         dytopo_body_pair_col_bits,
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     DeviceScan().ExclusiveSum(
         dytopo_body_pair_counts.data(), dytopo_body_pair_offsets.data(), n);
@@ -1206,6 +1215,7 @@ SizeT ABDLinearSubsystem::Impl::_prepare_dytopo_body_pair_aggregation()
         dytopo_unique_body_pair_count_dev.cviewer(),
         counts,
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
     dytopo_body_pair_count_readback.enqueue_copy();
     CUDA_TOOL_CHECK(cudaEventRecord(dytopo_body_pair_count_event, nullptr));
     return receiver_count;
@@ -1476,6 +1486,7 @@ void ABDLinearSubsystem::Impl::_assemble_kinetic_shape(IndexT& hess_offset,
         auto k = abd_linear_subsystem_assemble_kinetic_shape_k1_kernel;
         int  n = (int)abd().body_count();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
                 abd().body_id_to_is_fixed.cview(),
                 abd().body_id_to_external_kinetic.cview(),
@@ -1483,6 +1494,8 @@ void ABDLinearSubsystem::Impl::_assemble_kinetic_shape(IndexT& hess_offset,
                 body_id_to_kinetic_gradient.cview(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     if(info.gradient_only())
@@ -1533,6 +1546,7 @@ void ABDLinearSubsystem::Impl::_assemble_reporters(IndexT& offset,
             reporter_gradients.cview(),
             abd().body_id_to_is_fixed.cview(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(!info.gradient_only() && reporter_hessians.triplet_count())
@@ -1575,6 +1589,7 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_gradients(GlobalLinearSystem::Di
             abd().body_id_to_is_fixed.cview(),
             vertex_offset,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -1625,6 +1640,7 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_effect(IndexT& offset,
                     vertex_offset,
                     dytopo_body_pair_col_bits,
                     pair_count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
             else
             {
@@ -1644,6 +1660,7 @@ void ABDLinearSubsystem::Impl::_assemble_dytopo_effect(IndexT& offset,
                     vertex_offset,
                     dytopo_body_pair_col_bits,
                     pair_count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -1672,8 +1689,11 @@ void ABDLinearSubsystem::Impl::retrieve_solution(GlobalLinearSystem::SolutionInf
         auto k = abd_linear_subsystem_retrieve_solution_kernel;
         int  n = (int)abd().body_count();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 dq, info.solution(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 }
 
@@ -1685,8 +1705,11 @@ Float ABDLinearSubsystem::Impl::diag_norm()
         auto k = abd_linear_subsystem_diag_norm_kernel;
         int  n = (int)diag_hess.size();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 diag_hess.cview(), block_norm.view(), abd().body_id_to_is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     cuda_tool::DeviceReduce().Max(
@@ -1703,8 +1726,11 @@ Float ABDLinearSubsystem::Impl::mass_norm()
         auto k = abd_linear_subsystem_mass_norm_kernel;
         int  n = (int)mass.size();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 mass.cview(), block_norm.view(), abd().body_id_to_is_fixed.cview(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     cuda_tool::DeviceReduce().Max(

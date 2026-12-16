@@ -209,6 +209,7 @@ class LinearElasticShell2D final : public Codim2DConstitution
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 prims, x_bars, inv_B_matrices.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -241,6 +242,7 @@ class LinearElasticShell2D final : public Codim2DConstitution
                 inv_B_matrices.cview(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -265,6 +267,7 @@ class LinearElasticShell2D final : public Codim2DConstitution
                 HalfHessianSize,
                 info.gradient_only(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

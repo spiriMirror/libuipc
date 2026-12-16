@@ -561,8 +561,11 @@ bool GlobalDyTopoEffectManager::Impl::_distribute_packed(ComputeDyTopoEffectInfo
         loose_resize(offsets, N + 1);
         int n = (int)N;
         if(n > 0)
+        {
             k<<<best_grid_dim(n, k), best_block_dim(k), 0, stream>>>(
                 packed.view(), entries, sel, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
         // the scan reads the extra last entry too; its exclusive sum (the
         // total at offsets[N]) does not depend on it, but it must be written
         CUDA_TOOL_CHECK(cudaMemsetAsync(packed.data() + N, 0, sizeof(uint64_t), stream));
@@ -612,6 +615,7 @@ bool GlobalDyTopoEffectManager::Impl::_distribute_packed(ComputeDyTopoEffectInfo
             slots,
             receiver_selected_counts.device_data(),
             (int)receivers.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         receiver_selected_counts.enqueue_copy();
         CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
     }
@@ -655,6 +659,7 @@ bool GlobalDyTopoEffectManager::Impl::_distribute_packed(ComputeDyTopoEffectInfo
             gsel.slots,
             gsel.bits,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(any_hessian)
     {
@@ -668,6 +673,7 @@ bool GlobalDyTopoEffectManager::Impl::_distribute_packed(ComputeDyTopoEffectInfo
             hsel.slots,
             hsel.bits,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     for(auto&& [i, receiver] : enumerate(receivers))
@@ -739,6 +745,7 @@ void GlobalDyTopoEffectManager::Impl::_distribute(ComputeDyTopoEffectInfo& info)
                         std::as_const(collected_dytopo_effect_gradient).viewer(),
                         classify_info.gradient_i_range(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -775,6 +782,7 @@ void GlobalDyTopoEffectManager::Impl::_distribute(ComputeDyTopoEffectInfo& info)
                         classify_info.hessian_i_range(),
                         classify_info.hessian_j_range(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -798,6 +806,7 @@ void GlobalDyTopoEffectManager::Impl::_distribute(ComputeDyTopoEffectInfo& info)
         {
             GlobalDyTopoEffectManager_gather_counts_kernel<<<1, MaxGatheredCounts>>>(
                 sources, receiver_selected_counts.device_data(), count_n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
             receiver_selected_counts.enqueue_copy();
         }
         CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
@@ -833,6 +842,7 @@ void GlobalDyTopoEffectManager::Impl::_distribute(ComputeDyTopoEffectInfo& info)
                     std::as_const(collected_dytopo_effect_gradient).viewer(),
                     classified_gradients.viewer(),
                     n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
 
             classified_info.m_gradients = classified_gradients.view();
@@ -860,6 +870,7 @@ void GlobalDyTopoEffectManager::Impl::_distribute(ComputeDyTopoEffectInfo& info)
                         classify_info.hessian_i_range(),
                         classify_info.hessian_j_range(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 

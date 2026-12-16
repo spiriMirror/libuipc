@@ -133,6 +133,7 @@ void ABDContactDiffDofReporter::Impl::assemble(DiffDofInfo& info)
             abd->body_is_fixed().viewer(),
             global_vertex_offset,
             H.viewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

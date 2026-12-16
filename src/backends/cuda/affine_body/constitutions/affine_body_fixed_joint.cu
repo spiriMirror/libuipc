@@ -380,6 +380,7 @@ class AffineBodyFixedJoint final : public InterAffineBodyConstitution
                 info.qs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -414,6 +415,7 @@ class AffineBodyFixedJoint final : public InterAffineBodyConstitution
                 gradient_only,
                 HalfHessianSize,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     };
 

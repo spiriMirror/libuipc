@@ -317,6 +317,7 @@ void EasyVertexHalfPlaneTrajectoryFilter::Impl::query_active(FilterActiveInfo& i
             info.d_hats(),
             PHs.size(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -391,6 +392,7 @@ void EasyVertexHalfPlaneTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             n,
             TOIMinSlot{toi_min_slot.data(), toi_min_slot.data() + 1},
             info.toi().data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

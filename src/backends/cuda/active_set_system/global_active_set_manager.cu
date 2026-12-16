@@ -787,8 +787,11 @@ void GlobalActiveSetManager::Impl::filter_active()
     {
         int n = static_cast<int>(cnt.size());
         if(n > 0)
+        {
             filter_active_kernel<<<cuda_tool::best_grid_dim(n, filter_active_kernel), cuda_tool::best_block_dim(filter_active_kernel), 0, nullptr>>>(
                 cnt.view(), 1 << 30, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     };
 
     filter(PH_cnt);
@@ -826,6 +829,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
         auto k = init_vertex_min_candidate_toi_kernel;
         k<<<cuda_tool::best_grid_dim(vertex_count, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             vertex_min_candidate_toi.view(), vertex_count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(vertex_half_plane_trajectory_filter)
@@ -839,6 +843,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
             auto accumulate = accumulate_PH_vertex_min_candidate_toi_kernel;
             accumulate<<<cuda_tool::best_grid_dim(count, accumulate), cuda_tool::best_block_dim(accumulate), 0, nullptr>>>(
                 candidates, tois, PH_idx.cview(), vertex_min_candidate_toi.view(), count);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -860,6 +865,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
                     surface_triangles,
                     vertex_min_candidate_toi.view(),
                     count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
         {
@@ -877,6 +883,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
                     surface_edges,
                     vertex_min_candidate_toi.view(),
                     count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -894,6 +901,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
                 vertex_min_candidate_toi.cview(),
                 PH_max_vertex_min_toi.view(),
                 count);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -913,6 +921,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
                     vertex_min_candidate_toi.cview(),
                     PT_max_vertex_min_toi.view(),
                     count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
         {
@@ -928,6 +937,7 @@ void GlobalActiveSetManager::Impl::filter_new_candidates()
                     vertex_min_candidate_toi.cview(),
                     EE_max_vertex_min_toi.view(),
                     count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -956,6 +966,7 @@ void GlobalActiveSetManager::Impl::update_active_set()
 
         int n = static_cast<int>(N);
         if(n > 0)
+        {
             update_active_set_k1_kernel<<<cuda_tool::best_grid_dim(n, update_active_set_k1_kernel), cuda_tool::best_block_dim(update_active_set_k1_kernel), 0, nullptr>>>(
                 N0,
                 idx.cview(),
@@ -967,6 +978,8 @@ void GlobalActiveSetManager::Impl::update_active_set()
                 sort_index_input.view(),
                 inactive_count_limit,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         // CUB radix sort is stable. Existing pairs are placed before newly
         // detected duplicates in the input, so the first key retains lambda
@@ -978,8 +991,11 @@ void GlobalActiveSetManager::Impl::update_active_set()
                                     N);
 
         if(n > 0)
+        {
             update_active_set_k2_kernel<<<cuda_tool::best_grid_dim(n, update_active_set_k2_kernel), cuda_tool::best_block_dim(update_active_set_k2_kernel), 0, nullptr>>>(
                 ij_hash.cview(), unique_flag.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         DeviceScan().ExclusiveSum(unique_flag.data(), offset.data(), N);
 
@@ -997,6 +1013,7 @@ void GlobalActiveSetManager::Impl::update_active_set()
         total_count = 0;
 
         if(n > 0)
+        {
             update_active_set_k3_kernel<<<cuda_tool::best_grid_dim(n, update_active_set_k3_kernel), cuda_tool::best_block_dim(update_active_set_k3_kernel), 0, nullptr>>>(
                 N,
                 N0,
@@ -1012,6 +1029,8 @@ void GlobalActiveSetManager::Impl::update_active_set()
                 cnt.view(),
                 total_count.viewer(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         int N1 = total_count;
         idx.resize(N1);
@@ -1084,6 +1103,7 @@ void GlobalActiveSetManager::Impl::linearize_constraints()
     {
         int n_ph = static_cast<int>(PH_idx.size());
         if(n_ph > 0)
+        {
             linearize_constraints_k1_kernel<<<cuda_tool::best_grid_dim(n_ph, linearize_constraints_k1_kernel), cuda_tool::best_block_dim(linearize_constraints_k1_kernel), 0, nullptr>>>(
                 thicknesses,
                 d_hats,
@@ -1095,10 +1115,13 @@ void GlobalActiveSetManager::Impl::linearize_constraints()
                 PH_d0.view(),
                 PH_d_grad.view(),
                 n_ph);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     int n_pt = static_cast<int>(PT_idx.size());
     if(n_pt > 0)
+    {
         linearize_constraints_k2_kernel<<<cuda_tool::best_grid_dim(n_pt, linearize_constraints_k2_kernel), cuda_tool::best_block_dim(linearize_constraints_k2_kernel), 0, nullptr>>>(
             thicknesses,
             d_hats,
@@ -1110,9 +1133,12 @@ void GlobalActiveSetManager::Impl::linearize_constraints()
             PT_d0.view(),
             PT_d_grad.view(),
             n_pt);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     int n_ee = static_cast<int>(EE_idx.size());
     if(n_ee > 0)
+    {
         linearize_constraints_k3_kernel<<<cuda_tool::best_grid_dim(n_ee, linearize_constraints_k3_kernel), cuda_tool::best_block_dim(linearize_constraints_k3_kernel), 0, nullptr>>>(
             thicknesses,
             d_hats,
@@ -1126,6 +1152,8 @@ void GlobalActiveSetManager::Impl::linearize_constraints()
             EE_cnt.view(),
             1 << 30,
             n_ee);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void GlobalActiveSetManager::Impl::update_slack()
@@ -1141,6 +1169,7 @@ void GlobalActiveSetManager::Impl::update_slack()
     {
         int n_ph = static_cast<int>(PHs.size());
         if(n_ph > 0)
+        {
             update_slack_k1_kernel<<<cuda_tool::best_grid_dim(n_ph, update_slack_k1_kernel), cuda_tool::best_block_dim(update_slack_k1_kernel), 0, nullptr>>>(
                 mu_vertices.cview(),
                 PHs.cview(),
@@ -1150,10 +1179,13 @@ void GlobalActiveSetManager::Impl::update_slack()
                 PH_d0.view(),
                 PH_slack.view(),
                 n_ph);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     int n_pt = static_cast<int>(PTs.size());
     if(n_pt > 0)
+    {
         update_slack_k2_kernel<<<cuda_tool::best_grid_dim(n_pt, update_slack_k2_kernel), cuda_tool::best_block_dim(update_slack_k2_kernel), 0, nullptr>>>(
             mu_vertices.cview(),
             PTs.cview(),
@@ -1163,9 +1195,12 @@ void GlobalActiveSetManager::Impl::update_slack()
             PT_d0.view(),
             PT_slack.view(),
             n_pt);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     int n_ee = static_cast<int>(EEs.size());
     if(n_ee > 0)
+    {
         update_slack_k3_kernel<<<cuda_tool::best_grid_dim(n_ee, update_slack_k3_kernel), cuda_tool::best_block_dim(update_slack_k3_kernel), 0, nullptr>>>(
             mu_vertices.cview(),
             EEs.cview(),
@@ -1175,6 +1210,8 @@ void GlobalActiveSetManager::Impl::update_slack()
             EE_d0.view(),
             EE_slack.view(),
             n_ee);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void GlobalActiveSetManager::Impl::update_lambda()
@@ -1186,6 +1223,7 @@ void GlobalActiveSetManager::Impl::update_lambda()
     {
         int n_ph = static_cast<int>(PHs.size());
         if(n_ph > 0)
+        {
             update_lambda_k1_kernel<<<cuda_tool::best_grid_dim(n_ph, update_lambda_k1_kernel), cuda_tool::best_block_dim(update_lambda_k1_kernel), 0, nullptr>>>(
                 mu_vertices.cview(),
                 PHs.cview(),
@@ -1196,10 +1234,13 @@ void GlobalActiveSetManager::Impl::update_lambda()
                 PH_lambda.view(),
                 PH_cnt.view(),
                 n_ph);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     int n_pt = static_cast<int>(PTs.size());
     if(n_pt > 0)
+    {
         update_lambda_k2_kernel<<<cuda_tool::best_grid_dim(n_pt, update_lambda_k2_kernel), cuda_tool::best_block_dim(update_lambda_k2_kernel), 0, nullptr>>>(
             mu_vertices.cview(),
             PTs.cview(),
@@ -1210,9 +1251,12 @@ void GlobalActiveSetManager::Impl::update_lambda()
             PT_lambda.view(),
             PT_cnt.view(),
             n_pt);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     int n_ee = static_cast<int>(EEs.size());
     if(n_ee > 0)
+    {
         update_lambda_k3_kernel<<<cuda_tool::best_grid_dim(n_ee, update_lambda_k3_kernel), cuda_tool::best_block_dim(update_lambda_k3_kernel), 0, nullptr>>>(
             mu_vertices.cview(),
             EEs.cview(),
@@ -1223,6 +1267,8 @@ void GlobalActiveSetManager::Impl::update_lambda()
             EE_lambda.view(),
             EE_cnt.view(),
             n_ee);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void GlobalActiveSetManager::Impl::update_friction()
@@ -1286,8 +1332,11 @@ void GlobalActiveSetManager::Impl::advance_non_penetrate_positions(Float alpha)
     auto x_hat = global_vertex_manager->positions();
     int  n     = static_cast<int>(non_penetrate_positions.size());
     if(n > 0)
+    {
         advance_non_penetrate_positions_kernel<<<cuda_tool::best_grid_dim(n, advance_non_penetrate_positions_kernel), cuda_tool::best_block_dim(advance_non_penetrate_positions_kernel), 0, nullptr>>>(
             non_penetrate_positions.view(), x_hat, alpha, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
     for(auto&& [i, R] : enumerate(active_set_reporters.view()))
     {
         R->advance_non_penetrate_state(alpha);

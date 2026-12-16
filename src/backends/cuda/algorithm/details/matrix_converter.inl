@@ -530,6 +530,7 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(
     // hash ij
     int n_hash_ij = (int)src_row_indices.size();
     if(n_hash_ij > 0)
+    {
         matrix_converter_radix_sort_indices_and_blocks_k1_kernel<<<(n_hash_ij + 256 - 1) / 256, 256, 0, nullptr>>>(
             src_row_indices,
             src_col_indices,
@@ -537,6 +538,8 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(
             sort_index_input.view(),
             radix_key_config,
             n_hash_ij);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     DeviceRadixSort().SortPairs(ij_hash_input.data(),
                                 ij_hash.data(),
@@ -553,8 +556,11 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(
 
     int n_unpack_ij = (int)dst_row_indices.size();
     if(n_unpack_ij > 0)
+    {
         matrix_converter_radix_sort_indices_and_blocks_k2_kernel<<<(n_unpack_ij + 256 - 1) / 256, 256, 0, nullptr>>>(
             ij_hash.view(), ij_pairs.view(), radix_key_config, n_unpack_ij);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     // sort the block values
 
@@ -562,9 +568,12 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(
         loose_resize(blocks_sorted, from.values().size());
         int n_sort_blocks = (int)src_blocks.size();
         if(n_sort_blocks > 0)
+        {
             matrix_converter_radix_sort_indices_and_blocks_k3_kernel<T, N>
                 <<<(n_sort_blocks + 256 - 1) / 256, 256, 0, nullptr>>>(
                     src_blocks, sort_index.cview(), blocks_sorted.view(), n_sort_blocks);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 }
 
@@ -590,6 +599,7 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(cuda_tool::DeviceBCOO
     // hash ij
     int n_hash_ij = (int)src_row_indices.size();
     if(n_hash_ij > 0)
+    {
         matrix_converter_radix_sort_indices_and_blocks_in_place_k1_kernel<<<(n_hash_ij + 256 - 1) / 256, 256, 0, nullptr>>>(
             src_row_indices.cview(),
             src_col_indices.cview(),
@@ -597,6 +607,8 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(cuda_tool::DeviceBCOO
             sort_index_input.view(),
             radix_key_config,
             n_hash_ij);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     DeviceRadixSort().SortPairs(ij_hash_input.data(),
                                 ij_hash.data(),
@@ -613,8 +625,11 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(cuda_tool::DeviceBCOO
 
     int n_unpack_ij = (int)dst_row_indices.size();
     if(n_unpack_ij > 0)
+    {
         matrix_converter_radix_sort_indices_and_blocks_in_place_k2_kernel<<<(n_unpack_ij + 256 - 1) / 256, 256, 0, nullptr>>>(
             ij_hash.view(), ij_pairs.view(), radix_key_config, n_unpack_ij);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     // sort the block values
 
@@ -622,6 +637,7 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(cuda_tool::DeviceBCOO
         loose_resize(blocks_sorted, to.values().size());
         int n_sort_blocks = (int)src_blocks.size();
         if(n_sort_blocks > 0)
+        {
             matrix_converter_radix_sort_indices_and_blocks_in_place_k3_kernel<T, N>
                 <<<(n_sort_blocks + 256 - 1) / 256, 256, 0, nullptr>>>(
                     src_blocks.cview(),
@@ -631,6 +647,8 @@ void MatrixConverter<T, N>::_radix_sort_indices_and_blocks(cuda_tool::DeviceBCOO
                     to.col_indices(),
                     blocks_sorted.view(),
                     n_sort_blocks);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         to.values().copy_from(blocks_sorted);
     }
@@ -668,8 +686,11 @@ void MatrixConverter<T, N>::_make_unique_indices(const cuda_tool::DeviceTripletM
 
     int n_unique = (int)unique_counts.size();
     if(n_unique > 0)
+    {
         matrix_converter_make_unique_indices_k1_kernel<<<(n_unique + 256 - 1) / 256, 256, 0, nullptr>>>(
             unique_ij_pairs.view(), row_indices, col_indices, n_unique);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     to.resize_triplets_discard(h_count);
 }
@@ -692,6 +713,7 @@ void MatrixConverter<T, N>::_make_unique_block_warp_reduction(
         auto k = matrix_converter_make_unique_block_warp_reduction_k1_kernel;
         k<<<cuda_tool::best_grid_dim(n_mark, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             sorted_partition_input.view(), unique_counts.view(), offsets.view(), n_mark);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // scatter
@@ -754,8 +776,11 @@ void MatrixConverter<T, N>::_calculate_block_offsets(
 
     int n_scatter = (int)unique_counts.size();
     if(n_scatter > 0)
+    {
         matrix_converter_calculate_block_offsets_k1_kernel<<<(n_scatter + 256 - 1) / 256, 256, 0, nullptr>>>(
             unique_indices.cview(), unique_counts.view(), col_counts_per_row.view(), n_scatter);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     // calculate the offsets
     DeviceScan().ExclusiveSum(col_counts_per_row.data(),
@@ -829,8 +854,11 @@ void MatrixConverter<T, N>::_make_unique_indices(const cuda_tool::DeviceDoubletV
 
     int n_unique = (int)unique_counts.size();
     if(n_unique > 0)
+    {
         matrix_converter_make_unique_vector_indices_k1_kernel<<<(n_unique + 256 - 1) / 256, 256, 0, nullptr>>>(
             unique_indices.view(), dst_indices, n_unique);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     to.resize_doublets_discard(h_count);
 }
@@ -852,6 +880,7 @@ void MatrixConverter<T, N>::_make_unique_segment_warp_reduction(
         auto k = matrix_converter_make_unique_segment_warp_reduction_k1_kernel;
         k<<<cuda_tool::best_grid_dim(n_mark, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             sorted_partition_input.view(), unique_counts.view(), offsets.view(), n_mark);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // scatter
@@ -896,6 +925,7 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceBCOOMatrix<T, N>& to)
             block_temp.view(),
             counts.view(),
             n_upper);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // exclusive sum
@@ -918,6 +948,7 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceBCOOMatrix<T, N>& to)
             offsets.cview(),
             count.viewer(),
             n_compact);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     int h_total_count = count;
@@ -955,6 +986,7 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceTripletMatrix<T, N>& to)
             block_temp.view(),
             counts.view(),
             n_upper);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // exclusive sum
@@ -977,6 +1009,7 @@ void MatrixConverter<T, N>::ge2sym(cuda_tool::DeviceTripletMatrix<T, N>& to)
             offsets.cview(),
             count.viewer(),
             n_compact);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     int h_total_count = count;
@@ -1028,6 +1061,7 @@ void MatrixConverter<T, N>::convert_upper(const cuda_tool::DeviceTripletMatrix<T
         radix_key_config,
         tail_key,
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     // stable: equal keys keep the input order, which is ge2sym's compaction order
     DeviceRadixSort().SortPairs(ij_hash_input.data(),
@@ -1040,6 +1074,7 @@ void MatrixConverter<T, N>::convert_upper(const cuda_tool::DeviceTripletMatrix<T
 
     matrix_converter_convert_upper_k2_kernel<<<(n + 256 - 1) / 256, 256, 0, nullptr>>>(
         ij_hash.cview(), heads.view(), upper_counts.viewer(), tail_key, n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     // segment index of every sorted triplet (the tail forms the last segment)
     DeviceScan().InclusiveSum(heads.data(), segments.data(), n);
@@ -1049,6 +1084,7 @@ void MatrixConverter<T, N>::convert_upper(const cuda_tool::DeviceTripletMatrix<T
         segments.cview(),
         upper_counts.viewer(),
         cuda_tool::Dense<MatrixConverterUpperCounts>{upper_counts_readback.device_data()});
+    CUDA_TOOL_CHECK(cudaGetLastError());
     upper_counts_readback.enqueue_copy(nullptr);
     CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
     const MatrixConverterUpperCounts h_counts = upper_counts_readback[0];
@@ -1069,6 +1105,7 @@ void MatrixConverter<T, N>::convert_upper(const cuda_tool::DeviceTripletMatrix<T
         radix_key_config,
         Reduce::warp_size,
         n_upper);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     // k4 cleared the blocks the reduction accumulates into
     Reduce().reduce_uncleared(
@@ -1115,6 +1152,7 @@ void MatrixConverter<T, N>::sym2ge(const cuda_tool::DeviceBCOOMatrix<T, N>& from
             from.col_indices(),
             partition_index_input.view(),
             sym_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
 
@@ -1139,6 +1177,7 @@ void MatrixConverter<T, N>::sym2ge(const cuda_tool::DeviceBCOOMatrix<T, N>& from
         auto k = matrix_converter_sym2ge_k2_kernel<T, N>;
         k<<<cuda_tool::best_grid_dim(sym_size, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             to.view(), from.cview(), partition_index.cview(), diag_count, sym_size, sym_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     _radix_sort_indices_and_blocks(to);

@@ -70,6 +70,7 @@ class PenetrationFreeLearningRate final : public LearningRateReporter
                         positions.viewer(),
                         displacements.viewer(),
                         prev_positions.cviewer());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

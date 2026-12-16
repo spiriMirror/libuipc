@@ -353,6 +353,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
             auto kernel = joint_diff::update_joint_strengths_kernel;
             kernel<<<cuda_tool::best_grid_dim(count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                 binding.device.cview(), info.parameters(), strengths);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         };
         update(m_structural_strength, structural_strength());
         if(m_limit)
@@ -561,6 +562,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 m_abd->q_prevs(),
                 m_abd->body_masses(),
                 output);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         if(m_force && m_effort_indices.size())
         {
@@ -577,6 +579,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 m_abd->q_prevs(),
                 dt * dt,
                 output);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         const auto shape_count = m_rest->diff_triangles().size();
         if(m_joint->body_ids.size()
@@ -633,6 +636,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 joint_diff::joint_strength_and_mass_products_kernel<Revolute, joint_diff::Accumulation>;
             weights_kernel<<<cuda_tool::best_grid_dim(inputs.bodies.size(), weights_kernel), cuda_tool::best_block_dim(weights_kernel)>>>(
                 inputs, output, weights);
+            CUDA_TOOL_CHECK(cudaGetLastError());
             if(!shape_count)
                 return;
             auto project = joint_diff::project_mass_weights_kernel;
@@ -644,6 +648,7 @@ class JointAdjointReplayer : public AdjointMethodReplayer
                 m_rest->body_mass_density(),
                 m_mass_weights.cview(),
                 info.parameter_gradient);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

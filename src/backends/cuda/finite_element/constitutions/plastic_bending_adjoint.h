@@ -348,6 +348,7 @@ class Replayer : public AdjointMethodReplayer
             m_owner->rest_lengths.view(),
             m_owner->h_bars.view(),
             m_owner->V_bars.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void update_rhs(const GlobalDiffSimManager::AdjointRhsInfo& info)
@@ -362,6 +363,7 @@ class Replayer : public AdjointMethodReplayer
             m_carry.view(),
             info.trajectory_rhs,
             info.parameter_gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void contract(const GlobalDiffSimManager::AdjointProductInfo& info)
@@ -379,6 +381,7 @@ class Replayer : public AdjointMethodReplayer
             info.adjoint,
             m_carry.view(),
             info.parameter_gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void do_record(RecordInfo& info) override

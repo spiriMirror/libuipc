@@ -27,6 +27,7 @@ void pack_dofs(cuda_tool::CBufferView<Vector<Float, N>> state,
         auto kernel = detail::pack_dofs_kernel<N>;
         kernel<<<cuda_tool::best_grid_dim(state.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             state, dofs);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

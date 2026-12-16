@@ -175,6 +175,7 @@ class ABDFEMLinearSubsystem final : public OffDiagLinearSubsystem
                     affine_body_vertex_reporter->vertex_offset(),
                     finite_element_vertex_reporter->vertex_offset(),
                     n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }

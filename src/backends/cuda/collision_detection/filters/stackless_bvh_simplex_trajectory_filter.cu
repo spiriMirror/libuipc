@@ -1244,6 +1244,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             info.d_hats(),
             alpha,
             (int)codimVs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // build AABBs for surf vertices (including codim vertices)
@@ -1259,6 +1260,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             info.d_hats(),
             alpha,
             (int)Vs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // build AABBs for edges
@@ -1274,6 +1276,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             info.d_hats(),
             alpha,
             (int)Es.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // build AABBs for triangles
@@ -1289,6 +1292,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::detect(DetectInfo& info)
             info.d_hats(),
             alpha,
             (int)Fs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     lbvh_E.build(edge_aabbs);
@@ -1420,6 +1424,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& 
             PP_view,
             info.d_hats(),
             (int)candidate_AllP_CodimP_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_PCoimP;
     }
@@ -1440,6 +1445,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& 
             PE_view,
             info.d_hats(),
             (int)candidate_CodimP_AllE_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_CodimPE;
         temp_PE_offset += N_CodimPE;
@@ -1463,6 +1469,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& 
             temp_PTs.view(),
             info.d_hats(),
             (int)candidate_AllP_AllT_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_PTs;
         temp_PE_offset += N_PTs;
@@ -1485,6 +1492,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_active(FilterActiveInfo& 
             temp_EEs.view(),
             info.d_hats(),
             (int)candidate_AllE_AllE_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
 
         temp_PP_offset += N_EEs;
         temp_PE_offset += N_EEs;
@@ -1635,6 +1643,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             max_iter,
             large_enough_toi,
             (int)candidate_AllP_CodimP_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // CodimP and AllE
@@ -1655,6 +1664,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             max_iter,
             large_enough_toi,
             (int)candidate_CodimP_AllE_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // AllP and AllT
@@ -1675,6 +1685,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             max_iter,
             large_enough_toi,
             (int)candidate_AllP_AllT_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // AllE and AllE
@@ -1694,6 +1705,7 @@ void StacklessBVHSimplexTrajectoryFilter::Impl::filter_toi(FilterTOIInfo& info)
             max_iter,
             large_enough_toi,
             (int)candidate_AllE_AllE_pairs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(tois.size())

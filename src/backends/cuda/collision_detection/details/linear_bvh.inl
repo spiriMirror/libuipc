@@ -387,6 +387,7 @@ UIPC_INLINE void build_internal_aabbs(size_t num_objects,
         auto k = linear_bvh_build_internal_aabbs_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
             nodes.cviewer(), sorted_aabbs.viewer(), flags.viewer(), (int)leaf_start, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -557,6 +558,7 @@ UIPC_INLINE void LinearBVH::build(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
             auto k = linear_bvh_build_morton_code_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_max_aabb.viewer(), aabbs.viewer(), m_mortons.viewer(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -568,6 +570,7 @@ UIPC_INLINE void LinearBVH::build(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
             auto k = linear_bvh_build_init_indices_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_indices.viewer(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -586,6 +589,7 @@ UIPC_INLINE void LinearBVH::build(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
             auto k = linear_bvh_build_expand_morton64_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_morton_idx.viewer(), m_sorted_mortons.viewer(), m_new_to_old.viewer(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -603,6 +607,7 @@ UIPC_INLINE void LinearBVH::build(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
                 aabbs.viewer(),
                 leaf_aabbs.viewer(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -614,6 +619,7 @@ UIPC_INLINE void LinearBVH::build(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
             auto k = linear_bvh_build_internal_nodes_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_nodes.viewer(), m_morton_idx.viewer(), (int)num_objects, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -646,6 +652,7 @@ UIPC_INLINE void LinearBVH::update(cuda_tool::CBufferView<LinearBVHAABB> aabbs,
             auto k = linear_bvh_update_leaf_aabbs_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, s>>>(
                 m_new_to_old.viewer(), aabbs.viewer(), leaf_aabbs.viewer(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

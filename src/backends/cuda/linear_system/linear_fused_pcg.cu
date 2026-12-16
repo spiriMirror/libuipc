@@ -715,7 +715,7 @@ void fused_dot(cuda_tool::CDenseVectorView<Float> x,
                cuda_tool::VarView<Float>          d_result,
                cudaStream_t                       stream = nullptr)
 {
-    cudaMemsetAsync(d_result.data(), 0, sizeof(Float), stream);
+    CUDA_TOOL_CHECK(cudaMemsetAsync(d_result.data(), 0, sizeof(Float), stream));
 
     constexpr int block_dim   = 256;
     int           n           = x.size();
@@ -725,6 +725,7 @@ void fused_dot(cuda_tool::CDenseVectorView<Float> x,
     {
         fused_dot_kernel<<<block_count, block_dim, 0, stream>>>(
             x.cviewer(), y.cviewer(), d_result.viewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -743,6 +744,7 @@ void fused_dot_accumulate(cuda_tool::CDenseVectorView<Float> x,
     {
         fused_dot_kernel<<<block_count, block_dim, 0, stream>>>(
             x.cviewer(), y.cviewer(), d_result.viewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -762,6 +764,7 @@ void fused_copy_dot_accumulate(cuda_tool::CDenseVectorView<Float> r,
     {
         fused_dot_kernel<<<block_count, block_dim, 0, stream>>>(
             r.cviewer(), z.cviewer(), d_result.viewer(), n, p.data());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -790,6 +793,7 @@ void launch_fused_pcg_publish_update_direction(cuda_tool::DenseVectorView<Float>
         converged.viewer(),
         FusedPcgToleranceDecision{rz_tol.cviewer()},
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 #if CUDA_TOOL_GRAPH_WHILE
@@ -836,6 +840,7 @@ void launch_fused_pcg_while_update_direction(cuda_tool::DenseVectorView<Float> p
                               stop_on_nonfinite_rz},
         n,
         x_sanitize);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 #endif
 
@@ -861,6 +866,7 @@ void fused_update_xr(cuda_tool::CVarView<Float>         d_rz,
             r.viewer(),
             Ap.cviewer(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -878,6 +884,7 @@ void fused_update_p(cuda_tool::CVarView<Float>         d_rz_new,
     {
         fused_update_p_kernel<<<cuda_tool::best_grid_dim(n, fused_update_p_kernel), cuda_tool::best_block_dim(fused_update_p_kernel), 0, stream>>>(
             d_rz_new.cviewer(), d_rz.cviewer(), d_converged.cviewer(), p.viewer(), z.cviewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -890,6 +897,7 @@ void fused_swap_rz(cuda_tool::CVarView<Float>  d_rz_new,
     // single-thread kernel (muda Launch() parity: 1 block x 1 thread)
     fused_swap_rz_kernel<<<1, 1, 0, stream>>>(
         d_rz_new.cviewer(), d_rz.viewer(), d_converged.cviewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // d_converged = |rz_new| <= rz_tol (single-thread write); rz_tol lives on
@@ -902,6 +910,7 @@ void fused_update_converged(cuda_tool::CVarView<Float> d_rz_new,
     int n = 1;
     fused_update_converged_kernel<<<cuda_tool::best_grid_dim(n, fused_update_converged_kernel), cuda_tool::best_block_dim(fused_update_converged_kernel), 0, stream>>>(
         d_rz_new.cviewer(), d_converged.viewer(), d_rz_tol.cviewer(), n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 // One reference PCG iteration on `stream`, used by the uncaptured fallback.
@@ -1088,6 +1097,7 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                 cuda_tool::Dense<IndexT>{m_while_out.data()},
                 m_while_iter[0].viewer(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
             apply_preconditioner(z, r, d_converged.view(), stream);
             fused_copy_dot_accumulate(
                 r.cview(), z.cview(), p.view(), m_while_rz[0].view(), stream);
@@ -1098,6 +1108,7 @@ void LinearFusedPCG::rebuild_while(cuda_tool::DenseVectorView<Float>  x,
                                                         max_iter_i,
                                                         stop_on_nonpositive_rz0,
                                                         handle);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         },
         // loop body: two iterations of the block-replay recurrence, one per
         // ping-pong slot; each direction kernel publishes the solve state and

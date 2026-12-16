@@ -40,6 +40,7 @@ void FEMALStiffnessEstimator::Impl::estimate_mu(EstimateInfo& info)
             mu_scale_fem,
             info.dt(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

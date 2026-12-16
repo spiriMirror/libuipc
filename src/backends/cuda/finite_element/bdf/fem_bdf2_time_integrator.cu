@@ -159,6 +159,7 @@ class FEMBDF2Integrator final : public FEMTimeIntegrator
                 info.dt(),
                 bootstrap,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -177,6 +178,7 @@ class FEMBDF2Integrator final : public FEMTimeIntegrator
                 info.fixed_dofs(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

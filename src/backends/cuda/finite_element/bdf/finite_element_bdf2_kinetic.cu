@@ -125,6 +125,7 @@ class FiniteElementBDF2Kinetic final : public FiniteElementKinetic
                 info.energies(),
                 inv_beta,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -144,6 +145,7 @@ class FiniteElementBDF2Kinetic final : public FiniteElementKinetic
                 info.gradient_only(),
                 inv_beta,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

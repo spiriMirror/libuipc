@@ -1137,6 +1137,14 @@ InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel
 FEMLineSearchReporter_step_forward_kernel
 ```
 
+- Keep named kernels and raw launches. Follow each launch immediately with
+  `CUDA_TOOL_CHECK(cudaGetLastError());` in the same branch, before consuming
+  output or recording success. This checks launch errors without waiting for
+  device execution. Continue to check synchronization for asynchronous errors.
+  Capture recovery and teardown have separate cleanup paths. The repository
+  contract in `scripts/tests/test_cuda_launches.py` checks the statement
+  following each launch and compares simple inline occupancy queries.
+  It cannot infer function aliases or prove resource limits across builds.
 - `best_block_dim(kernel, shared_mem_size)` caches the occupancy result by
   current device, actual kernel address and dynamic shared memory per block.
   Use the same arguments for `best_grid_dim(n, kernel, shared_mem_size)`.

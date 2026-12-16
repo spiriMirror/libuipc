@@ -306,6 +306,7 @@ void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessian
         auto k = ortho_potential_compute_gradient_hessian_kernel<true>;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else
     {
@@ -322,6 +323,7 @@ void launch_ortho_potential_gradient_hessian(const OrthoPotentialGradientHessian
         const int grid      = (n + block_dim - 1) / block_dim;
         k<<<grid, block_dim, 0, info.stream>>>(
             info.qs, info.volumes, info.gradients, info.hessians, info.kappas, info.dt, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -391,8 +393,11 @@ class OrthoPotential final : public AffineBodyConstitution
         auto k = ortho_potential_compute_energy_kernel;
         int  n = (int)body_count;
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 info.energies(), info.qs(), kappas.cview(), info.volumes(), info.dt(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     virtual void do_compute_gradient_hessian(ComputeGradientHessianInfo& info) override

@@ -112,6 +112,7 @@ class CopyBatch
             (int)std::min<std::uint64_t>(blocks, std::numeric_limits<int>::max());
         details::copy_batch_kernel<details::CopyBatchCapacity>
             <<<grid, default_block_dim, 0, s>>>(ranges);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     bool empty() const noexcept { return m_count == 0; }

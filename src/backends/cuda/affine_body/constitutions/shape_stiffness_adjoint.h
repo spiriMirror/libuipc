@@ -73,6 +73,7 @@ class AffineShapeStiffnessAdjoint
                     auto k = affine_shape_diff::update_stiffness;
                     k<<<cuda_tool::best_grid_dim(count, k), cuda_tool::best_block_dim(k)>>>(
                         m_entries.cview(), info.parameters(), kappas.view(), m_body_base);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             });
         manager.on_adjoint_product(
@@ -92,6 +93,7 @@ class AffineShapeStiffnessAdjoint
                         info.parameter_gradient,
                         abd.dof_offset(info.frame),
                         dt_squared);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             });
     }
