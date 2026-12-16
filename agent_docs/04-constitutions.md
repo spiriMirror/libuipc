@@ -49,8 +49,11 @@ Vertex positions are the DOFs; Empty/Particle/ARAP/SNH/HookeanSpring etc. all in
 
 **Cloth stretch calibration.** When writing a scene, distinguish a modulus
 fitted at the working strain from a small-strain modulus. For an already
-matched tensile response, explicitly set `strain_rate=0.0`. The default 100
-adds a cubic penalty in tension. At 1% extension it multiplies axial force
+matched tensile response, explicitly set `strain_rate=0.0`. For pure stretch,
+the axial tangent is `2 * K_i * (1 + 3 * strain_rate * max(eps, 0))` in N/m.
+Here `K_i = E_i * (2r) / (1 - nu_i^2)` is the energy coefficient and `eps`
+is the signed fractional length change. The default 100 adds a cubic
+penalty in tension. At 1% extension it multiplies axial force
 by 2.5 and tangent stiffness by 4. See the
 [material selection and fitting guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
 

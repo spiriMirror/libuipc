@@ -177,8 +177,11 @@ record it here in the same commit.**
 
 - When setting up `StrainLimitingBaraffWitkinShell`, make the choice of
   `strain_rate` explicit. If the supplied stretch moduli already give the target
-  tensile response, pass `strain_rate=0.0` to avoid double counting. Omission
-  selects 100, which quadruples axial tangent stiffness at 1% extension.
+  tensile response, pass `strain_rate=0.0` to avoid double counting. Explain
+  the product when choosing a value. Each axis has tangent stiffness
+  `k0 * (1 + 3 * strain_rate * max(eps, 0))`, where `k0` is its initial
+  stiffness and `eps` is fractional length change. The default 100 gives
+  `4 * k0` at 1% extension.
   Use a positive value for intentional stiffening or to reproduce a scene.
   The magnitude of Young's modulus alone cannot determine this choice.
   See the [cloth material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).

@@ -13,6 +13,11 @@ PyStrainLimitingBaraffWitkinShell::PyStrainLimitingBaraffWitkinShell(py::module&
             "StrainLimitingBaraffWitkinShell",
             R"(Baraff-Witkin cloth with optional stiffening in tension.
 
+For each axis, the stretch modulus sets the initial tangent stiffness
+K0 = 2 * E * (2*r) / (1 - nu**2), where r is the one-sided thickness.
+At strain eps = current length / rest length - 1, the axial tangent
+stiffness is K0 * (1 + 3 * strain_rate * max(eps, 0)).
+
 Pass strain_rate=0.0 if the stretch moduli already give the desired response.
 Omitting it selects 100. At 1% extension this gives 2.5 times the axial force
 and 4 times the tangent stiffness of the same material with strain_rate=0.0.
@@ -70,8 +75,9 @@ Args:
     shear_moduli: ElasticModuli2D for the independent shear coefficient.
     mass_density: Mass density (default: 200.0).
     thickness: One-sided collision offset r in meters (default: 0.001; full thickness 2r).
-    strain_rate: Dimensionless cubic extension coefficient shared by both axes.
-        Use 0.0 to disable extra stiffening. Compression is unchanged.)");
+    strain_rate: At fractional extension eps (0.01 for 1%), each axis has
+        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
+        Both axes share this dimensionless coefficient. Compression is unchanged.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -110,8 +116,9 @@ Args:
     shear_moduli: ElasticModuli2D for the shear mode (typically much softer, e.g. 1/100 of stretch).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Dimensionless cubic extension coefficient. Use 0.0 to
-        disable extra stiffening. Compression is unchanged.)");
+    strain_rate: At fractional extension eps (0.01 for 1%), axial
+        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
+        This dimensionless coefficient leaves compression unchanged.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -137,7 +144,8 @@ Args:
     moduli: ElasticModuli2D (default: Young's modulus 1.0 MPa, Poisson's ratio 0.49).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Dimensionless cubic extension coefficient. Use 0.0 to
-        disable extra stiffening. Compression is unchanged.)");
+    strain_rate: At fractional extension eps (0.01 for 1%), axial
+        tangent stiffness = initial stiffness * (1 + 3 * strain_rate * eps).
+        This dimensionless coefficient leaves compression unchanged.)");
 }
 }  // namespace pyuipc::constitution

@@ -37,11 +37,32 @@ edge energy; it is neither per-area nor derived from thickness.
 ## Choosing stretch stiffness
 
 !!! warning "Avoid counting stretch stiffness twice"
+    **Axial tangent stiffness = initial stiffness × extension multiplier.**
+    For each material direction under pure stretch,
+
+    $$
+    k_{\mathrm{tangent}} =
+    \underbrace{\frac{2E(2r)}{1-\nu^2}}_{\text{initial stiffness}}
+    \times
+    \underbrace{\left(1+3s\max(\varepsilon,0)\right)}_{\text{extension multiplier}}.
+    $$
+
+    Here $E$ and $\nu$ are the stretch inputs, $r$ is the one-sided
+    `thickness`, $s$ is `strain_rate`, and $\varepsilon$ is the fractional
+    length change. The multiplier is 1 in compression.
+
     If the stretch moduli already give the desired tensile response, pass
     **`strain_rate=0.0`** explicitly. This keeps the base stretch resistance.
     Omitting the argument selects **`100`**. At 1% extension that gives
     **2.5 times the axial force and 4 times the tangent stiffness** of the
     same material with `strain_rate=0.0`.
+
+For example, take $E=91$ kPa, $\nu=0.30$ and `thickness=0.0005` m
+(1 mm full thickness). The initial stiffness per unit reference width is
+200 N/m. At 1% extension with `strain_rate=100`, the multiplier is
+$1+3\times100\times0.01=4$, so the tangent stiffness is
+$200\times4=800$ N/m. Doubling $E$ with the other inputs unchanged
+doubles the result to 1600 N/m.
 
 Choose the coefficient according to what the material data represents.
 
@@ -63,9 +84,8 @@ bending receive no extra penalty. Both stretch directions share the coefficient.
     \qquad K = \frac{E(2r)}{1-\nu^2}.
     $$
 
-    Here $\varepsilon$ is the fractional length change, $s$ is `strain_rate`,
-    $E$ and $\nu$ are the stretch inputs, and $r$ is the one-sided thickness.
-    The initial axial tangent stiffness is $2K$. For $\varepsilon>0$,
+    The quadratic energy term has no factor of $1/2$, so the initial
+    axial tangent stiffness is $2K$. For $\varepsilon>0$,
     the tangent stiffness relative to its initial value is $R=1+3s\varepsilon$.
     The force relative to the linear model at that same extension is
     $Q=1+1.5s\varepsilon$.
