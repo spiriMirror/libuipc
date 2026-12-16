@@ -47,11 +47,10 @@ Vertex positions are the DOFs; Empty/Particle/ARAP/SNH/HookeanSpring etc. all in
 | `strain_plastic_discrete_shell_bending.h` / `stress_plastic_discrete_shell_bending.h` | Shell bending with strain/stress plasticity |
 | `kirchhoff_rod_bending.h` | Kirchhoff rod bending |
 
-**Cloth stretch calibration.** The extra cubic penalty coefficient is
-`base stretch stiffness * strain_rate` on each axis. A stiffer base
-also increases the penalty in tension. If the base stiffness already
-matches the material, pass `strain_rate=0.0` explicitly. The default is 100.
-See the [cloth material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
+**Cloth stretch.** The cubic tensile energy coefficient is
+`base stretch stiffness * strain_rate` on each axis. This allows a lower
+compression stiffness and helps reduce membrane locking. The default
+`strain_rate` is 100.
 
 **SNK1 material calibration corrected (2026-10-19):** `StableNeoHookean::apply_to`
 stores `mu=mu_L` and `lambda=lambda_L+mu_L`, matching the active backend's

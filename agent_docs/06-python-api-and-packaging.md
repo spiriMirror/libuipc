@@ -65,9 +65,8 @@ the same row and column conventions as the single-body conversions.
 
 ## Directional cloth parameters
 
-Set `strain_rate=0.0` explicitly for an already calibrated stretch response.
-All three `apply_to` docstrings explain the default stiffening. Preserve this
-guidance in the generated stubs. See [cloth calibration](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
+All three `apply_to` overloads document the [tensile energy coefficient](../docs/tutorial/cloth.md#choosing-stretch-stiffness),
+how it helps reduce membrane locking and the default `strain_rate` of 100.
 
 `StrainLimitingBaraffWitkinShell.apply_to` retains both old signatures and
 keywords. Its additional overload requires keyword-only `stretch_a_moduli`,

@@ -5,9 +5,9 @@
 
 namespace uipc::constitution
 {
-/// Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-/// It acts only in tension. If the base stiffness already matches the material,
-/// set strain_rate to 0.0 explicitly. The default is 100.
+/// Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+/// This allows softer compression while resisting stretch, helping reduce
+/// membrane locking. The default strain_rate is 100.
 class UIPC_CONSTITUTION_API StrainLimitingBaraffWitkinShell : public FiniteElementConstitution
 {
     using Base = FiniteElementConstitution;
@@ -18,8 +18,8 @@ class UIPC_CONSTITUTION_API StrainLimitingBaraffWitkinShell : public FiniteEleme
     /// Set independent stretch along rest-frame axes a=(1,0) and b=(0,1), plus shear.
     /// Each stretch coefficient is E*(2r)/(1-nu^2). The Poisson inputs tune
     /// stiffness without coupling the two normal strains.
-    /// @param strain_rate Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-    ///        Use 0.0 to disable the extra tension penalty. The default is 100.
+    /// @param strain_rate Tensile stiffness (cubic energy term) = base stretch stiffness
+    ///        * strain_rate (default 100). Softer compression helps reduce membrane locking.
     void apply_to(geometry::SimplicialComplex& sc,
                   const ElasticModuli2D&       stretch_a_moduli,
                   const ElasticModuli2D&       stretch_b_moduli,
@@ -32,8 +32,8 @@ class UIPC_CONSTITUTION_API StrainLimitingBaraffWitkinShell : public FiniteEleme
     /// collision offset r. Shear is an independently calibrated 2D coefficient.
     /// Both stretch directions share one coefficient. Reapplication clears any
     /// independent b-direction override previously set by the overload above.
-    /// @param strain_rate Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-    ///        Use 0.0 to disable the extra tension penalty. The default is 100.
+    /// @param strain_rate Tensile stiffness (cubic energy term) = base stretch stiffness
+    ///        * strain_rate (default 100). Softer compression helps reduce membrane locking.
     void apply_to(geometry::SimplicialComplex& sc,
                   const ElasticModuli2D&       stretch_moduli,
                   const ElasticModuli2D&       shear_moduli,
@@ -42,8 +42,8 @@ class UIPC_CONSTITUTION_API StrainLimitingBaraffWitkinShell : public FiniteEleme
                   Float                        strain_rate  = 100.0) const;
 
     /// Use one moduli pair for stretch and shear.
-    /// @param strain_rate Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-    ///        Use 0.0 to disable the extra tension penalty. The default is 100.
+    /// @param strain_rate Tensile stiffness (cubic energy term) = base stretch stiffness
+    ///        * strain_rate (default 100). Softer compression helps reduce membrane locking.
     void apply_to(geometry::SimplicialComplex& sc,
                   const ElasticModuli2D& moduli = ElasticModuli2D::youngs_poisson(1.0_MPa, 0.49),
                   Float mass_density = 2e2,

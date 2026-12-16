@@ -175,13 +175,11 @@ record it here in the same commit.**
 
 ## Cloth material selection
 
-- Explain `StrainLimitingBaraffWitkinShell` at the energy level only.
-  **Extra cubic penalty coefficient = base stretch stiffness × `strain_rate`.**
-  If the base stiffness already matches the material, explicitly pass
-  `strain_rate=0.0`. Omitting it selects 100. Use positive values for
-  intentional extra resistance in tension or to reproduce a scene.
-  See the [cloth material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
-  (Set 2026-12-17.)
+- For `StrainLimitingBaraffWitkinShell`, explain only the energy coefficient
+  and its purpose. **Tensile stiffness (cubic energy term) = base stretch
+  stiffness × `strain_rate`.** This allows strong resistance to stretch with
+  a lower compression stiffness, helping reduce membrane locking.
+  The default `strain_rate` is 100. (Set 2026-12-17.)
 
 ## Constitution differentiation
 

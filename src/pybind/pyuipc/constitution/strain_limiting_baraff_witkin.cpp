@@ -13,10 +13,9 @@ PyStrainLimitingBaraffWitkinShell::PyStrainLimitingBaraffWitkinShell(py::module&
             "StrainLimitingBaraffWitkinShell",
             R"(Baraff-Witkin cloth with optional stiffening in tension.
 
-Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-Increasing the base stiffness also increases the penalty in tension. If the base
-stiffness already matches the material, pass strain_rate=0.0. The default is 100.
-Compression, shear and bending receive no extra penalty.)");
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         py::init<const Json&>(),
@@ -54,9 +53,9 @@ Returns:
         py::arg("strain_rate")  = 100.0,
         R"(Apply independent a-direction, b-direction and shear material parameters.
 
-Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-If the base stiffness already matches the material, pass strain_rate=0.0.
-Omitting it selects 100.
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
 
 Directions a=(1,0), b=(0,1) are fixed in each triangle's existing rest frame.
 Ka=Ea*(2*r)/(1-nua^2), Kb=Eb*(2*r)/(1-nub^2); shear uses mu without an
@@ -71,8 +70,7 @@ Args:
     shear_moduli: ElasticModuli2D for the independent shear coefficient.
     mass_density: Mass density (default: 200.0).
     thickness: One-sided collision offset r in meters (default: 0.001; full thickness 2r).
-    strain_rate: Dimensionless multiplier for the extra penalty in tension.
-        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -94,9 +92,9 @@ Args:
         py::arg("strain_rate")  = 100.0,
         R"(Set stretch and shear independently.
 
-Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-If the base stiffness already matches the material, pass strain_rate=0.0.
-Omitting it selects 100.
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
 
 Both stretch directions share one coefficient. Calling this overload clears
 any independent b-direction coefficient previously set on this geometry.
@@ -112,8 +110,7 @@ Args:
     shear_moduli: ElasticModuli2D for the shear mode (typically much softer, e.g. 1/100 of stretch).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Dimensionless multiplier for the extra penalty in tension.
-        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -131,16 +128,15 @@ Args:
         py::arg("strain_rate")  = 100.0,
         R"(Use one moduli pair for stretch and shear.
 
-Extra cubic penalty coefficient = base stretch stiffness * strain_rate.
-If the base stiffness already matches the material, pass strain_rate=0.0.
-Omitting it selects 100.
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
 
 Args:
     sc: SimplicialComplex to apply to.
     moduli: ElasticModuli2D (default: Young's modulus 1.0 MPa, Poisson's ratio 0.49).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Dimensionless multiplier for the extra penalty in tension.
-        Use 0.0 to keep only the base stretch response. Compression is unchanged.)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 }
 }  // namespace pyuipc::constitution

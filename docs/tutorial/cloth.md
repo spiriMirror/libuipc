@@ -11,7 +11,7 @@ folding. Applying bending alone does not create a complete cloth model.
 | --- | --- | --- |
 | Triangle topology | `trimesh(vertices, triangles)` | Rest surface and vertex state. |
 | Collision surface | `label_surface(mesh)` | Marks the explicit surface used by contact. |
-| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and optional stiffening in tension. |
+| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and resistance to stretch. |
 | Bending, optional | `DiscreteShellBending.apply_to(mesh, E, nu)` | Interior-edge bending stiffness computed from membrane thickness. |
 | Pins | `mesh.vertices()/is_fixed` | Per-vertex fixed state. |
 | Contact material | `ContactElement.apply_to(mesh)` | Friction/resistance pair identity. |
@@ -36,23 +36,10 @@ edge energy; it is neither per-area nor derived from thickness.
 
 ## Choosing stretch stiffness
 
-!!! warning "Avoid counting stretch stiffness twice"
-    **Extra cubic penalty coefficient = base stretch stiffness × `strain_rate`.**
+**Tensile stiffness (cubic energy term) = base stretch stiffness × `strain_rate`.**
 
-    Increasing the base stretch stiffness also increases the extra penalty
-    in tension. If the base stiffness already matches your material, set
-    **`strain_rate=0.0`**. Omitting it selects **`100`**.
-
-For each material direction, the stretch energy per unit rest area is
-
-$$
-W = K\varepsilon^2 + (K\,s)\max(\varepsilon,0)^3.
-$$
-
-Here $K=E(2r)/(1-\nu^2)$ is the base stretch coefficient, $s$ is
-`strain_rate`, and $\varepsilon$ is the fractional length change.
-The extra term only applies in tension. At `strain_rate=0.0` the base
-energy remains unchanged.
+This lets the cloth resist stretching while keeping compression stiffness
+low, which helps reduce membrane locking. The default `strain_rate` is **100**.
 
 ## Complete pinned-cloth scene
 
@@ -72,19 +59,18 @@ visual demo; production cloth needs enough resolution for the desired folds.
     --8<-- "docs/tutorial/code/cloth.py"
     ```
 
-This example uses a linear stretch response with `strain_rate=0.0`. The
-two-modulus overload separates stretch (`E = 50 kPa`) from shear
-(`E = 0.5 kPa`). Both Poisson inputs are `0.40`. In C++, pass density
-and thickness before the final `strain_rate` argument.
+The two-modulus overload deliberately separates stretch and shear. Here the
+stretch material uses `E = 50 kPa`, while the shear material uses `E = 0.5
+kPa`; their Poisson ratios are both `0.40`. This is useful when a woven sheet
+should resist extension much more strongly than in-plane shear.
 
 ## Independent directional stretch
 
 Use the three-modulus overload to control stretch along the two existing
 rest-frame axes independently. All three moduli are required; the Python
 overload uses keywords to preserve the meaning of old positional calls.
-This example creates an XY triangle where `a` is X and `b` is Y.
-With `strain_rate=100`, the extra cubic coefficients are `100 * Ka`
-and `100 * Kb`.
+This standalone material-assignment example creates an XY triangle, where
+`a` is X and `b` is Y:
 
 === "C++"
 
@@ -104,7 +90,7 @@ and `100 * Kb`.
             ElasticModuli2D::youngs_poisson(2e5, 0.30),
             ElasticModuli2D::youngs_poisson(2e3, 0.25),
             ElasticModuli2D::youngs_poisson(10, 0.25),
-            200, 0.001, 100);  // Intentional stiffening on both axes.
+            200, 0.001, 100);
     }
     ```
 
@@ -124,8 +110,7 @@ and `100 * Kb`.
         stretch_a_moduli=ElasticModuli2D.youngs_poisson(2e5, 0.30),
         stretch_b_moduli=ElasticModuli2D.youngs_poisson(2e3, 0.25),
         shear_moduli=ElasticModuli2D.youngs_poisson(10, 0.25),
-        mass_density=200, thickness=0.001,
-        strain_rate=100,  # Intentional stiffening on both axes.
+        mass_density=200, thickness=0.001, strain_rate=100,
     )
     ```
 
@@ -148,7 +133,7 @@ materials under equal biaxial traction, with GUI and headless validation.
 | `moduli` | `E = 1 MPa`, `nu = 0.49` for both stretch and shear | Use `E > 0`; for ordinary isotropic 2D materials use `-1 < nu < 1`. |
 | `mass_density` | `200 kg/m^3` | Positive; surface mass scales as density times full thickness $2r$. |
 | `thickness` | `0.001 m` | Positive one-sided offset $r$ in scene length units; contact consumes $r$, while mass/stretch/bending use full thickness $2r$. |
-| `strain_rate` | `100` | Non-negative amplification coefficient; `0` removes the extra cubic extension penalty, while larger values progressively stiffen over-stretch. |
+| `strain_rate` | `100` | Multiplier for the cubic tensile energy term. Lower compression stiffness helps reduce membrane locking. |
 
 The C++ and Python bindings expose the same convenience and separated-moduli
 overloads. The API excludes singular Poisson endpoints but does not centrally
