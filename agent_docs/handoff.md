@@ -5,6 +5,11 @@
 > and verify the release binaries on the GPU. A launch check cannot detect
 > every failure that occurs later on the device.
 
+> **Recovery (2026-12-16).** A failed backward restore or device sync
+> invalidates the World. Skip readback after a failed sync. A successful
+> recovery requires fresh synchronization. The core engine and common
+> timer tests cover failure injection and exception unwinding.
+
 > **CUDA device handling (2026-12-16).** The occupancy cache includes
 > the current device and dynamic shared memory. Run `[launch_cache]` with
 > the backend tests. Recheck device switches on a multi-GPU machine.

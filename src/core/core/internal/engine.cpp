@@ -167,6 +167,9 @@ class Engine::Impl
 
     void advance()
     {
+        // A direct feature call can report an error between World operations.
+        if(m_engine->status().has_error())
+            return;
         m_sync_flag = false;
         LogPatternGuard guard{backend_name()};
         m_engine->advance();
@@ -174,17 +177,24 @@ class Engine::Impl
 
     void sync()
     {
+        if(m_engine->status().has_error())
+            return;
         LogPatternGuard guard{backend_name()};
+        m_sync_flag = false;
         m_engine->sync();
-        m_sync_flag = true;
+        m_sync_flag = !m_engine->status().has_error();
     }
 
     void retrieve()
     {
+        if(m_engine->status().has_error())
+            return;
         LogPatternGuard guard{backend_name()};
         if(!m_sync_flag)
         {
             m_engine->sync();
+            if(m_engine->status().has_error())
+                return;
             m_sync_flag = true;
         }
         m_engine->retrieve();
@@ -193,13 +203,16 @@ class Engine::Impl
     bool do_dump()
     {
         LogPatternGuard guard{backend_name()};
-        return m_engine->dump();
+        return !m_engine->status().has_error() && m_engine->dump();
     }
 
     bool do_recover(SizeT dst_frame)
     {
         LogPatternGuard guard{backend_name()};
-        return m_engine->recover(dst_frame);
+        const bool      recovered = m_engine->recover(dst_frame);
+        if(recovered)
+            m_sync_flag = false;
+        return recovered;
     }
 
     SizeT get_frame() const
@@ -224,11 +237,7 @@ class Engine::Impl
         return j;
     }
 
-    EngineStatusCollection& status()
-    {
-        LogPatternGuard guard{backend_name()};
-        return m_engine->status();
-    }
+    EngineStatusCollection& status() { return m_engine->status(); }
 
     const FeatureCollection& features()
     {

@@ -9,7 +9,9 @@ occupancy cache key and preserve the first exception during failed backward
 replay. A separate invalid OneSweep memset during workspace growth
 is fixed by querying CUB before execution. All raw launches in the CUDA
 backend now check launch status immediately. Preserve the original sample
-inputs in release verification.
+inputs in release verification. Engine errors raised outside a World call
+also block further state changes until recovery. This protects the next
+frame if restoring the live state after backward fails.
 
 The December 2026 audit added regression coverage for optimizer closures,
 rest-dependent mass at initialization, external frame-zero writes, BDF2

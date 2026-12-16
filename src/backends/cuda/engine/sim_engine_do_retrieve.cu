@@ -10,7 +10,7 @@ void SimEngine::do_retrieve()
     {
         event_write_scene();
     }
-    catch(const SimEngineException& e)
+    catch(const std::exception& e)
     {
         logger::error("SimEngine Retrieve Error: {}", e.what());
         status().push_back(core::EngineStatus::error(e.what()));
