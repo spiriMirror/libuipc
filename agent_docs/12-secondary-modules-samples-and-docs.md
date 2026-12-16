@@ -140,6 +140,11 @@ Representative forward examples:
 | URDF robot | `45_robot_hand` (manual posing), `52_robot_hand_grasp_apple` (scripted, four-finger physical pick/place) |
 | advanced solver config/performance alignment | `28_advanced_scene_config`, `46_stiff_gipc_benchmark`, `47`–`51` |
 
+When adapting a cloth sample, choose `strain_rate` explicitly using the
+[material guide](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
+Keep benchmark settings intact for reproduction. Sample 51's value of
+10000 is specific to that benchmark.
+
 Samples often include polyscope GUI loops. For CI or agent experiments, prefer a
 headless branch with a finite frame count, `advance/retrieve` pairing, and one
 small numerical assertion. Examples 6 and 46–52 already demonstrate this pattern.
