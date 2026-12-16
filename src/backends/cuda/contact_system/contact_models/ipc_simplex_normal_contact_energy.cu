@@ -283,5 +283,6 @@ void launch_ipc_simplex_normal_contact_energy(const IPCSimplexNormalContactEnerg
         info.EE_count,
         info.PE_count,
         info.PP_count);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 }  // namespace uipc::backend::cuda

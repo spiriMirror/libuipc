@@ -55,6 +55,7 @@ class FiniteElementExternalVertexForce final : public FiniteElementExternalForce
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.external_forces(), constraint->vertex_ids(), constraint->forces(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

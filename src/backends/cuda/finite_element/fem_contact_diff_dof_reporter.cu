@@ -109,6 +109,7 @@ void FEMContactDiffDofReporter::Impl::assemble(DiffDofInfo& info)
             std::decay_t<decltype(H.viewer())>>;
         kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
             task_count, pGpXn.viewer(), global_vertex_offset, fem->is_fixed().viewer(), H.viewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

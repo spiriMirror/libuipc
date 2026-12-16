@@ -144,6 +144,7 @@ class ExternalForceAdjoint final : public AdjointMethodReplayer
             info.parameter_gradient,
             m_model->dof_offset(info.frame),
             m_dt * m_dt);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     Model*                           m_model = nullptr;

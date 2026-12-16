@@ -52,6 +52,7 @@ void FiniteElementBodyReporter::Impl::report_attributes(BodyAttributeInfo& info)
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             info.coindices(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     span<const IndexT> self_collision = finite_element_method->m_impl.h_body_self_collision;

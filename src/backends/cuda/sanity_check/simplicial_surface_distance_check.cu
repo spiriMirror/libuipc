@@ -470,6 +470,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         d_hat.cview(),
                         point_aabbs.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -487,6 +488,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         codim_indices.cview(),
                         codim_point_aabbs.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -504,6 +506,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         d_hat.cview(),
                         edge_aabbs.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -521,6 +524,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         d_hat.cview(),
                         tri_aabbs.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -542,6 +546,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         codim_bids.view(),
                         codim_cids.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -560,6 +565,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         edge_bids.view(),
                         edge_cids.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -578,6 +584,7 @@ class SimplicialSurfaceDistanceCheck final : public BackendSanityChecker
                         tri_bids.view(),
                         tri_cids.view(),
                         n);
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 

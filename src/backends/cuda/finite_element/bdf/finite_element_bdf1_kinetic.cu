@@ -270,6 +270,7 @@ class FiniteElementBDF1Kinetic final : public FiniteElementKinetic
                 info.masses().cview(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -288,6 +289,7 @@ class FiniteElementBDF1Kinetic final : public FiniteElementKinetic
                 info.hessians(),
                 info.gradient_only(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -377,6 +379,7 @@ class FiniteElementBDF1KineticDiffDofReporter final : public FiniteElementDiffDo
                         fem().masses.cviewer(),
                         fem().is_dynamic.cview(),
                         fem().is_fixed.cview());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -412,6 +415,7 @@ class FiniteElementBDF1KineticDiffDofReporter final : public FiniteElementDiffDo
                             fem().masses.cviewer(),
                             fem().is_dynamic.cview(),
                             fem().is_fixed.cview());
+                        CUDA_TOOL_CHECK(cudaGetLastError());
                     }
                 }
 
@@ -449,6 +453,7 @@ class FiniteElementBDF1KineticDiffDofReporter final : public FiniteElementDiffDo
                             fem().masses.cviewer(),
                             fem().is_dynamic.cview(),
                             fem().is_fixed.cview());
+                        CUDA_TOOL_CHECK(cudaGetLastError());
                     }
                 }
 
@@ -557,6 +562,7 @@ class FiniteElementBDF1KineticDiffParmReporter final : public FiniteElementDiffP
                     v0_parm_indices.cviewer(),
                     v0_indices.cviewer(),
                     fem->m_impl.vs.viewer());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -591,6 +597,7 @@ class FiniteElementBDF1KineticDiffParmReporter final : public FiniteElementDiffP
                         fem->is_dynamic().cviewer(),
                         info.pGpP().viewer(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

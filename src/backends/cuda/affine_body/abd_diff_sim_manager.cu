@@ -504,6 +504,7 @@ void ABDDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
                 Js.viewer(),
                 info.global_rest_positions(),
                 vertex_reporter->vertex_offset());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -523,6 +524,7 @@ void ABDDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
                 abd_gravity.viewer(),
                 abd_mass.viewer(),
                 volumes.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -553,6 +555,7 @@ void ABDDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
                 abd_gravity.viewer(),
                 instance_gravity.viewer(),
                 info.parameters().viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -572,6 +575,7 @@ void ABDDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
                 abd_mass.viewer(),
                 abd_mass_inv.viewer(),
                 abd_gravity.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

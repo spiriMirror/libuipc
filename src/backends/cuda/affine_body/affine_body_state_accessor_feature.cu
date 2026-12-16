@@ -52,6 +52,7 @@ namespace
         int n = static_cast<int>(values.size());
         kernel<<<cuda_tool::best_grid_dim(n, kernel), cuda_tool::best_block_dim(kernel), 0, nullptr>>>(
             values, output, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
         if(!direct)
             detail::copy_arg_buffer<Matrix4x4>(data,
                                                destination.element_stride(),

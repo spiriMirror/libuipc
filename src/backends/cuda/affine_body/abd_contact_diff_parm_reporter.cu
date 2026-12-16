@@ -117,6 +117,7 @@ void ABDContactDiffParmReporter::Impl::assemble(DiffParmInfo& info)
                 abd->body_is_fixed().viewer(),
                 global_vertex_offset,
                 pGpP.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

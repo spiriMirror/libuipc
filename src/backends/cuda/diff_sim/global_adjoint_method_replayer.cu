@@ -41,7 +41,8 @@ GlobalAdjointMethodReplayer::BackwardScope::~BackwardScope()
         }
         catch(...)
         {
-            std::terminate();
+            // finish() has invalidated the trajectory and recorded the
+            // restoration failure. Preserve the original backward exception.
         }
     }
 }
@@ -50,8 +51,23 @@ void GlobalAdjointMethodReplayer::BackwardScope::finish()
 {
     if(m_owner)
     {
-        m_owner->end_backward();
-        m_owner = nullptr;
+        auto& owner = *m_owner;
+        m_owner     = nullptr;
+        try
+        {
+            owner.end_backward();
+        }
+        catch(...)
+        {
+            // A failed device switch or restore leaves the live state
+            // incomplete. Do not retry the restore during stack unwinding.
+            owner.invalidate();
+            owner.m_in_backward          = false;
+            owner.engine().m_is_backward = false;
+            owner.engine().status().push_back(core::EngineStatus::error(
+                "Failed to restore the live simulation state after backward replay"));
+            throw;
+        }
     }
 }
 

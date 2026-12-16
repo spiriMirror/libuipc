@@ -189,6 +189,7 @@ class StaticJointMassProducts : public SimSystem
             m_strength_indices.cview(),
             info.parameters(),
             m_joint->strength_ratios.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     void accumulate(const GlobalDiffSimManager::AdjointProductInfo& info)
@@ -226,6 +227,7 @@ class StaticJointMassProducts : public SimSystem
             m_abd->dof_offset(info.frame),
             weights,
             info.parameter_gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
         if(!shape_count)
             return;
         auto project = joint_diff::project_mass_weights_kernel;
@@ -237,6 +239,7 @@ class StaticJointMassProducts : public SimSystem
             m_rest->body_mass_density(),
             m_weights.cview(),
             info.parameter_gradient);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     Joint*                          m_joint = nullptr;

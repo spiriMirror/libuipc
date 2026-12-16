@@ -253,8 +253,11 @@ FastSegmentalReduce<BlockSize, WarpSize>& FastSegmentalReduce<BlockSize, WarpSiz
 
     int block_count = (size + block_dim - 1) / block_dim;
     if(block_count > 0)
+    {
         fast_segmental_reduce_scalar_kernel<BlockSize, WarpSize, T>
             <<<block_count, block_dim, 0, this->stream()>>>(out, size, get_key_op, get_value_op, op);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     return *this;
 }
@@ -301,8 +304,11 @@ FastSegmentalReduce<BlockSize, WarpSize>& FastSegmentalReduce<BlockSize, WarpSiz
 
     int block_count = (size + block_dim - 1) / block_dim;
     if(block_count > 0)
+    {
         fast_segmental_reduce_matrix_kernel<BlockSize, WarpSize, T, M, N>
             <<<block_count, block_dim, 0, this->stream()>>>(out, size, get_key_op, get_value_op, op);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     return *this;
 }

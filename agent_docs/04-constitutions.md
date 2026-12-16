@@ -47,6 +47,11 @@ Vertex positions are the DOFs; Empty/Particle/ARAP/SNH/HookeanSpring etc. all in
 | `strain_plastic_discrete_shell_bending.h` / `stress_plastic_discrete_shell_bending.h` | Shell bending with strain/stress plasticity |
 | `kirchhoff_rod_bending.h` | Kirchhoff rod bending |
 
+**Cloth stretch.** The cubic tensile energy coefficient is
+`base stretch stiffness * strain_rate` on each axis. This allows a lower
+compression stiffness and helps reduce membrane locking. The default
+`strain_rate` is 100.
+
 **SNK1 material calibration corrected (2026-10-19):** `StableNeoHookean::apply_to`
 stores `mu=mu_L` and `lambda=lambda_L+mu_L`, matching the active backend's
 small-strain response to the supplied physical E/nu or Lamé pair. The former

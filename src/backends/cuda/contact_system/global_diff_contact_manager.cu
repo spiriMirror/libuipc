@@ -366,6 +366,7 @@ void check_matrix_nan(cuda_tool::CTripletMatrixView<Float, 3, 3> mat)
         GlobalDiffContactManager_diff_k0_kernel<std::decay_t<decltype(mat.viewer())>>;
     kernel<<<cuda_tool::best_grid_dim(task_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
         task_count, mat.viewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void GlobalDiffContactManager::Impl::assemble_diff_dof()
@@ -488,6 +489,7 @@ void GlobalDiffContactManager::Impl::distribute_diff_dof()
                         bcoo_H.cviewer(),
                         info.hessian_i_range(),
                         info.hessian_j_range());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -523,6 +525,7 @@ void GlobalDiffContactManager::Impl::distribute_diff_dof()
                             dstH.viewer(),
                             info.hessian_i_range(),
                             info.hessian_j_range());
+                        CUDA_TOOL_CHECK(cudaGetLastError());
                     }
                 }
             }
@@ -581,6 +584,7 @@ void GlobalDiffContactManager::Impl::distribute_diff_parm()
                 VarView<IndexT>{sel.selected.data() + N}.viewer(),
                 triplet_pGpP.cviewer(),
                 info.gradient_i_range());
+            CUDA_TOOL_CHECK(cudaGetLastError());
 
             DeviceScan().ExclusiveSum(
                 sel.selected.data(), sel.offsets.data(), sel.selected.size());
@@ -623,6 +627,7 @@ void GlobalDiffContactManager::Impl::distribute_diff_parm()
                     triplet_pGpP.cviewer(),
                     dst_pGpP.viewer(),
                     info.gradient_i_range());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 

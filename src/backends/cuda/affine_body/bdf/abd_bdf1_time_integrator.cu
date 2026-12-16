@@ -95,6 +95,7 @@ class ABDBDF1Integrator final : public ABDTimeIntegrator
                 info.external_force_accs().cview(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -106,6 +107,7 @@ class ABDBDF1Integrator final : public ABDTimeIntegrator
             auto k = abd_bdf1_integrator_update_state_kernel;
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.qs().cview(), info.q_vs(), info.q_prevs().cview(), info.dt(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

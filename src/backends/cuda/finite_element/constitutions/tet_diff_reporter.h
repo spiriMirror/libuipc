@@ -216,6 +216,7 @@ class TetDiffReporter : public FEM3DConstitutionDiffParmReporter
             info.parameters(),
             Law::first_buffer(model()),
             Law::second_buffer(model()));
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     void do_report_extent(GlobalDiffSimManager::DiffParmExtentInfo& info) override
     {
@@ -244,6 +245,7 @@ class TetDiffReporter : public FEM3DConstitutionDiffParmReporter
             info.dt(),
             m_has_material,
             m_has_rest);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     SizeT work_count() const
     {

@@ -4,12 +4,13 @@ namespace uipc::backend::cuda
 {
 void SimEngine::do_retrieve()
 {
-    activate_device();
+    if(!try_activate_device())
+        return;
     try
     {
         event_write_scene();
     }
-    catch(const SimEngineException& e)
+    catch(const std::exception& e)
     {
         logger::error("SimEngine Retrieve Error: {}", e.what());
         status().push_back(core::EngineStatus::error(e.what()));

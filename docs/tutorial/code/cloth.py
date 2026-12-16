@@ -26,6 +26,7 @@ world = World(engine)
 config = Scene.default_config()
 config["dt"] = 0.01
 config["gravity"] = [[0.0], [-9.8], [0.0]]
+config["contact"]["d_hat_relative"] = 0.0  # Use d_hat in meters.
 config["contact"]["d_hat"] = 0.005
 scene = Scene(config)
 

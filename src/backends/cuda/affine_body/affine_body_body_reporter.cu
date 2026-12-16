@@ -52,6 +52,7 @@ void AffineBodyBodyReporter::Impl::report_attributes(BodyAttributeInfo& info)
         auto k = affine_body_body_reporter_report_attributes_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             info.coindices(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     span<const IndexT> self_collision = affine_body_dynamics->m_impl.h_body_id_to_self_collision;

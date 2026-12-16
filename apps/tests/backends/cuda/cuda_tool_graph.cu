@@ -115,6 +115,21 @@ TEST_CASE("cuda_tool GraphCapture ends a capture whose body throws", "[cuda][gra
         REQUIRE(read_back(d) == 7);
     }
 
+    SECTION("an immediate launch check reports an invalidated capture")
+    {
+        cuda_tool::GraphCapture g;
+        REQUIRE(g.capture(
+                    [](cudaStream_t)
+                    {
+                        graph_test_noop_kernel<<<1, 1, 0, cudaStreamLegacy>>>();
+                        CUDA_TOOL_CHECK(cudaGetLastError());
+                    })
+                == Result::CaptureInvalidated);
+        REQUIRE_FALSE(g.ready());
+        REQUIRE(g.disabled());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
+
     SECTION("a body that throws after escaping the capture stream")
     {
         // reported like an invalidation that cudaStreamEndCapture detects

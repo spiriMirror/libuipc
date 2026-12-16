@@ -849,6 +849,7 @@ void launch_ipc_simplex_frictional_contact_assembly(const IPCSimplexFrictionalCo
                                                      layout.ee_end,
                                                      layout.pe_end,
                                                      total);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     };
 
     if(info.gradient_only)
@@ -1006,6 +1007,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1045,6 +1047,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.thicknesses().viewer(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1082,6 +1085,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1118,6 +1122,7 @@ class IPCSimplexFrictionalContactDiffDof final : public SimplexFrictionalContact
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1175,6 +1180,7 @@ class IPCSimplexFrictionalContactDiffParm final : public SimplexFrictionalContac
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1213,6 +1219,7 @@ class IPCSimplexFrictionalContactDiffParm final : public SimplexFrictionalContac
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1249,6 +1256,7 @@ class IPCSimplexFrictionalContactDiffParm final : public SimplexFrictionalContac
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -1285,6 +1293,7 @@ class IPCSimplexFrictionalContactDiffParm final : public SimplexFrictionalContac
                         info.eps_velocity(),
                         info.d_hats(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }

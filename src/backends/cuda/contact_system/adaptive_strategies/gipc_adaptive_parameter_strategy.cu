@@ -153,10 +153,13 @@ class GIPCAdaptiveParameterStrategy : public AdaptiveContactParameterReporter
 
         using namespace cuda_tool;
         if(adaptive_topos.size() > 0)
+        {
             do_init_kernel<<<cuda_tool::best_grid_dim((int)adaptive_topos.size(), do_init_kernel), cuda_tool::best_block_dim(do_init_kernel), 0, nullptr>>>(
                 adaptive_topos.viewer(),
                 test_contact_tabular->viewer(),
                 (int)adaptive_topos.size());
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
 
         //auto             d_hats = vertex_manager->d_hats();
         //DeviceVar<Float> min_d_hat;
@@ -245,6 +248,7 @@ class GIPCAdaptiveParameterStrategy : public AdaptiveContactParameterReporter
                      hi);
 
         if(adaptive_topos.size() > 0)
+        {
             do_compute_parameters_kernel<<<
                 cuda_tool::best_grid_dim((int)adaptive_topos.size(), do_compute_parameters_kernel),
                 cuda_tool::best_block_dim(do_compute_parameters_kernel),
@@ -253,6 +257,8 @@ class GIPCAdaptiveParameterStrategy : public AdaptiveContactParameterReporter
                            info.contact_tabular().viewer(),
                            new_kappa,
                            (int)adaptive_topos.size());
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     vector<Float> h_kappas;

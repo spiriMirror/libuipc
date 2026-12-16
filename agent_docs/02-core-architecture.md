@@ -27,11 +27,11 @@ Custom engines can also be injected: the `Engine(S<IEngine> overrider)` construc
 Other details:
 - A C++ process must call `uipc::init` with an existing `module_dir` before constructing a named backend Engine. The default process config leaves this path empty. The Python package performs this step automatically and points it at `uipc/_native`.
 - The normal named-backend constructor converts the workspace to an absolute path and calls `create_directory` when it is absent (only the final directory level, not recursive parent creation). The explicit `IEngine` overrider constructor does not normalize or create the workspace.
-- `advance()` clears the sync flag; `retrieve()` automatically calls `sync()`
-  first if not yet synced and marks the wrapper synchronized. Repeated
-  `retrieve()` calls therefore do not repeat the backend synchronization.
+- `advance()` and successful recovery clear the sync flag. A first
+  `retrieve()` calls `sync()` if needed. A failed sync prevents the readback.
+  Repeated reads share a successful synchronization.
 - `Engine::default_config()` can be overridden by the environment variable `UIPC_ENGINE_DEFAULT_CONFIG` (pointing to a JSON file); the active default is `gpu/device=0`. It also still carries the stale key `extras/gui/enable=true` even though the C++ GUI has been removed; no current backend consumes it.
-- Every backend call is wrapped in `LogPatternGuard{backend_name}` to switch the log prefix.
+- Operations use `LogPatternGuard{backend_name}` to switch the log prefix. Reading status leaves the log prefix alone.
 
 ## IEngine Template Method
 
@@ -47,8 +47,16 @@ Holds `S<internal::Scene>`, `W<internal::Engine>` (weak, to prevent circular ref
 3. `m_scene->init(*this)`;
 4. `engine->init(*this)`; afterwards check `engine->status().has_error()`; on error the world becomes invalid.
 
-`advance/sync/retrieve/dump`: each step first checks `m_valid`, and after the call checks `EngineStatusCollection::has_error()`; on error the world is **permanently invalidated** and an error is logged.
-`recover(aim_frame)`: after success, if `diff_sim.parameters().size() > 0` then `parameters().broadcast()`.
+After initialization, `is_valid()` reflects backend errors immediately,
+including errors reported by features between World calls. While invalid,
+`frame()` returns zero and the engine skips advance, sync, readback and dump.
+Warnings alone allow execution. A successful `recover(aim_frame)` restores
+validity and broadcasts nonempty differentiable parameters. If recovery
+fails without a new diagnostic, the previous diagnostics are restored.
+
+A scoped timer logs a failed synchronization on destruction and balances
+its stack even during exception unwinding. Use explicit engine sync or
+readback to check device completion.
 
 ## internal::Scene (`src/core/core/internal/scene.cpp`)
 
@@ -88,6 +96,14 @@ reserved at exactly `0` until a real consumer exists. Contact/Subscene per-model
 `config` arguments accept only `{}` while no extension keys are implemented.
 
 **Default kappa policy**: the scene-adaptive corridor (Stiff-GIPC `suggestKappa`/`upperBoundKappa` ported with the $/dt^2$ conversion, computed at `GlobalContactManager::init` from scene diagonal, mean mass and `d_hat`) rules all clamping; `contact/adaptive/{min,max}_kappa` are only the fallback when the corridor is not computable. If `default_model(...)` is never called, the effective default stiffness is the corridor lower bound; a user-set value is clamped into the corridor with a range-printing warning; negative kappa (adaptive-kappa opt-in marker) is never clamped. The evaluation scale is configurable via `contact/adaptive/kappa_eval_scale` (default `1e-16`, Stiff's value; the $/dt^2$ conversion makes it dt-independent).
+
+**Contact activation distance.** Check both keys before editing a scene.
+At initialization, a positive `contact/d_hat_relative` overrides `contact/d_hat`
+with that fraction of the initial scene bounding box diagonal. For a fixed
+distance set `config["contact"]["d_hat_relative"] = 0.0` and supply
+`config["contact"]["d_hat"]` in meters. The defaults are 0.0 and 0.01 m
+respectively. The absolute value must remain positive in either mode.
+Both entries in `Scene.config_schema()` explain the switch.
 
 See `docs/specification/scene_config.md` for the full key table.
 

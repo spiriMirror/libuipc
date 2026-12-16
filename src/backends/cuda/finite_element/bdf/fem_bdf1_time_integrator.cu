@@ -106,6 +106,7 @@ class FEMBDF1Integrator final : public FEMTimeIntegrator
                 info.external_force_accs().cview(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -117,6 +118,7 @@ class FEMBDF1Integrator final : public FEMTimeIntegrator
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.xs().cview(), info.vs(), info.x_prevs().cview(), info.fixed_dofs(), info.dt(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

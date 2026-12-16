@@ -725,6 +725,7 @@ void DistanceDiagnoser::compute_point_triangle_distance(geometry::Geometry& R,
                 barrier_hess.view(),
                 M,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -847,6 +848,7 @@ void DistanceDiagnoser::compute_edge_edge_distance(
                 M,
                 coeff,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -941,6 +943,7 @@ void DistanceDiagnoser::compute_point_edge_distance(geometry::Geometry& R,
                 barrier_hess.view(),
                 M,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1020,6 +1023,7 @@ void DistanceDiagnoser::compute_point_point_distance(geometry::Geometry& R,
                 barrier_hess.view(),
                 M,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

@@ -449,6 +449,7 @@ void ContactAdjointProducts::accumulate(SizeT frame,
     auto map = ContactAdjointProducts_map_kernel;
     map<<<cuda_tool::best_grid_dim(count, map), cuda_tool::best_block_dim(map)>>>(
         maps, adjoint, m_mapped_adjoint.view());
+    CUDA_TOOL_CHECK(cudaGetLastError());
     const Float dt = m_dt->view()[0];
     if(m_contact && m_trajectory)
     {
@@ -473,6 +474,7 @@ void ContactAdjointProducts::accumulate(SizeT frame,
                     m_vertices->thicknesses(),
                     parameter_gradient,
                     dt * dt);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
             const auto pt = simplex->friction_PTs(), ee = simplex->friction_EEs();
             const auto pe = simplex->friction_PEs();
@@ -498,6 +500,7 @@ void ContactAdjointProducts::accumulate(SizeT frame,
                     dt * dt,
                     m_contact->eps_velocity() * dt,
                     m_history_product.view());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
         auto plane = m_trajectory->find<VertexHalfPlaneTrajectoryFilter>();
@@ -519,6 +522,7 @@ void ContactAdjointProducts::accumulate(SizeT frame,
                 dt * dt,
                 m_contact->eps_velocity() * dt,
                 m_history_product.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     const bool shape = m_abd_parameters && m_abd_parameters->diff_vertices().size();
@@ -535,12 +539,14 @@ void ContactAdjointProducts::accumulate(SizeT frame,
             auto kernel = ContactAdjointProducts_gradient_kernel;
             kernel<<<cuda_tool::best_grid_dim(gradients.doublet_count(), kernel), cuda_tool::best_block_dim(kernel)>>>(
                 gradients, m_point_gradient.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         if(hessians.triplet_count())
         {
             auto kernel = ContactAdjointProducts_current_product_kernel;
             kernel<<<cuda_tool::best_grid_dim(hessians.triplet_count(), kernel), cuda_tool::best_block_dim(kernel)>>>(
                 hessians, m_mapped_adjoint.cview(), m_current_product.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     auto project = ContactAdjointProducts_project_kernel;
@@ -555,5 +561,6 @@ void ContactAdjointProducts::accumulate(SizeT frame,
         frame > 1 ? m_diff->dof_offset(frame - 1) : 0,
         frame > 1,
         shape);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 }  // namespace uipc::backend::cuda

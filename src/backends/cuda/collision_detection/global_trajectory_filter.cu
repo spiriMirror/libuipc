@@ -33,6 +33,7 @@
 #include <collision_detection/vertex_half_plane_trajectory_filter.h>
 #include <contact_system/global_contact_manager.h>
 #include <global_geometry/global_vertex_manager.h>
+#include <utils/distance/accd_parameters.h>
 #include <cuda_tool/cub.h>
 #include <sim_engine.h>
 #include <algorithm>
@@ -67,6 +68,10 @@ namespace
     // every candidate list; 0.25 balances the two.
     constexpr Float CandidateSkinRatio = 0.25;
     static_assert(CandidateSkinRatio > 0.0 && CandidateSkinRatio <= 0.5);
+    // Even at the largest reusable displacement, ACCD must advance past
+    // the initial TOI for an omitted pair (see reuse_candidates below).
+    static_assert(2.0 * (1.0 - distance::trajectory_ccd::max_eta)
+                  > 3.0 * CandidateSkinRatio * distance::trajectory_ccd::initial_toi);
 
     // Compares by value: a NaN counts as moved, signed zeros compare equal.
     // The half-plane reporter rewrites its fixed plane points (read by no
@@ -203,8 +208,8 @@ void GlobalTrajectoryFilter::detect(Float alpha,
 // a pair the held candidates lack stays farther than d_hat + thickness apart
 // over the later step: no line-search trial activates it, and ACCD would
 // report no hit for it, because its first advancement step
-// (1 - eta) (d0 - thickness) / maxDispMag > 0.9 d_hat / (3 sqrt(3)
-// axis_motion) exceeds the initial toc of 1.1 while skin <= d_hat / 2. A
+// (1 - eta) (d0 - thickness) / maxDispMag > (1 - eta) d_hat / (3 sqrt(3)
+// axis_motion) exceeds the initial TOI by the CandidateSkinRatio bound. A
 // held pair that a fresh detection would drop is inert for the same reasons.
 // Hence the held and the fresh candidates give the same minimum TOI and the
 // same active-set multisets; only the pair order may differ.
@@ -445,6 +450,7 @@ bool GlobalTrajectoryFilter::reuse_active_set()
             m_impl.active_set_positions.cview(),
             m_impl.moved_vertices.viewer(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
         if(static_cast<IndexT>(m_impl.moved_vertices) != 0)
             return false;
     }

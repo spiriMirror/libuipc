@@ -232,6 +232,7 @@ void ABDFEMDiffDofReporter::Impl::assemble(DiffDofInfo& info)
                 abd_global_vertex_offset,
                 fem_global_vertex_offset,
                 H.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -266,6 +267,7 @@ void ABDFEMDiffDofReporter::Impl::assemble(DiffDofInfo& info)
                 abd_global_vertex_offset,
                 fem_global_vertex_offset,
                 H.viewer());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

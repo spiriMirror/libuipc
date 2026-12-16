@@ -82,6 +82,7 @@ void HalfPlaneVertexReporter::Impl::report_attributes(GlobalVertexManager::Verte
             info.body_ids().viewer(),
             body_reporter->body_offset(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     info.contact_element_ids().copy_from(half_plane->m_impl.h_contact_ids.data());

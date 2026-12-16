@@ -1085,6 +1085,7 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
                 ExternalArticulationConstituion::PrismaticJointConstitutionUID,
                 ExternalArticulationConstituion::RevoluteJointConstitutionUID,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1133,6 +1134,7 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
                 ExternalArticulationConstituion::RevoluteJointConstitutionUID,
                 ExternalArticulationConstituion::PrismaticJointConstitutionUID,
                 n_gradient);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1162,6 +1164,7 @@ class ExternalArticulationConstraint final : public InterAffineBodyConstraint
                 FullHessianSize,
                 !engine().is_backward(),
                 n_hessian);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1267,6 +1270,7 @@ class ExternalArticulationConstraintTimeIntegrator final : public TimeIntegrator
                 ExternalArticulationConstituion::RevoluteJointConstitutionUID,
                 ExternalArticulationConstituion::PrismaticJointConstitutionUID,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

@@ -53,6 +53,7 @@ void say_hello_from_cuda()
 {
     // muda Launch() defaults to a 1x1 launch on the default stream
     say_hello_from_cuda_kernel<<<1, 1, 0, nullptr>>>(KernelCout::viewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
     CUDA_TOOL_CHECK(cudaStreamSynchronize(nullptr));
 }
 
@@ -111,24 +112,51 @@ SimEngine::SimEngine(EngineCreateInfo* info)
 
 SimEngine::~SimEngine()
 {
-    activate_device();
-    cuda_tool::wait_device();
+    // A sticky CUDA error may survive the failed frame. Teardown must still
+    // release the systems and must never trim another device's workspace.
+    const auto activation = m_device_id >= 0 ? cudaSetDevice(m_device_id) : cudaErrorNoDevice;
+    const auto result = activation == cudaSuccess ? cudaDeviceSynchronize() : activation;
     // Destroy all SimSystems (and their FrameHistory/device buffers) before
     // releasing CUB scratch buffers and trimming the pool back to CUDA.
     destroy_systems();
-    cuda_tool::release_current_device_cub_workspaces();
-    cuda_tool::trim_device_buffer_pool();
+    if(activation == cudaSuccess)
+    {
+        cuda_tool::release_current_device_cub_workspaces();
+        cuda_tool::trim_device_buffer_pool();
+    }
 
     // remove the sync callback
     cuda_tool::Debug::set_sync_callback(nullptr);
 
-    logger::info("Cuda Backend Shutdown Success.");
+    if(result != cudaSuccess)
+        logger::error("CUDA device {} shutdown failed ({}): {}",
+                      m_device_id,
+                      static_cast<int>(result),
+                      cudaGetErrorString(result));
+    else
+        logger::info("Cuda Backend Shutdown Success.");
 }
 
-void SimEngine::activate_device() const noexcept
+void SimEngine::activate_device() const
 {
-    if(m_device_id >= 0 && cudaSetDevice(m_device_id) != cudaSuccess)
-        (void)cudaGetLastError();
+    CUDA_TOOL_CHECK(cudaSetDevice(m_device_id));
+}
+
+bool SimEngine::try_activate_device()
+{
+    // World operations report failure through the engine status. Direct
+    // feature calls use activate_device() and propagate the exception.
+    try
+    {
+        activate_device();
+        return true;
+    }
+    catch(const std::exception& e)
+    {
+        logger::error("Failed to activate CUDA device {}: {}", m_device_id, e.what());
+        status().push_back(core::EngineStatus::error(e.what()));
+        return false;
+    }
 }
 
 SimEngineState SimEngine::state() const noexcept
@@ -308,14 +336,14 @@ namespace uipc::backend::cuda
 {
 bool SimEngine::do_dump(DumpInfo& info)
 {
-    activate_device();
-    return m_time_integrator_manager->matches_checkpoint(info.config());
+    return try_activate_device()
+           && m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
 bool SimEngine::do_try_recover(RecoverInfo& info)
 {
-    activate_device();
-    return m_time_integrator_manager->matches_checkpoint(info.config());
+    return try_activate_device()
+           && m_time_integrator_manager->matches_checkpoint(info.config());
 }
 
 void SimEngine::do_apply_recover(RecoverInfo& info)

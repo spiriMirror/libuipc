@@ -122,6 +122,7 @@ void FiniteElementVertexReporter::Impl::init_attributes(VertexAttributeInfo& inf
             info.body_ids(),
             info.rest_positions(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -176,6 +177,7 @@ void FiniteElementVertexReporter::Impl::report_displacements(VertexDisplacementI
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.displacements(), fem().dxs.view(), fem().pending_solution, n, a.slot, a.clear);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         return;
     }

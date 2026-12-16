@@ -242,6 +242,7 @@ void launch_stress_plastic_bending_gradient_hessian(const BendingGradientHessian
             info.hessians,
             info.dt,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else
     {
@@ -263,6 +264,7 @@ void launch_stress_plastic_bending_gradient_hessian(const BendingGradientHessian
             info.hessians,
             info.dt,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -498,6 +500,7 @@ class StressPlasticDiscreteShellBending final : public FiniteElementExtraConstit
                 info.energies(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -566,6 +569,7 @@ class StressPlasticDiscreteShellBendingTimeIntegrator final : public TimeIntegra
                 spdsb->h_bars.cview(),
                 fem->xs().cview(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

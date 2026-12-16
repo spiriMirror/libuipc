@@ -11,7 +11,7 @@ folding. Applying bending alone does not create a complete cloth model.
 | --- | --- | --- |
 | Triangle topology | `trimesh(vertices, triangles)` | Rest surface and vertex state. |
 | Collision surface | `label_surface(mesh)` | Marks the explicit surface used by contact. |
-| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and strain-rate control. |
+| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and resistance to stretch. |
 | Bending, optional | `DiscreteShellBending.apply_to(mesh, E, nu)` | Interior-edge bending stiffness computed from membrane thickness. |
 | Pins | `mesh.vertices()/is_fixed` | Per-vertex fixed state. |
 | Contact material | `ContactElement.apply_to(mesh)` | Friction/resistance pair identity. |
@@ -33,6 +33,13 @@ for the physical calibration and migration from the previous factor of two.
 The raw overload `apply_to(mesh, bending_stiffness)` retains its legacy numeric
 default, but the supplied value is $\kappa$ directly in the Discrete Shells
 edge energy; it is neither per-area nor derived from thickness.
+
+## Choosing stretch stiffness
+
+**Tensile stiffness (cubic energy term) = base stretch stiffness × `strain_rate`.**
+
+This lets the cloth resist stretching while keeping compression stiffness
+low, which helps reduce membrane locking. The default `strain_rate` is **100**.
 
 ## Complete pinned-cloth scene
 
@@ -126,7 +133,7 @@ materials under equal biaxial traction, with GUI and headless validation.
 | `moduli` | `E = 1 MPa`, `nu = 0.49` for both stretch and shear | Use `E > 0`; for ordinary isotropic 2D materials use `-1 < nu < 1`. |
 | `mass_density` | `200 kg/m^3` | Positive; surface mass scales as density times full thickness $2r$. |
 | `thickness` | `0.001 m` | Positive one-sided offset $r$ in scene length units; contact consumes $r$, while mass/stretch/bending use full thickness $2r$. |
-| `strain_rate` | `100` | Non-negative amplification coefficient; `0` removes the extra cubic extension penalty, while larger values progressively stiffen over-stretch. |
+| `strain_rate` | `100` | Multiplier for the cubic tensile energy term. Lower compression stiffness helps reduce membrane locking. |
 
 The C++ and Python bindings expose the same convenience and separated-moduli
 overloads. The API excludes singular Poisson endpoints but does not centrally
@@ -156,7 +163,8 @@ controls material pairs, and the cloth still needs `label_surface`.
 For cloth, inspect these values together:
 
 - one-sided `thickness` radius $r$ on vertices;
-- `contact/d_hat` or `contact/d_hat_relative`;
+- [contact activation distance](coupled_contact.md#choosing-the-contact-activation-distance)
+  (`d_hat_relative > 0` overrides `d_hat`);
 - triangle size and aspect ratio;
 - `contact/eps_velocity` when friction is enabled; and
 - contact resistance, which is independent of membrane and bending stiffness.

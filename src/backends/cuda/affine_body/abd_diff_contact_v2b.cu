@@ -270,6 +270,7 @@ class AbdDiffContactV2B final : public AffineBodyDiffParmReporter
                     is_diff_vert_offsets.viewer(),
                     vert_offset,
                     grad_count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 
@@ -300,6 +301,7 @@ class AbdDiffContactV2B final : public AffineBodyDiffParmReporter
                     grad.viewer(),
                     diff_vert_contact_gradient.viewer(),
                     vert_offset);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 
@@ -342,6 +344,7 @@ class AbdDiffContactV2B final : public AffineBodyDiffParmReporter
                     is_diff_vert_offsets.viewer(),
                     vert_offset,
                     hessian_count);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 
@@ -372,6 +375,7 @@ class AbdDiffContactV2B final : public AffineBodyDiffParmReporter
                     hessian.viewer(),
                     diff_vert_contact_hessian.viewer(),
                     vert_offset);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
 
@@ -435,6 +439,7 @@ class AbdDiffContactV2B final : public AffineBodyDiffParmReporter
                     info.Js().viewer(),
                     info.qs().viewer(),
                     vert_offset);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }

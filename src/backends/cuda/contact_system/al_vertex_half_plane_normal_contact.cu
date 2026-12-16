@@ -120,6 +120,7 @@ void ALVertexHalfPlaneNormalContact::Impl::do_compute_energy(GlobalContactManage
     auto PH_d_grad = active_set->PH_d_grad();
 
     if(PH_size > 0)
+    {
         do_compute_energy_kernel<<<cuda_tool::best_grid_dim((int)PH_size, do_compute_energy_kernel), cuda_tool::best_block_dim(do_compute_energy_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -130,6 +131,8 @@ void ALVertexHalfPlaneNormalContact::Impl::do_compute_energy(GlobalContactManage
             x.cviewer(),
             PH_energies.viewer(),
             (int)PH_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALVertexHalfPlaneNormalContact::Impl::do_assemble(GlobalContactManager::GradientHessianInfo& info)
@@ -154,6 +157,7 @@ void ALVertexHalfPlaneNormalContact::Impl::do_assemble(GlobalContactManager::Gra
     auto PH_d_grad = active_set->PH_d_grad();
 
     if(PH_size > 0)
+    {
         do_assemble_kernel<<<cuda_tool::best_grid_dim((int)PH_size, do_assemble_kernel), cuda_tool::best_block_dim(do_assemble_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -166,6 +170,8 @@ void ALVertexHalfPlaneNormalContact::Impl::do_assemble(GlobalContactManager::Gra
             PH_hess.viewer(),
             info.gradient_only(),
             (int)PH_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALVertexHalfPlaneNormalContact::do_compute_energy(GlobalContactManager::EnergyInfo& info)

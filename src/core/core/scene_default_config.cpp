@@ -209,15 +209,20 @@ static SceneConfigContract make_scene_config_contract()
     add("contact/d_hat",
         Float{0.01},
         "number",
-        "Absolute IPC activation distance.",
-        {"src/backends/cuda/contact_system/global_contact_manager.cu"},
+        "Absolute IPC activation distance in meters. A positive contact/d_hat_relative "
+        "overrides it. Set contact/d_hat_relative = 0.0 to use this distance.",
+        {"src/backends/cuda/contact_system/global_contact_manager.cu",
+         "src/backends/cuda/global_geometry/global_vertex_manager.cu"},
         Json{{"exclusiveMinimum", 0.0}},
         "m");
     add("contact/d_hat_relative",
         Float{0.0},
         "number",
-        "Positive values replace d_hat with this fraction of the rest-scene diagonal.",
-        {"src/backends/cuda/contact_system/global_contact_manager.cu"});
+        "If d_hat_relative > 0, it overrides d_hat with this fraction of the initial "
+        "scene bounding box diagonal. Otherwise d_hat applies. Set d_hat_relative = 0.0 "
+        "for absolute distances in meters.",
+        {"src/backends/cuda/contact_system/global_contact_manager.cu",
+         "src/backends/cuda/global_geometry/global_vertex_manager.cu"});
     add("contact/friction/enable",
         IndexT{1},
         "integer",

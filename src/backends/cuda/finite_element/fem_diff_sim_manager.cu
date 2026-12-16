@@ -196,6 +196,7 @@ void FEMDiffSimManager::set_soft_position_constraints(cuda_tool::CBufferView<Ind
     auto kernel = scatter_soft_position_targets;
     kernel<<<cuda_tool::best_grid_dim(vertices.size(), kernel), cuda_tool::best_block_dim(kernel)>>>(
         vertices, targets, strengths, data.view());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void FEMDiffSimManager::do_build()
@@ -241,6 +242,7 @@ void FEMDiffSimManager::Impl::accumulate_explicit_mass_gradient(
         info.parameter_gradient,
         fem->dof_offset(info.frame),
         dt);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void FEMDiffSimManager::Impl::init(backend::WorldVisitor& world)
@@ -467,6 +469,7 @@ void FEMDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
             explicit_mass_bindings.cview(),
             info.parameters(),
             finite_element_method->m_impl.masses.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(v_indices.size() == 0)
         return;
@@ -480,6 +483,7 @@ void FEMDiffSimManager::Impl::update_parms(GlobalDiffSimManager::DiffParmUpdateI
         fem.x_bars.view(),
         info.global_rest_positions(),
         vertex_reporter->vertex_offset());
+    CUDA_TOOL_CHECK(cudaGetLastError());
     update_rest_geometry();
 }
 
@@ -491,6 +495,7 @@ void FEMDiffSimManager::Impl::update_rest_geometry()
         auto clear = FEMDiffSimManager_clear_mass_kernel;
         clear<<<cuda_tool::best_grid_dim(updated_mass_vertices.size(), clear), cuda_tool::best_block_dim(clear)>>>(
             updated_mass_vertices.cview(), rest_mass_density.cview(), fem.masses.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(updated_edges.size())
     {
@@ -503,6 +508,7 @@ void FEMDiffSimManager::Impl::update_rest_geometry()
             rest_mass_density.cview(),
             fem.rest_lengths.view(),
             fem.masses.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(updated_triangles.size())
     {
@@ -515,6 +521,7 @@ void FEMDiffSimManager::Impl::update_rest_geometry()
             rest_mass_density.cview(),
             fem.rest_areas.view(),
             fem.masses.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     if(updated_tetrahedra.size())
     {
@@ -528,6 +535,7 @@ void FEMDiffSimManager::Impl::update_rest_geometry()
             fem.Dm3x3_invs.view(),
             fem.rest_volumes.view(),
             fem.masses.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

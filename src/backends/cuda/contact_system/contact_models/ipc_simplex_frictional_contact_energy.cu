@@ -288,6 +288,7 @@ void launch_ipc_simplex_frictional_contact_lagged(const IPCSimplexFrictionalCont
         layout.ee_end,
         layout.pe_end,
         pp_end);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void launch_ipc_simplex_frictional_contact_energy(const IPCSimplexFrictionalContactEnergyLaunchInfo& info)
@@ -338,5 +339,6 @@ void launch_ipc_simplex_frictional_contact_energy(const IPCSimplexFrictionalCont
         ee_end,
         pe_end,
         pp_end);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 }  // namespace uipc::backend::cuda

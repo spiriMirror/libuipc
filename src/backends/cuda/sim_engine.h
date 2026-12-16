@@ -80,9 +80,10 @@ class SimEngine final : public backend::SimEngine
 
     SizeT newton_iter() const noexcept;
     SizeT line_search_iter() const noexcept;
-    void  activate_device() const noexcept;
+    void  activate_device() const;
 
   private:
+    bool          try_activate_device();
     virtual void  do_init(InitInfo& info) override;
     virtual void  do_advance() override;
     virtual void  do_sync() override;
@@ -142,7 +143,7 @@ class SimEngine final : public backend::SimEngine
     FiniteElementMethod* m_finite_element_method = nullptr;
 
     SizeT m_current_frame    = 0;
-    int   m_device_id        = 0;
+    int   m_device_id        = -1;
     bool  m_is_backward      = false;
     SizeT m_newton_iter      = 0;
     SizeT m_line_search_iter = 0;

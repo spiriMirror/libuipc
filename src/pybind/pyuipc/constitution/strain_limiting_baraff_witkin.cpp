@@ -11,7 +11,11 @@ PyStrainLimitingBaraffWitkinShell::PyStrainLimitingBaraffWitkinShell(py::module&
         py::class_<StrainLimitingBaraffWitkinShell, FiniteElementConstitution>(
             m,
             "StrainLimitingBaraffWitkinShell",
-            R"(StrainLimitingBaraffWitkinShell constitution with strain limiting (Baraff-Witkin method).)");
+            R"(Baraff-Witkin cloth with optional stiffening in tension.
+
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         py::init<const Json&>(),
@@ -49,6 +53,10 @@ Returns:
         py::arg("strain_rate")  = 100.0,
         R"(Apply independent a-direction, b-direction and shear material parameters.
 
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
+
 Directions a=(1,0), b=(0,1) are fixed in each triangle's existing rest frame.
 Ka=Ea*(2*r)/(1-nua^2), Kb=Eb*(2*r)/(1-nub^2); shear uses mu without an
 extra thickness factor. The Poisson inputs parameterize coefficients only:
@@ -62,7 +70,7 @@ Args:
     shear_moduli: ElasticModuli2D for the independent shear coefficient.
     mass_density: Mass density (default: 200.0).
     thickness: One-sided collision offset r in meters (default: 0.001; full thickness 2r).
-    strain_rate: Shared cubic over-stretch amplification (default: 100.0).)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -82,8 +90,12 @@ Args:
         py::arg("mass_density") = 2.0e2,
         py::arg("thickness")    = 0.001_m,
         py::arg("strain_rate")  = 100.0,
-        R"(Apply StrainLimitingBaraffWitkinShell constitution to a simplicial complex,
-with independent stretch / shear material parameters.
+        R"(Set stretch and shear independently.
+
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
+
 Both stretch directions share one coefficient. Calling this overload clears
 any independent b-direction coefficient previously set on this geometry.
 
@@ -94,11 +106,11 @@ one-sided collision offset.
 
 Args:
     sc: SimplicialComplex to apply to.
-    stretch_moduli: ElasticModuli2D for the stretch mode (e.g. ElasticModuli2D.youngs_poisson(1.0_MPa, 0.49)).
+    stretch_moduli: ElasticModuli2D for base stretch, e.g. ElasticModuli2D.youngs_poisson(1e6, 0.49).
     shear_moduli: ElasticModuli2D for the shear mode (typically much softer, e.g. 1/100 of stretch).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Baraff-Witkin over-stretch amplification rate (default: 100.0).)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 
     class_StrainLimitingBaraffWitkinShell.def(
         "apply_to",
@@ -114,14 +126,17 @@ Args:
         py::arg("mass_density") = 2.0e2,
         py::arg("thickness")    = 0.001_m,
         py::arg("strain_rate")  = 100.0,
-        R"(Apply StrainLimitingBaraffWitkinShell constitution to a simplicial complex,
-sharing one moduli pair for stretch and shear.
+        R"(Use one moduli pair for stretch and shear.
+
+Tensile stiffness (cubic energy term) = base stretch stiffness * strain_rate.
+This allows softer compression while resisting stretch, helping reduce
+membrane locking. The default strain_rate is 100.
 
 Args:
     sc: SimplicialComplex to apply to.
-    moduli: ElasticModuli (default: Young's modulus 1.0 MPa, Poisson's ratio 0.49).
+    moduli: ElasticModuli2D (default: Young's modulus 1.0 MPa, Poisson's ratio 0.49).
     mass_density: Mass density (default: 200.0).
     thickness: One-sided shell thickness radius r in meters (default: 0.001 m; full material thickness is 2r).
-    strain_rate: Baraff-Witkin over-stretch amplification rate (default: 100.0).)");
+    strain_rate: Multiplier for the cubic tensile energy term (default 100).)");
 }
 }  // namespace pyuipc::constitution

@@ -1058,6 +1058,7 @@ void FiniteElementMethod::Impl::_build_on_device()
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 codim_1ds.view(), x_bars.view(), rest_lengths.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1070,6 +1071,7 @@ void FiniteElementMethod::Impl::_build_on_device()
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 codim_2ds.view(), x_bars.view(), rest_areas.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1082,6 +1084,7 @@ void FiniteElementMethod::Impl::_build_on_device()
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 tets.view(), x_bars.view(), Dm3x3_invs.view(), rest_volumes.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 }

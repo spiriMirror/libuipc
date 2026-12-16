@@ -133,6 +133,7 @@ void launch_fused_pcg_fem_update_apply_dot(cuda_tool::CBufferView<Matrix3x3> dia
             pAp.cviewer(),
             rz_new.viewer(),
             converged.cviewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -180,6 +181,7 @@ class FEMDiagPreconditioner : public LocalPreconditioner
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 info.A(), diag_inv.view(), info.dof_offset() / 3, info.dof_count() / 3, n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -193,6 +195,7 @@ class FEMDiagPreconditioner : public LocalPreconditioner
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, info.stream()>>>(
                 info.r(), info.z(), converged.cviewer(), diag_inv.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

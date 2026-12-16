@@ -79,11 +79,7 @@ namespace details
     inline DeviceVector<std::byte>& cub_workspace(cudaStream_t stream)
     {
         int dev = 0;
-        if(cudaGetDevice(&dev) != cudaSuccess)
-        {
-            (void)cudaGetLastError();
-            dev = 0;
-        }
+        CUDA_TOOL_CHECK(cudaGetDevice(&dev));
         return cub_workspace_map()[CubWorkspaceKey{dev, stream}];
     }
 

@@ -319,6 +319,7 @@ class SoftVertexEdgeStitch : public InterPrimitiveConstitution
                 info.energies().viewer(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -358,6 +359,7 @@ class SoftVertexEdgeStitch : public InterPrimitiveConstitution
                 info.gradient_only(),
                 info.project_hessian(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

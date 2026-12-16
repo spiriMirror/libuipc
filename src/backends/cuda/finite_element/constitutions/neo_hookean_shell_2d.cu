@@ -184,6 +184,7 @@ void launch_neo_hookean_shell_2d_energy(const NeoHookeanShell2DEnergyLaunchInfo&
         info.inverse_rest_shape_matrices,
         info.dt,
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void launch_neo_hookean_shell_gradient_hessian(const NeoHookeanShellGradientHessianLaunchInfo& info)
@@ -208,6 +209,7 @@ void launch_neo_hookean_shell_gradient_hessian(const NeoHookeanShellGradientHess
             info.dt,
             HalfHessianSize,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else
     {
@@ -228,6 +230,7 @@ void launch_neo_hookean_shell_gradient_hessian(const NeoHookeanShellGradientHess
             info.dt,
             HalfHessianSize,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -310,6 +313,7 @@ class NeoHookeanShell2D final : public Codim2DConstitution
         {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 prims, x_bars, inv_B_matrices.view(), n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

@@ -351,6 +351,7 @@ class HalfPlaneVertexDistanceCheck final : public BackendSanityChecker
                 has_violation.viewer(),
                 num_hp,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         IndexT h_has_violation = has_violation;

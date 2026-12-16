@@ -31,6 +31,19 @@ SUITE = (
     "stiff-gipc-case2", "mas-bunny", "abd-fem-cube-stack", "pinned-cloth",
     "twisting-bar", "cube-wall-cloth", "rigid-wrecking-balls",
 )
+SCHEMA_VERSION = 2
+FD_TESTS = {
+    "test_diff_arap_tet.py::test_arap_stiffness_and_rest_shape_match_trajectory_fd":
+        ("False-1", "False-3", "True-1", "True-3"),
+    "test_diff_contact_materials.py::test_heterogeneous_pt_parameters_match_fd":
+        ("False", "True"),
+    "test_diff_joint_controls.py::test_frame_controls_shared_parameters_and_constant_overrides":
+        ("False-False", "False-True", "True-False", "True-True"),
+}
+FD_NODES = sorted(f"{test}[{case}]" for test, cases in FD_TESTS.items() for case in cases)
+FD_FILES = [test.split("::")[0] for test in FD_TESTS] + [
+    "conftest.py", "test_diff_coordinate_constraints.py", "test_diff_contact_restore.py",
+]
 
 
 def verify_wheel(manifest: Path, wheel: Path, runtime: dict) -> dict:
@@ -144,14 +157,50 @@ def run_case(entry: dict, environment: dict, log: Path, result: dict) -> None:
     result.update(completed=frames, converged=frames, meanFrameMs=statistics.mean(data["frame_ms"]))
 
 
+def run_backward_fd(directory: Path, environment: dict, log: Path, report: dict) -> None:
+    """Use the original tests and their helper modules from the wheel's commit."""
+    tests = directory / "backward"
+    tests.mkdir()
+    revision = report["wheel"]["revision"]
+    for name in FD_FILES:
+        source = subprocess.check_output([
+            "git", "-C", str(bench.REPO_ROOT), "show", f"{revision}:python/tests/{name}",
+        ])
+        (tests / name).write_bytes(source)
+        report["inputSha256"][f"backward/{name}"] = hashlib.sha256(source).hexdigest()
+    (tests / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    env = dict(environment, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONOPTIMIZE"):
+        env.pop(key, None)
+    runner = Path(__file__).with_name("run_release_fd.py").resolve()
+    with log.open("wb") as stream:
+        process = subprocess.run(
+            [sys.executable, "-B", str(runner), "--basetemp=tmp", *FD_TESTS], cwd=tests, env=env,
+            stdout=stream, stderr=subprocess.STDOUT,
+        )
+    if process.returncode:
+        raise ValueError(f"Backward FD checks failed or skipped, see {log}")
+    actual = json.loads((tests / "results.json").read_text(encoding="utf-8"))
+    if not isinstance(actual, dict) or set(actual) != {"runtime", "passed"}:
+        raise ValueError(f"Invalid backward FD report, see {log}")
+    if actual["runtime"] != report["runtime"]:
+        raise ValueError("Backward FD checks used a different installed runtime")
+    if actual["passed"] != FD_NODES:
+        raise ValueError(f"Incomplete backward FD checks, see {log}")
+    report["backwardFD"] = dict(revision=revision, wheelSha256=report["wheel"]["sha256"],
+                                passed=actual["passed"])
+
+
 def release_evidence(report: dict) -> dict:
     """Allow only portable, public fields in the GitHub release asset."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": SCHEMA_VERSION,
         "passed": report["passed"],
         "wheel": {key: report["wheel"][key]
                   for key in ("version", "revision", "filename", "sha256")},
         "samplesRevision": report["samplesRevision"],
+        "backwardFD": {key: report["backwardFD"][key]
+                       for key in ("revision", "wheelSha256", "passed")},
         "benchmarks": {
             name: {key: report["benchmarks"][name][key]
                    for key in ("frames", "completed", "converged")}
@@ -162,25 +211,38 @@ def release_evidence(report: dict) -> dict:
 
 def validate_evidence(evidence: dict, version: str, revision: str, hashes: dict) -> None:
     """Require a complete GPU run of a wheel from this exact release batch."""
-    if evidence.get("schemaVersion") != 1 or evidence.get("passed") is not True:
+    if (not isinstance(evidence, dict) or type(evidence.get("schemaVersion")) is not int
+            or evidence["schemaVersion"] != SCHEMA_VERSION or evidence.get("passed") is not True):
         raise ValueError("Missing successful release GPU verification")
     wheel = evidence.get("wheel", {})
+    if (not isinstance(wheel, dict) or set(wheel) != {"version", "revision", "filename", "sha256"}
+            or not isinstance(wheel["filename"], str)):
+        raise ValueError("Missing GPU wheel identity")
     filename = wheel.get("filename")
     if (wheel.get("version") != version or wheel.get("revision") != revision
             or filename not in hashes or wheel.get("sha256") != hashes[filename]):
         raise ValueError("Tested GPU wheel differs from the release batch")
     if evidence.get("samplesRevision") != samples_revision(revision):
         raise ValueError("GPU verification used a different samples revision")
+    if evidence.get("backwardFD") != dict(
+        revision=revision, wheelSha256=hashes[filename], passed=FD_NODES,
+    ):
+        raise ValueError("Missing or inconsistent backward FD verification")
     registry = bench.load_manifest()
     results = evidence.get("benchmarks", {})
+    if not isinstance(results, dict) or set(results) != set(SUITE):
+        raise ValueError("Incomplete release GPU benchmark suite")
     for name in SUITE:
         frames = registry[name]["defaultFrames"]
-        if results.get(name) != dict(frames=frames, completed=frames, converged=frames):
+        if (results[name] != dict(frames=frames, completed=frames, converged=frames)
+                or any(type(value) is not int for value in results[name].values())):
             raise ValueError(f"Missing or incomplete GPU verification for {name}")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="The GPU runner needs pytest and torch (CPU builds work).",
+    )
     parser.add_argument("--manifest", required=True, type=Path, help="Original batch manifest.json")
     parser.add_argument("--wheel", required=True, type=Path, help="Exact downloaded TestPyPI wheel")
     parser.add_argument("--output-dir", required=True, type=Path, help="Report and sample logs")
@@ -188,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     environment = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
     for variable in ("PYTHONPATH", "UIPC_ENGINE_DEFAULT_CONFIG", "NO_GRAPH", "NO_MAS"):
         environment.pop(variable, None)
-    report = {"schemaVersion": 1, "passed": False, "benchmarks": {}}
+    report = {"schemaVersion": SCHEMA_VERSION, "passed": False, "benchmarks": {}}
     output = args.output_dir / "report.json"
     public = args.output_dir / "release-gpu.json"
     public.unlink(missing_ok=True)
@@ -203,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
             report["runtime"] = runtime
             report["system"] = bench.runtime_facts(sys.executable, environment)
             entries = stage_samples(report["wheel"]["revision"], directory, report)
+            print(f"Checking {len(FD_NODES)} backward finite differences", flush=True)
+            run_backward_fd(directory, environment, args.output_dir / "backward-fd.log", report)
             for name, entry in entries.items():
                 print(f"Checking {name} ({entry['defaultFrames']} frames)", flush=True)
                 result = report["benchmarks"][name] = {}

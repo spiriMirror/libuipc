@@ -403,6 +403,7 @@ class AffineBodyBDF1Kinetic final : public AffineBodyKinetic
                 info.masses().cview(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -422,6 +423,7 @@ class AffineBodyBDF1Kinetic final : public AffineBodyKinetic
                 info.gradients(),
                 info.gradient_only(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -527,6 +529,7 @@ class AffineBodyBDF1KineticDiffDofReporter : public AffineBodyDiffDofReporter
                         abd().body_id_to_is_dynamic.cview(),
                         abd().body_id_to_is_fixed.cview(),
                         abd().body_id_to_external_kinetic.cview());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
 
@@ -564,6 +567,7 @@ class AffineBodyBDF1KineticDiffDofReporter : public AffineBodyDiffDofReporter
                             abd().body_id_to_is_dynamic.cview(),
                             abd().body_id_to_is_fixed.cview(),
                             abd().body_id_to_external_kinetic.cview());
+                        CUDA_TOOL_CHECK(cudaGetLastError());
                     }
                 }
 
@@ -602,6 +606,7 @@ class AffineBodyBDF1KineticDiffDofReporter : public AffineBodyDiffDofReporter
                             abd().body_id_to_is_dynamic.cview(),
                             abd().body_id_to_is_fixed.cview(),
                             abd().body_id_to_external_kinetic.cview());
+                        CUDA_TOOL_CHECK(cudaGetLastError());
                     }
                 }
 
@@ -721,6 +726,7 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
                     v0_parm_indices.cviewer(),
                     v0_indices.cviewer(),
                     info.q_vs().viewer());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -761,6 +767,7 @@ class AffineBodyBDF1KineticDiffInitVelocity final : public AffineBodyKineticDiff
                         affine_body_dynamics->body_external_kinetic().cviewer(),
                         info.pGpP().viewer(),
                         info.dt());
+                    CUDA_TOOL_CHECK(cudaGetLastError());
                 }
             }
         }
@@ -858,6 +865,7 @@ class AffineBodyBDF1KineticDiffRestPosition final : public AffineBodyKineticDiff
                     affine_body_dynamics->body_is_dynamic(),
                     affine_body_dynamics->body_is_fixed(),
                     affine_body_dynamics->body_external_kinetic());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }

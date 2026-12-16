@@ -41,6 +41,7 @@ void HalfPlaneBodyReporter::Impl::report_attributes(BodyAttributeInfo& info)
     {
         k<<<best_grid_dim(n, k), best_block_dim(k), 0, nullptr>>>(
             info.coindices().viewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // HalfPlane does not have self-collision, so we fill it with zeros.

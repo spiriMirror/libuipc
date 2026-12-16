@@ -243,6 +243,7 @@ class AffineBodySphericalJoint final : public InterAffineBodyConstitution
                 info.qs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -272,6 +273,7 @@ class AffineBodySphericalJoint final : public InterAffineBodyConstitution
                 gradient_only,
                 HalfHessianSize,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

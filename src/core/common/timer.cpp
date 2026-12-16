@@ -1,6 +1,7 @@
 #include <uipc/common/timer.h>
 #include <uipc/common/log.h>
 #include <fmt/ranges.h>
+#include <exception>
 
 namespace uipc::details
 {
@@ -105,11 +106,22 @@ void Timer::sync() const
 
 Timer::~Timer()
 {
-    if(!GlobalTimer::current())
+    if(!m_timer)
         return;
-    if(!m_global_on && !m_force_on)
-        return;
-    sync();
+    // A CUDA synchronization can still fail while a frame error unwinds.
+    // Keep the original exception and balance the timing stack in all cases.
+    try
+    {
+        sync();
+    }
+    catch(const std::exception& e)
+    {
+        logger::error("Timer synchronization failed: {}", e.what());
+    }
+    catch(...)
+    {
+        logger::error("Timer synchronization failed with an unknown error.");
+    }
     auto& t = GlobalTimer::current()->pop_timer();
     t.tock();
 }
@@ -157,8 +169,8 @@ void GlobalTimer::set_as_current()
     if(m_current)
     {
         UIPC_ASSERT_THROW(m_current->m_timer_stack.size() == 1,
-                    "The last GlobalTimer is not finished! Still {} Timer in the Timer Stack",
-                    m_current->m_timer_stack.size());
+                          "The last GlobalTimer is not finished! Still {} Timer in the Timer Stack",
+                          m_current->m_timer_stack.size());
     }
     m_current = this;
 }
@@ -243,8 +255,8 @@ void GlobalTimer::clear()
     };
 
     UIPC_ASSERT_THROW(m_timer_stack.size() == 1,
-                "Are you calling clear() in the Timer Scope? Current stack:\n{}",
-                fmt::join(timer_names(), "\n"));
+                      "Are you calling clear() in the Timer Scope? Current stack:\n{}",
+                      fmt::join(timer_names(), "\n"));
 
     string name = m_timers.front()->name;
     m_timers.clear();

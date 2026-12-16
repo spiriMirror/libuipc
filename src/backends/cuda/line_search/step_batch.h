@@ -145,6 +145,7 @@ class StepBatch
             constexpr int block = cuda_tool::default_block_dim;
             details::step_batch_kernel<details::StepBatchCapacity>
                 <<<(n + block - 1) / block, block, 0, s>>>(m_ranges);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         m_ranges = details::StepBatchRanges{};
     }

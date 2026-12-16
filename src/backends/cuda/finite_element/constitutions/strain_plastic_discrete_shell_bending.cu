@@ -426,6 +426,7 @@ class StrainPlasticDiscreteShellBending final : public FiniteElementExtraConstit
                 info.energies(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -451,6 +452,7 @@ class StrainPlasticDiscreteShellBending final : public FiniteElementExtraConstit
                 info.dt(),
                 info.gradient_only(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -497,6 +499,7 @@ class StrainPlasticDiscreteShellBendingTimeIntegrator final : public TimeIntegra
                 pdsb->hardening_moduli.cview(),
                 fem->xs().cview(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

@@ -96,6 +96,7 @@ void assemble_diag_inv_for_unpartitioned(cuda_tool::DeviceBuffer<Matrix3x3>& dia
         auto k = assemble_diag_inv_for_unpartitioned_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             A, diag_inv.view(), unpart_flags.cview(), fem_block_offset, fem_block_count, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

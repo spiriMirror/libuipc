@@ -112,6 +112,12 @@ examples live under `examples/backward/` and have separate mesh assets.
 The benchmark registry uses the full forward paths. Previous forward IDs
 84–95 map to 42–53, and the distance diagnosis example is 41.
 
+Backward examples 8–19 share `fem_data.Body`. Keep the `slice` field typed
+with `builtins.slice` so the default value cannot shadow the type during
+import or introspection. Run `python -m pytest -q examples/backward/tests`
+from the samples repository to check imports, input handling and optimizer
+cleanup on both retry and exception paths.
+
 Representative forward examples:
 
 | Need to understand | Start with |
@@ -230,12 +236,12 @@ warnings are generated-API routes that do not exist until MkDoxy runs.
 ## Release Workflow Boundary
 
 `.github/workflows/python-wheels.yml` builds Windows/Linux wheels for CPython
-3.10–3.14 with CUDA 12.8. Release 0.0.27 contains that complete ABI matrix. The
-normal flow is:
+3.10–3.14 with CUDA 12.8. Follow the [wheel procedure](python-wheel-release.md)
+to verify the release on a GPU before publishing.
 
 ```text
 tag/build -> installed-wheel smoke tests -> wheel artifacts -> TestPyPI
-TestPyPI matrix + exact-version install gate -> official PyPI publication
+TestPyPI verification -> GPU backward and forward checks -> GitHub Release -> PyPI
 official PyPI matrix + exact-version install verification
 ```
 
@@ -246,9 +252,8 @@ it validates the imported version, packaged native directory, and
 `Engine("none", workspace)`. This catches broken installation/layout and basic
 ABI-load failures, but not the lazy CUDA backend. Every wheel is also unpacked
 and inspected with `dumpbin` or `readelf`; CUDA Toolkit dependencies are a hard
-failure. A CUDA-capable release runner must still construct
-`Engine("cuda", workspace)` (or run the equivalent doctor probe) before driver,
-GPU-architecture, and execution compatibility are considered verified.
+failure. The GPU report covers an actual downloaded wheel. Its platform,
+Python ABI and samples identify the scope of that run.
 
 ## Current Build-Metadata Differences to Keep Visible
 

@@ -231,6 +231,7 @@ void update_xr(Float                              alpha,
     {
         update_xr_kernel<<<cuda_tool::best_grid_dim(n, update_xr_kernel), cuda_tool::best_block_dim(update_xr_kernel), 0, nullptr>>>(
             alpha, x.viewer(), p.cviewer(), r.viewer(), Ap.cviewer(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -242,6 +243,7 @@ void update_p(cuda_tool::DenseVectorView<Float> p, cuda_tool::CDenseVectorView<F
     {
         update_p_kernel<<<cuda_tool::best_grid_dim(n, update_p_kernel), cuda_tool::best_block_dim(update_p_kernel), 0, nullptr>>>(
             p.viewer(), z.cviewer(), beta, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

@@ -295,6 +295,7 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
             info.adjoint,
             info.parameter_gradient,
             offset);
+        CUDA_TOOL_CHECK(cudaGetLastError());
         const auto shape_count = 9 * m_rest->diff_triangles().size();
         if(!shape_count)
             return;
@@ -303,6 +304,7 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
         auto map_kernel = soft_target_diff::body_control_map_kernel;
         map_kernel<<<cuda_tool::best_grid_dim(count, map_kernel), cuda_tool::best_block_dim(map_kernel)>>>(
             m_owner->constrained_bodies.cview(), m_body_to_control.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
         auto shape_kernel = soft_target_diff::shape_products_kernel;
         shape_kernel<<<cuda_tool::best_grid_dim(shape_count, shape_kernel), cuda_tool::best_block_dim(shape_kernel)>>>(
             m_rest->diff_triangles(),
@@ -319,6 +321,7 @@ class SoftTransformAdjoint : public AdjointMethodReplayer
             info.adjoint,
             info.parameter_gradient,
             offset);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     Constraint*                                         m_owner     = nullptr;

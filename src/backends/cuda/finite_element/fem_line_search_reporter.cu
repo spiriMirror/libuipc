@@ -118,6 +118,7 @@ void FEMLineSearchReporter::Impl::step_forward(LineSearcher::StepInfo& info)
     {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             fem().x_temps.cview(), fem().xs.view(), fem().dxs.cview(), info.alpha, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -179,6 +180,7 @@ void FEMLineSearchReporter::Impl::reduce_energy(LineSearcher::ComputeEnergyInfo&
 
     FEMLineSearchReporter_combine_energy_kernel<<<1, 1, 0, stream>>>(
         total_kinetic_energy.cview(), total_reporter_energy.cview(), info.energy());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 }
 
 void FEMLineSearchReporter::Impl::init(LineSearchReporter::InitInfo& info)

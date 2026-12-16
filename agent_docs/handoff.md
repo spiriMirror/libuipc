@@ -1,9 +1,39 @@
 # Handoff — Current State of the Repo
 
-> **Python releases (2026-12-15).** Push the tag first. Follow the
+> **Version (2026-12-16).** The source version is 1.0.2 in CMake, xmake
+> and both Python packages. The most recent published wheel is 1.0.1.
+> Local builds and reruns of that wheel do not verify a new release batch.
+
+> **CUDA launches (2026-12-16).** Check the launch before any branch marks
+> the result available. Run `python -m unittest scripts.tests.test_cuda_launches`
+> and verify the release binaries on the GPU. A launch check cannot detect
+> every failure that occurs later on the device.
+
+> **Recovery (2026-12-16).** A failed backward restore or device sync
+> invalidates the World. Skip readback after a failed sync. A successful
+> recovery requires fresh synchronization. The core engine and common
+> timer tests cover failure injection and exception unwinding.
+
+> **CUDA device handling (2026-12-16).** The occupancy cache includes
+> the current device and dynamic shared memory. Run `[launch_cache]` with
+> the backend tests. Recheck device switches on a multi-GPU machine.
+> Device selection failures stop normal work. Teardown reports CUDA errors
+> without throwing a second exception from a failed synchronization.
+
+> **Simplex CCD (2026-12-16).** Keep the initial TOI and both pipeline
+> margins in `accd_parameters.h`. Check changes with the swept lower-bound
+> and candidate-reuse tests. The active-pair step cap has independent inputs.
+
+> **Differentiable samples (2026-12-16).** The samples pin includes the
+> `Body.slice` annotation fix and tests for `DiffSimLR.close()` on every
+> retry and on exceptions. All 120 backward sample tests passed on CPython 3.12.
+
+> **Python releases (2026-12-16).** Push the tag first. Follow the
 > [release GPU check](python-wheel-release.md#verify-the-testpypi-wheel-on-a-gpu)
 > and attach `release-gpu.json` to the draft before publishing it.
-> Use the affected Windows CPython 3.12 wheel for the v1.0.1 check.
+> Install pytest and PyTorch on the GPU machine. The v2 report requires
+> ten passing backward finite-difference cases and 870 forward frames
+> from the same installed wheel.
 
 > **CUDA 12.8 wheel regression (2026-12-15).** Reproduce with the unmodified
 > forward sample 46. Check the first direct Stable Neo-Hookean launch and
@@ -142,10 +172,8 @@
 > assertions passed; the two-plate regression plus contact finite differences
 > passed 43 Python tests. CPU common/core/geometry passed, CUDA backend passed
 > 28 cases / 1562 assertions, sanity passed 3 / 100 and regression passed 1 / 4.
-> The full single-process simulation aggregate remains 94/95 cases and
-> 14211/14213 assertions: only the previously recorded case 86 plastic-bending
-> residual assertions fail (about 0.03314 rad versus 0.05). No existing threshold
-> was weakened. New Python validation used the freshly built package; this is
+> The simulation aggregate at that revision passed 94/95 cases and
+> 14211/14213 assertions. Commit `0547310e` later resolved case 86. New Python validation used the freshly built package; this is
 > local CUDA validation, not a claim that the GPU-excluding wheel CI ran it.
 > Logs are under `output/review-504-505/`; build backend SHA-256:
 > `04457a33012326d15adb0cc56620843654b13389a2813085510818a3cbb20080`.
@@ -174,7 +202,7 @@
 > Both frozen backends completed/converged for 60 MAS-bunny frames in each
 > graph mode 0/1/2 (360 total), with actual capture confirmed for modes 1/2.
 > Production code/binaries are unchanged; this is additional single-environment
-> evidence, not a universal guarantee. The existing case 86 failure remains.
+> evidence, not a universal guarantee. Case 86 was resolved later in `0547310e`.
 > See [the follow-up record](performance/2026-10-28-mas-local-solve.md#correctness-follow-up-2026-10-29).
 
 > **MAS local-solve optimization (2026-10-28)**: each cluster row already has a
@@ -198,13 +226,9 @@
 > complete overwrite and converged-skip probes; memcheck zero errors and
 > racecheck zero hazards. CPU common/core/geometry passed, CUDA backend passed
 > 27 cases / 805 assertions, sanity checking 3 / 100, regression 1 / 4, and
-> 67 repository script tests passed. **The full simulation aggregate is not
-> fully green:** both before and after backends pass 94/95 cases and
-> 14211/14213 assertions. Case 86 stress-plastic bending fails two residual-angle
-> thresholds (about 0.03314 rad versus 0.05); it uses diagonal preconditioning
-> and also fails in isolation with the frozen before backend. No test threshold
-> or constitutive change was folded into this performance task; doc 09 tracks
-> the existing failure for separate investigation.
+> 67 repository script tests passed. Both October backends passed 94/95
+> cases and 14211/14213 assertions. The isolated diagonal-preconditioned
+> case 86 reproduced the same failure. See doc 09 for the subsequent fix.
 >
 > Release build and uninstall-first installation succeeded in the selected
 > build environment and default CPython 3.12. Installed MAS/cloth GPU smoke

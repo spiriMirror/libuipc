@@ -163,6 +163,11 @@ Returns:
     class_Scene.def_static("default_config",
                            &Scene::default_config,
                            R"(Get the default scene configuration.
+
+For an absolute contact distance in meters, set config["contact"]["d_hat_relative"]
+to 0.0 (the default) and set config["contact"]["d_hat"]. A positive d_hat_relative
+overrides d_hat with that fraction of the initial scene bounding box diagonal.
+
 Returns:
     dict: Default configuration dictionary.)");
 

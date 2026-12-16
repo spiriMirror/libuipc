@@ -85,6 +85,7 @@ void AtomicCountingLBVH::detect(Pred p, QueryBuffer& qbuffer)
                 qbuffer.m_pairs.viewer(),
                 p,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     };
 
@@ -133,6 +134,7 @@ void AtomicCountingLBVH::query(cuda_tool::CBufferView<LinearBVHAABB> query_aabbs
                 qbuffer.m_pairs.viewer(),
                 p,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     };
 

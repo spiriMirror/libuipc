@@ -27,6 +27,7 @@ void initialize_derivative_records(cuda_tool::DeviceTripletMatrix<Float, M, N>& 
         auto kernel = diff_detail::initialize_derivative_records_kernel<M, N>;
         kernel<<<cuda_tool::best_grid_dim(records.triplet_count(), kernel), cuda_tool::best_block_dim(kernel)>>>(
             records.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 }  // namespace uipc::backend::cuda

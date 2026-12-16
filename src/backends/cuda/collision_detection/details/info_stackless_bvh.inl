@@ -1384,6 +1384,7 @@ inline void InfoStacklessBVH::Impl::calcMaxBVFromBox(cuda_tool::CBufferView<AABB
                                                      cudaStream_t stream)
 {
     InfoStacklessBVH_resetSceneBox_kernel<<<1, 1, 0, stream>>>(scene_box.viewer());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     if(aabbs.size() == 0)
         return;
@@ -1392,8 +1393,11 @@ inline void InfoStacklessBVH::Impl::calcMaxBVFromBox(cuda_tool::CBufferView<AABB
     auto grid = (num + K_BUILD_THREADS - 1) / K_BUILD_THREADS;
 
     if(grid > 0)
+    {
         InfoStacklessBVH_calcMaxBVFromBox_kernel<<<grid, K_BUILD_THREADS, 0, stream>>>(
             aabbs.size(), aabbs, scene_box.viewer());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::calcMCsFromBox(cuda_tool::CBufferView<AABB> aabbs,
@@ -1404,8 +1408,11 @@ inline void InfoStacklessBVH::Impl::calcMCsFromBox(cuda_tool::CBufferView<AABB> 
     auto k = InfoStacklessBVH_calcMCsFromBox_kernel;
     int  n = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             aabbs, scene_box.viewer(), codes, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::calcInverseMapping(cudaStream_t stream)
@@ -1413,8 +1420,11 @@ inline void InfoStacklessBVH::Impl::calcInverseMapping(cudaStream_t stream)
     auto k = InfoStacklessBVH_calcInverseMapping_kernel;
     int  n = static_cast<int>(sorted_id.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             sorted_id.view(), primMap.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::buildPrimitivesFromBox(cuda_tool::CBufferView<AABB> aabbs,
@@ -1424,6 +1434,7 @@ inline void InfoStacklessBVH::Impl::buildPrimitivesFromBox(cuda_tool::CBufferVie
     auto k        = InfoStacklessBVH_buildPrimitivesFromBox_kernel;
     int  n        = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             ext_idx.view(),
             ext_aabb.view(),
@@ -1435,6 +1446,8 @@ inline void InfoStacklessBVH::Impl::buildPrimitivesFromBox(cuda_tool::CBufferVie
             has_info,
             aabbs,
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::calcExtNodeSplitMetrics(cudaStream_t stream)
@@ -1442,14 +1455,18 @@ inline void InfoStacklessBVH::Impl::calcExtNodeSplitMetrics(cudaStream_t stream)
     auto k = InfoStacklessBVH_calcExtNodeSplitMetrics_kernel;
     int  n = static_cast<int>(sorted_mtcode.size());
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             sorted_mtcode.view(), metric.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::buildIntNodes(int size, cudaStream_t stream)
 {
     auto grid = (size + 255) / 256;
     if(grid > 0)
+    {
         InfoStacklessBVH_buildIntNodes_kernel<<<grid, 256, 0, stream>>>(
             size,
             count.view(),
@@ -1469,12 +1486,15 @@ inline void InfoStacklessBVH::Impl::buildIntNodes(int size, cudaStream_t stream)
             int_cid.view(),
             flags.view(),
             int_par.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::calcIntNodeOrders(int size, cudaStream_t stream)
 {
     auto k = InfoStacklessBVH_calcIntNodeOrders_kernel;
     if(size > 0)
+    {
         k<<<cuda_tool::best_grid_dim(size, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             int_lc.view(),
             ext_lca.view(),
@@ -1482,6 +1502,8 @@ inline void InfoStacklessBVH::Impl::calcIntNodeOrders(int size, cudaStream_t str
             offsetTable.view(),
             tkMap.view(),
             size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::updateBvhExtNodeLinks(int size, cudaStream_t stream)
@@ -1490,8 +1512,11 @@ inline void InfoStacklessBVH::Impl::updateBvhExtNodeLinks(int size, cudaStream_t
         return;
     auto k = InfoStacklessBVH_updateBvhExtNodeLinks_kernel;
     if(size > 0)
+    {
         k<<<cuda_tool::best_grid_dim(size, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             tkMap.view(), ext_lca.view(), ext_par.view(), size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::reorderNode(int int_size, cudaStream_t stream)
@@ -1499,6 +1524,7 @@ inline void InfoStacklessBVH::Impl::reorderNode(int int_size, cudaStream_t strea
     auto k = InfoStacklessBVH_reorderNode_kernel;
     int  n = int_size + 1;
     if(n > 0)
+    {
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, stream>>>(
             int_size,
             ext_lca.view(),
@@ -1520,6 +1546,8 @@ inline void InfoStacklessBVH::Impl::reorderNode(int int_size, cudaStream_t strea
             int_cid.view(),
             nodes.view(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 inline void InfoStacklessBVH::Impl::propagateInformativeMetadata(int) {}
@@ -1572,6 +1600,7 @@ inline void InfoStacklessBVH::Impl::build(cuda_tool::CBufferView<AABB>   aabbs,
     auto n    = static_cast<int>(num_objs);
     init<<<cuda_tool::best_grid_dim(n + 1, init), cuda_tool::best_block_dim(init), 0, stream>>>(
         n, flags.view(), ext_lca.view(), count.view(), primMap.view());
+    CUDA_TOOL_CHECK(cudaGetLastError());
 
     calcMaxBVFromBox(aabbs, scene_box.view(), stream);
     calcMCsFromBox(aabbs, scene_box.view(), mtcode.view(), stream);
@@ -1640,6 +1669,7 @@ inline bool InfoStacklessBVH::Impl::refit(cuda_tool::CBufferView<AABB>   aabbs,
         refit_right_child.view(),
         refit_arrivals.view(),
         n);
+    CUDA_TOOL_CHECK(cudaGetLastError());
     return true;
 }
 
@@ -1687,8 +1717,10 @@ void InfoStacklessBVH::Impl::stacklessSelf(NodeCull                node_cull,
                                                            buffer,
                                                            node_cull,
                                                            pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else if(grid > 0)
+    {
         InfoStacklessBVH_stacklessSelf_kernel<NodeCull, PairPred>
             <<<grid, K_SELF_THREADS, 0, stream>>>(num_query,
                                                   objs,
@@ -1704,6 +1736,8 @@ void InfoStacklessBVH::Impl::stacklessSelf(NodeCull                node_cull,
                                                   buffer,
                                                   node_cull,
                                                   pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1759,8 +1793,10 @@ void InfoStacklessBVH::Impl::stacklessOther(NodeCull node_cull,
                                                        buffer,
                                                        node_cull,
                                                        pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
     else if(grid > 0)
+    {
         InfoStacklessBVH_stacklessOther_kernel<NodeCull, PairPred>
             <<<grid, K_OTHER_THREADS, 0, stream>>>(num_query,
                                                    query_aabbs,
@@ -1776,6 +1812,8 @@ void InfoStacklessBVH::Impl::stacklessOther(NodeCull node_cull,
                                                    buffer,
                                                    node_cull,
                                                    pair_pred);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1804,8 +1842,11 @@ inline void InfoStacklessBVH::QueryBuffer::build(cuda_tool::CBufferView<AABB> aa
     auto init = InfoStacklessBVH_initializeQueryState_kernel;
     auto n    = static_cast<int>(aabbs.size());
     if(n > 0)
+    {
         init<<<cuda_tool::best_grid_dim(n, init), cuda_tool::best_block_dim(init), 0, stream>>>(
             n, m_queryId.view());
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
     Impl::calcMaxBVFromBox(aabbs, m_querySceneBox, stream);
     Impl::calcMCsFromBox(aabbs, m_querySceneBox, m_queryMtCode.view(), stream);
     cuda_tool::DeviceRadixSort(stream).SortPairs(m_queryMtCode.data(),

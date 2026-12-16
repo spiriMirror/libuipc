@@ -207,6 +207,11 @@ class RecoverableFailingEngine final : public uipc::core::IEngine
 {
   public:
     bool        fail_next_advance = false;
+    bool        fail_next_sync    = false;
+    bool        throw_on_recover  = false;
+    uipc::SizeT sync_count        = 0;
+    uipc::SizeT retrieve_count    = 0;
+    uipc::SizeT dump_count        = 0;
     uipc::SizeT recovered_frame   = 0;
 
   private:
@@ -223,12 +228,27 @@ class RecoverableFailingEngine final : public uipc::core::IEngine
         ++m_frame;
     }
 
-    void do_sync() override {}
-    void do_retrieve() override {}
-    bool do_dump() override { return true; }
+    void do_sync() override
+    {
+        ++sync_count;
+        if(fail_next_sync)
+        {
+            fail_next_sync = false;
+            m_status.push_back(uipc::core::EngineStatus::error("simulated sync failure"));
+        }
+    }
+
+    void do_retrieve() override { ++retrieve_count; }
+    bool do_dump() override
+    {
+        ++dump_count;
+        return true;
+    }
 
     bool do_recover(uipc::SizeT aim_frame) override
     {
+        if(throw_on_recover)
+            throw std::runtime_error("simulated recovery exception");
         if(aim_frame > m_frame)
             return false;
         m_frame         = aim_frame;
@@ -285,6 +305,84 @@ TEST_CASE("world_recover_after_failed_advance", "[core][engine]")
     world.advance();
     REQUIRE(world.is_valid());
     REQUIRE(world.frame() == 2);
+}
+
+TEST_CASE("world rejects incomplete backend state until recovery", "[core][engine]")
+{
+    using namespace uipc;
+    using namespace uipc::core;
+
+    auto backend = uipc::make_shared<RecoverableFailingEngine>();
+    Engine engine{"custom", backend, AssetDir::output_path(UIPC_RELATIVE_SOURCE_FILE)};
+    World world{engine};
+    auto  config                     = Scene::default_config();
+    config["sanity_check"]["enable"] = 0;
+    Scene scene{config};
+    world.init(scene);
+    engine.status().push_back(EngineStatus::warning("benign warning"));
+    world.advance();
+    REQUIRE(world.frame() == 1);
+
+    SECTION("a feature reports an error outside a World operation")
+    {
+        engine.status().push_back(EngineStatus::error("failed to restore live state"));
+
+        SECTION("advance")
+        {
+            world.advance();
+        }
+        SECTION("sync")
+        {
+            world.sync();
+        }
+        SECTION("retrieve")
+        {
+            world.retrieve();
+        }
+        SECTION("dump")
+        {
+            REQUIRE_FALSE(world.dump());
+        }
+        SECTION("recover directly")
+        {
+            REQUIRE_FALSE(world.is_valid());
+            REQUIRE(world.frame() == 0);
+        }
+        SECTION("throwing recovery preserves the original diagnostics")
+        {
+            auto previous             = engine.status().to_json();
+            backend->throw_on_recover = true;
+            REQUIRE_THROWS_WITH(world.recover(1), "simulated recovery exception");
+            backend->throw_on_recover = false;
+            REQUIRE(engine.status().to_json() == previous);
+        }
+        SECTION("failed recovery restores the original diagnostics")
+        {
+            auto previous = engine.status().to_json();
+            REQUIRE_FALSE(world.recover(2));
+            REQUIRE(engine.status().to_json() == previous);
+        }
+        REQUIRE(backend->sync_count == 0);
+    }
+    SECTION("implicit sync fails before retrieve")
+    {
+        backend->fail_next_sync = true;
+        world.retrieve();
+        REQUIRE(backend->sync_count == 1);
+    }
+
+    REQUIRE_FALSE(world.is_valid());
+    REQUIRE(backend->frame() == 1);
+    REQUIRE(backend->retrieve_count == 0);
+    REQUIRE(backend->dump_count == 0);
+    const auto sync_count = backend->sync_count;
+    REQUIRE(world.recover(1));
+    REQUIRE(world.is_valid());
+    REQUIRE_FALSE(engine.status().has_error());
+    REQUIRE(world.frame() == 1);
+    world.retrieve();
+    REQUIRE(backend->sync_count == sync_count + 1);
+    REQUIRE(backend->retrieve_count == 1);
 }
 
 TEST_CASE("resident_thread_ready_state_and_exception_safety", "[core][resident_thread]")

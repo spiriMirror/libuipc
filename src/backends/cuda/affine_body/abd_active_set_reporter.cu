@@ -40,6 +40,7 @@ void ABDActiveSetReporter::Impl::advance_non_penetrate(Float alpha)
         auto k = abd_active_set_reporter_advance_non_penetrate_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             alpha, qs.cview(), non_penetrate_q.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

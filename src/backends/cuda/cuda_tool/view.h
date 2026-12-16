@@ -162,6 +162,7 @@ class BufferView : public CBufferView<T>
             int grid = (n + default_block_dim - 1) / default_block_dim;
             details::buffer_view_fill_kernel<T>
                 <<<grid, default_block_dim, 0, s>>>(*this, value);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     // device-to-device copy (async on `s`); sizes must match.

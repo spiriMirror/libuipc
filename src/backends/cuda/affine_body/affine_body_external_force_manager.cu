@@ -58,6 +58,7 @@ void AffineBodyExternalForceManager::Impl::clear()
         auto k = affine_body_external_force_manager_clear_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             external_forces, n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 
@@ -88,6 +89,7 @@ void AffineBodyExternalForceManager::Impl::step()
         auto k = affine_body_external_force_manager_step_kernel;
         k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
             forces.cview(), force_accs, masses_inv.cview(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

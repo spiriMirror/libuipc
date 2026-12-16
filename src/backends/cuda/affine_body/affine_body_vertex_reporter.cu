@@ -186,6 +186,7 @@ void AffineBodyVertexReporter::Impl::init_attributes(VertexAttributeInfo& info)
             abd().body_id_to_q.cview(),
             info.rest_positions(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     auto async_copy = []<typename T>(span<T> src, cuda_tool::BufferView<T> dst)
@@ -213,6 +214,7 @@ void AffineBodyVertexReporter::Impl::update_attributes(VertexAttributeInfo& info
             abd().vertex_id_to_body_id.cview(),
             abd().body_id_to_q.cview(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     // This update will ruin the friction force computed in previous step, so we need to discard it.
@@ -247,6 +249,7 @@ void AffineBodyVertexReporter::Impl::report_displacements(VertexDisplacementInfo
                 bodies,
                 a.slot,
                 a.clear);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         return;
     }
@@ -259,6 +262,7 @@ void AffineBodyVertexReporter::Impl::report_displacements(VertexDisplacementInfo
             abd().body_id_to_dq.cview(),
             abd().vertex_id_to_J.cview(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

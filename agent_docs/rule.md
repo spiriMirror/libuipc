@@ -87,7 +87,8 @@ record it here in the same commit.**
   Download the actual release wheel from TestPyPI, match it to the batch
   manifest, and run forward samples 46 through 51 and Wrecking Balls with
   their default frame counts. Require successful CUDA convergence throughout.
-  (Set 2026-12-15.)
+  Include analytic backward gradients checked against finite differences
+  on the same installed wheel. (Set 2026-12-15, expanded 2026-12-16.)
 
 ## Geometry
 
@@ -171,6 +172,23 @@ record it here in the same commit.**
     outputs. Identify a concrete correctness or performance consequence from
     code analysis or a reproducer before changing the hot path or treating the
     finding as a merge blocker. (Set 2026-09-11 and refined 2026-11-25.)
+
+## Contact activation distance
+
+- When explaining or changing `contact/d_hat`, check `contact/d_hat_relative`
+  as well. Positive values take precedence and scale the initial scene
+  bounding box diagonal. When switching to an absolute distance, set
+  `d_hat_relative = 0.0` and set `d_hat` in meters before initialization.
+  See the [configuration examples](../docs/specification/scene_config.md#contact-activation-distance).
+  (Set 2026-12-17.)
+
+## Cloth material selection
+
+- For `StrainLimitingBaraffWitkinShell`, explain only the energy coefficient
+  and its purpose. **Tensile stiffness (cubic energy term) = base stretch
+  stiffness × `strain_rate`.** This allows strong resistance to stretch with
+  a lower compression stiffness, helping reduce membrane locking.
+  The default `strain_rate` is 100. (Set 2026-12-17.)
 
 ## Constitution differentiation
 

@@ -101,7 +101,9 @@ void SimplexTrajectoryFilter::do_build()
     m_impl.global_body_manager    = require<GlobalBodyManager>();
     const auto constitution =
         world().scene().config().find<std::string>("contact/constitution")->view()[0];
-    m_impl.toi_safety_margin       = constitution == "al-ipc" ? 0.001 : 0.1;
+    m_impl.toi_safety_margin       = constitution == "al-ipc" ?
+                                         distance::trajectory_ccd::al_ipc_eta :
+                                         distance::trajectory_ccd::ipc_eta;
     auto& global_trajectory_filter = require<GlobalTrajectoryFilter>();
 
     BuildInfo info;
@@ -129,6 +131,7 @@ void SimplexTrajectoryFilter::Impl::label_active_vertices(GlobalTrajectoryFilter
         auto k1 = SimplexTrajectoryFilter_label_active_vertices_k1_kernel;
         k1<<<cuda_tool::best_grid_dim((int)PTs.size(), k1), cuda_tool::best_block_dim(k1), 0, nullptr>>>(
             PTs, info.vert_is_active(), (int)PTs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(EEs.size() > 0)
@@ -136,6 +139,7 @@ void SimplexTrajectoryFilter::Impl::label_active_vertices(GlobalTrajectoryFilter
         auto k2 = SimplexTrajectoryFilter_label_active_vertices_k2_kernel;
         k2<<<cuda_tool::best_grid_dim((int)EEs.size(), k2), cuda_tool::best_block_dim(k2), 0, nullptr>>>(
             EEs, info.vert_is_active(), (int)EEs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(PEs.size() > 0)
@@ -143,6 +147,7 @@ void SimplexTrajectoryFilter::Impl::label_active_vertices(GlobalTrajectoryFilter
         auto k3 = SimplexTrajectoryFilter_label_active_vertices_k3_kernel;
         k3<<<cuda_tool::best_grid_dim((int)PEs.size(), k3), cuda_tool::best_block_dim(k3), 0, nullptr>>>(
             PEs, info.vert_is_active(), (int)PEs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     if(PPs.size() > 0)
@@ -150,6 +155,7 @@ void SimplexTrajectoryFilter::Impl::label_active_vertices(GlobalTrajectoryFilter
         auto k4 = SimplexTrajectoryFilter_label_active_vertices_k4_kernel;
         k4<<<cuda_tool::best_grid_dim((int)PPs.size(), k4), cuda_tool::best_block_dim(k4), 0, nullptr>>>(
             PPs, info.vert_is_active(), (int)PPs.size());
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 }
 

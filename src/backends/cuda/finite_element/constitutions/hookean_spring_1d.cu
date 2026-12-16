@@ -326,6 +326,7 @@ class HookeanSpring1D final : public Codim1DConstitution
                 info.dt(),
                 std::numbers::pi,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -348,6 +349,7 @@ class HookeanSpring1D final : public Codim1DConstitution
                 info.gradient_only(),
                 !engine().is_backward(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
@@ -462,6 +464,7 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
                     edge_indices.cviewer(),
                     constitution().kappas.viewer(),
                     diff_parm_indices.cviewer());
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }
@@ -508,6 +511,7 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
                 rest_manager->rest_parameter_indices(),
                 pGpP.subview(2 * N, 12 * count),
                 info.dt());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         {
@@ -541,6 +545,7 @@ class DiffHookeanSpring1D final : public Codim1DConstitutionDiffParmReporter
                     info.is_fixed().viewer(),
                     info.dt(),
                     std::numbers::pi);
+                CUDA_TOOL_CHECK(cudaGetLastError());
             }
         }
     }

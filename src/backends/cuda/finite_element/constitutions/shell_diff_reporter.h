@@ -301,12 +301,14 @@ class ShellDiffReporter : public Codim2DConstitutionDiffParmReporter
                 model().mus.view(),
                 stretch_b(),
                 strain_rate());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
         if(m_has_rest && m_primitive_count)
         {
             auto kernel = shell_diff::refresh_rest_basis_kernel<Model>;
             kernel<<<cuda_tool::best_grid_dim(m_primitive_count, kernel), cuda_tool::best_block_dim(kernel)>>>(
                 triangles(), m_fem->x_bars(), model().inv_B_matrices.view());
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
     void do_report_extent(GlobalDiffSimManager::DiffParmExtentInfo& info) override
@@ -340,6 +342,7 @@ class ShellDiffReporter : public Codim2DConstitutionDiffParmReporter
             info.dt(),
             m_has_material,
             m_has_rest);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     FiniteElementMethod*              m_fem              = nullptr;

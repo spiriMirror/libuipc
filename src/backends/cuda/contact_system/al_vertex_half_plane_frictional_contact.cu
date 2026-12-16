@@ -152,6 +152,7 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_compute_energy(GlobalContactMa
     auto PH_lambda = active_set->PH_lambda_friction();
 
     if(PH_size > 0)
+    {
         do_compute_energy_kernel<<<cuda_tool::best_grid_dim((int)PH_size, do_compute_energy_kernel), cuda_tool::best_block_dim(do_compute_energy_kernel), 0, nullptr>>>(
             global_contact_manager->contact_tabular().cviewer(),
             global_vertex_manager->contact_element_ids().cviewer(),
@@ -165,6 +166,8 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_compute_energy(GlobalContactMa
             half_plane->normals().viewer(),
             PH_energies.viewer(),
             (int)PH_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALVertexHalfPlaneFrictionalContact::Impl::do_assemble(GlobalContactManager::GradientHessianInfo& info)
@@ -188,6 +191,7 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_assemble(GlobalContactManager:
     auto PH_lambda = active_set->PH_lambda_friction();
 
     if(PH_size > 0)
+    {
         do_assemble_kernel<<<cuda_tool::best_grid_dim((int)PH_size, do_assemble_kernel), cuda_tool::best_block_dim(do_assemble_kernel), 0, nullptr>>>(
             global_contact_manager->contact_tabular().cviewer(),
             global_vertex_manager->contact_element_ids().cviewer(),
@@ -203,6 +207,8 @@ void ALVertexHalfPlaneFrictionalContact::Impl::do_assemble(GlobalContactManager:
             PH_hess.viewer(),
             info.gradient_only(),
             (int)PH_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALVertexHalfPlaneFrictionalContact::do_compute_energy(GlobalContactManager::EnergyInfo& info)

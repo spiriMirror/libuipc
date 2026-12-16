@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include <utils/distance/accd_parameters.h>
 #include <utils/distance/float_lower_bound.h>
 
 // Conservative rejection for the trajectory (swept) broad phase.
@@ -33,15 +34,17 @@
 //
 // The rejected pair must also leave filter_toi unchanged. ACCD (ccd.inl) returns
 // "no hit" right away when its first step bound (1 - eta)(d0 - thickness) /
-// maxDispMag exceeds the initial toc of 1.1, where maxDispMag measures the
-// displacements relative to their mean. Requiring d0 > thickness + kAccd *
-// maxDispMag with kAccd = 1.1 / (1 - 0.1) * 1.005 covers every eta <= 0.1
-// (ipc: 0.1, al-ipc: 0.001), so rejected pairs would have had toi = 1.1 anyway.
+// maxDispMag exceeds the initial TOI, where maxDispMag measures displacements
+// relative to their mean. The larger of the two pipeline margins gives the
+// smallest first step. Use it for both pipelines and retain the rounding pad.
 namespace uipc::backend::cuda::distance
 {
 namespace detail
 {
-    constexpr Float kAccd = 1.1 / (1.0 - 0.1) * 1.005;
+    constexpr Float kAccd =
+        trajectory_ccd::initial_toi / (1.0 - trajectory_ccd::max_eta) * 1.005;
+    static_assert(static_cast<float>(kAccd) * (1.0 - trajectory_ccd::max_eta)
+                  > trajectory_ccd::initial_toi);
 
     // Upper bound of ACCD's maxDispMag: max_i |da_i - mov| + max_j |db_j - mov|
     // with mov the mean displacement, inflated above FP32 rounding.

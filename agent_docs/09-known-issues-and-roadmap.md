@@ -4,8 +4,14 @@ The v1.0.0 Windows CPython 3.12 wheel can fail on sample 46. On an RTX 4090
 the CUDA 12.8 build launched 320 threads for a direct kernel limited to 256.
 Launch error 701 left invalid Hessian indices, later reported as offset -3
 and error 719. The fix sizes the block for the actual kernel and checks
-the launch. A separate invalid OneSweep memset during workspace growth
-is fixed by querying CUB before execution. Keep the original sample inputs.
+the launch. Follow-up changes include the device and shared memory in the
+occupancy cache key and preserve the first exception during failed backward
+replay. A separate invalid OneSweep memset during workspace growth
+is fixed by querying CUB before execution. All raw launches in the CUDA
+backend now check launch status immediately. Preserve the original sample
+inputs in release verification. Engine errors raised outside a World call
+also block further state changes until recovery. This protects the next
+frame if restoring the live state after backward fails.
 
 The December 2026 audit added regression coverage for optimizer closures,
 rest-dependent mass at initialization, external frame-zero writes, BDF2
@@ -37,8 +43,11 @@ Geometry/material follow-up after v0.0.30: face relabeling respects stored
 winding, attribute clear and named copy preserve their row/selection contracts,
 motors compose increments in material space, and shell-to-solid ABD reapplication
 resets the codimension flag. Young/Poisson conversion now checks the dimensional
-stability interval. Case 86 retains a sheet-level recovery comparison and has
-an independent isolated-hinge unloading oracle for the calibrated bending law.
+stability interval. Commit `0547310e` resolved the case 86 failure on 2026-11-28.
+The sheet test bounds the elastic tail below 0.01 rad and requires the
+minimum plastic residual to exceed the maximum elastic residual. An isolated
+hinge independently checks the predicted unloaded angle on either side of
+yield. The v1.0.1 CUDA rerun passed 97/97 cases and 18,697 assertions.
 
 Build/publication follow-up after v0.0.30: the staging alias and manual
 publication findings A03 and A05 are resolved in source. Header-only changes
@@ -75,10 +84,8 @@ kernels retain the lower-bound check. Follow-up coverage directly exercises
 54 scalar inputs on host/device (757 assertions) and checks the two-plate
 scene's frame completion, convergence and finite state. The scene plus the
 existing contact finite-difference suite passed 43 tests; the CUDA backend
-passed 28 cases / 1562 assertions. The full simulation aggregate remains
-94/95 with only the existing case 86 plastic-bending residual failure;
-its approximately 0.03314-rad result fails two 0.05-rad-based assertions.
-This separate test/model issue was not changed by the contact fix.
+passed 28 cases / 1562 assertions. At that revision the full simulation
+aggregate passed 94/95. The later case 86 fix is described above.
 
 MAS apply optimization (2026-10-28): each local-solve row has one writer, so
 the kernel now assigns its reduced `float3` directly and skips the redundant
@@ -94,13 +101,10 @@ changing-input and convergence-transition probes with memcheck/racecheck/
 initcheck, plus 60-frame before/after MAS runs in each graph mode 0/1/2.
 These remain single-environment checks; production code is unchanged.
 
-**Existing aggregate failure found during this validation:**
-`86_discrete_shell_bending_stress_plastic_residual` produces approximately
-0.03314 rad, failing its two 0.05-rad-based residual assertions. Both the
-before and after backends give 94/95 passing simulation cases and
-14211/14213 passing assertions; the test uses the diagonal preconditioner.
-Investigate the test's loading/calibration and constitutive response separately.
-No threshold relaxation or material change was included in the MAS optimization.
+**Historical result for the October MAS comparison.** Both backends
+passed 94/95 simulation cases and 14211/14213 assertions. Case 86 used the
+diagonal preconditioner. Its residual of about 0.03314 rad failed the old
+0.05 rad checks, since replaced in `0547310e`.
 
 Directional Baraff-Witkin stretch added (2026-10-20): the new three-modulus
 overload independently controls Ka/Kb while retaining old APIs, defaults and
@@ -374,8 +378,9 @@ is structural host/device overhead (nsys evidence, case2 stacking phase):
    clearly exceeds `d_hat + thickness`; see doc 05. The PT and EE trajectory
    predicates first reject pairs that stay apart for the whole step and that
    ACCD would not hit (`utils/distance/swept_lower_bound.h`); the ACCD guard
-   constant `kAccd` assumes `large_enough_toi == 1.1` and `eta <= 0.1`, which
-   no compile-time check ties together yet. The EE and PT queries start only
+   constant `kAccd` now derives from the same initial TOI and safety margins
+   used for simplex filtering. Static assertions enforce the bound and the
+   candidate reuse condition. The EE and PT queries start only
    from a vertex cover of the contact tabular (doc 05); the cover is recomputed
    when the tabular buffer pointer, its size or a primitive count changes, not
    when its contents are edited in place, which the backend does not do (the
@@ -580,13 +585,11 @@ assertions).
   workaround for 0.0.27: install CUDA 12.8 side-by-side and expose its `bin`
   directory, or build from current source. The source tree now replaces the
   remaining cuBLAS dot/norm calls with persistent raw-CUDA/CUB reductions and
-  audits every wheel for dynamic Toolkit dependencies. Future wheels require a
-  compatible NVIDIA driver rather than a local Toolkit: the base CUDA 12.x
-  floor applies to packaged SASS, while PTX-only GPUs require the recorded CUDA
-  12.8 JIT-driver floor. Remaining before
-  calling the release-level issue closed: publish those wheels and add a
-  GPU-capable CI job that constructs the CUDA engine; hosted binary inspection
-  plus the no-GPU smoke test cannot prove actual driver/GPU execution.
+  audits every wheel for dynamic Toolkit dependencies. Published v1.0.1
+  wheels use the packaged runtime. The Windows CPython 3.12 wheel passed
+  real GPU verification on TestPyPI and PyPI. Subsequent releases also
+  require the ten backward FD cases. Hardware coverage remains limited to
+  the tested platform. A Linux GPU runner is still useful.
 - **CUDA-graph capture crash in the C++ suite binary (worked around)**: with
   Timer objects created inside the captured call chain, the single-process
   suite deterministically fail-fasted (0xC0000409) at the second engine's
@@ -621,8 +624,9 @@ assertions).
   port to cuda_tool raw kernels, write `ecm_tet_geo_id`, fill all reported
   doublet slots, move the forward hook into the Newton loop, populate the
   frame-0 positions, add pybind + tests.
-- **libuipc-samples PR #5** (hugooole, keyboard→imgui in case 4): reviewed,
-  safe to merge; would only want `keyboard` dropped from requirements.txt.
+- **libuipc-samples PR #5** (case 4 keyboard input through ImGui) was
+  merged. The backward FEM examples also load on Python 3.12 after qualifying
+  the built-in slice type in `fem_data.Body`.
 
 ## Security advisories
 

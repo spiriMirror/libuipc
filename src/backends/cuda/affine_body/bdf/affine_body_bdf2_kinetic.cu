@@ -119,6 +119,7 @@ class AffineBodyBDF2Kinetic final : public AffineBodyKinetic
                 info.energies(),
                 inv_beta,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -138,6 +139,7 @@ class AffineBodyBDF2Kinetic final : public AffineBodyKinetic
                 info.gradient_only(),
                 inv_beta,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };

@@ -187,6 +187,7 @@ void ALSimplexNormalContact::Impl::do_compute_energy(GlobalContactManager::Energ
     auto EE_d_grad = active_set->EE_d_grad();
 
     if(PT_size > 0)
+    {
         do_compute_energy_k1_kernel<<<cuda_tool::best_grid_dim((int)PT_size, do_compute_energy_k1_kernel), cuda_tool::best_block_dim(do_compute_energy_k1_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -197,8 +198,11 @@ void ALSimplexNormalContact::Impl::do_compute_energy(GlobalContactManager::Energ
             x.cviewer(),
             PT_energies.viewer(),
             (int)PT_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     if(EE_size > 0)
+    {
         do_compute_energy_k2_kernel<<<cuda_tool::best_grid_dim((int)EE_size, do_compute_energy_k2_kernel), cuda_tool::best_block_dim(do_compute_energy_k2_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -209,6 +213,8 @@ void ALSimplexNormalContact::Impl::do_compute_energy(GlobalContactManager::Energ
             x.cviewer(),
             EE_energies.viewer(),
             (int)EE_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHessianInfo& info)
@@ -239,6 +245,7 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
     auto EE_d_grad = active_set->EE_d_grad();
 
     if(PT_size > 0)
+    {
         do_assemble_k1_kernel<<<cuda_tool::best_grid_dim((int)PT_size, do_assemble_k1_kernel), cuda_tool::best_block_dim(do_assemble_k1_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -251,8 +258,11 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
             PT_hess.viewer(),
             info.gradient_only(),
             (int)PT_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 
     if(EE_size > 0)
+    {
         do_assemble_k2_kernel<<<cuda_tool::best_grid_dim((int)EE_size, do_assemble_k2_kernel), cuda_tool::best_block_dim(do_assemble_k2_kernel), 0, nullptr>>>(
             active_set->mu_vertices().cviewer(),
             active_set->decay_factor(),
@@ -265,6 +275,8 @@ void ALSimplexNormalContact::Impl::do_assemble(GlobalContactManager::GradientHes
             EE_hess.viewer(),
             info.gradient_only(),
             (int)EE_size);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
 }
 
 void ALSimplexNormalContact::do_compute_energy(GlobalContactManager::EnergyInfo& info)

@@ -948,6 +948,7 @@ Edge             = ({}, {}))",
         auto k = affine_body_revolute_joint_compute_current_angles_kernel;
         int  n = (int)body_ids.size();
         if(n > 0)
+        {
             k<<<cuda_tool::best_grid_dim(n, k), cuda_tool::best_block_dim(k), 0, nullptr>>>(
                 body_ids.cview(),
                 l_basis.cview(),
@@ -957,6 +958,8 @@ Edge             = ({}, {}))",
                 init_angles.cview(),
                 std::numbers::pi,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_report_energy_extent(EnergyExtentInfo& info) override
@@ -971,6 +974,7 @@ Edge             = ({}, {}))",
         auto k       = affine_body_revolute_joint_compute_energy_kernel;
         int  n       = (int)body_ids.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 body_ids.cview(),
                 rest_positions.cview(),
@@ -979,6 +983,8 @@ Edge             = ({}, {}))",
                 info.qs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_report_gradient_hessian_extent(GradientHessianExtentInfo& info) override
@@ -1004,6 +1010,7 @@ Edge             = ({}, {}))",
                 info.qs(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1025,6 +1032,7 @@ Edge             = ({}, {}))",
                 cached_Ks.view(),
                 cached_hessians.view(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -1404,6 +1412,7 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
         auto k = affine_body_driving_revolute_joint_compute_energy_kernel;
         int  n = (int)is_constrained.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 revolute_joint->body_ids.cview(),
                 revolute_joint->l_basis.cview(),
@@ -1418,6 +1427,8 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     };
 
 
@@ -1441,6 +1452,7 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1466,6 +1478,7 @@ class AffineBodyDrivingRevoluteJoint : public InterAffineBodyConstraint
                 info.body_masses(),
                 info.hessians(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     };
 
@@ -1642,6 +1655,7 @@ class AffineBodyRevoluteJointExternalForce final : public AffineBodyExternalForc
             constraint->is_constrained.cview(),
             abd->qs(),
             n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 };
 REGISTER_SIM_SYSTEM(AffineBodyRevoluteJointExternalForce);
@@ -1755,6 +1769,7 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
         auto k        = affine_body_revolute_joint_limit_compute_energy_kernel;
         int  n        = (int)lowers.size();
         if(n > 0)
+        {
             k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
                 revolute_joint->body_ids.cview(),
                 revolute_joint->l_basis.cview(),
@@ -1768,6 +1783,8 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
                 info.q_prevs(),
                 info.energies(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
     }
 
     void do_report_gradient_hessian_extent(GradientHessianExtentInfo& info) override
@@ -1798,6 +1815,7 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
                 info.q_prevs(),
                 info.gradients(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
 
         if(info.gradient_only())
@@ -1822,6 +1840,7 @@ class AffineBodyRevoluteJointLimit final : public InterAffineBodyConstitution
                 info.q_prevs(),
                 info.hessians(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 

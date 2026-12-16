@@ -156,6 +156,7 @@ void GlobalSimplicialSurfaceManager::Impl::_collect_codim_vertices()
     {
         k<<<best_grid_dim(n, k), best_block_dim(k), 0, nullptr>>>(
             dim.cviewer(), surf_vertices.cview(), codim_vertex_flags.view(), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
     }
 
     DeviceSelect().Flagged(surf_vertices.data(),

@@ -131,6 +131,7 @@ class ABDBDF2Integrator final : public ABDTimeIntegrator
                 info.dt(),
                 bootstrap,
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 
@@ -148,6 +149,7 @@ class ABDBDF2Integrator final : public ABDTimeIntegrator
                 state->q_v_n_1s(),
                 info.dt(),
                 n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
         }
     }
 };
