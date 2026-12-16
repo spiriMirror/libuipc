@@ -49,7 +49,7 @@ StrainLimitingBaraffWitkinShell().apply_to(
     shear_moduli=shear,
     mass_density=200.0,
     thickness=0.001,
-    strain_rate=100.0,
+    strain_rate=0.0,  # The stretch modulus already gives the target response.
 )
 
 # Apply membrane first: the formula overload reads its vertex thickness.

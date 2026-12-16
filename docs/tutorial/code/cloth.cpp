@@ -37,7 +37,9 @@ int main()
     auto stretch = ElasticModuli2D::youngs_poisson(50.0_kPa, 0.40);
     auto shear   = ElasticModuli2D::youngs_poisson(0.5_kPa, 0.40);
     StrainLimitingBaraffWitkinShell membrane;
-    membrane.apply_to(cloth, stretch, shear, 200.0, 0.001, 100.0);
+    // The stretch modulus already gives the target response.
+    constexpr Float strain_rate = 0.0;
+    membrane.apply_to(cloth, stretch, shear, 200.0, 0.001, strain_rate);
 
     DiscreteShellBending bending;
     bending.apply_to(cloth, 50.0_kPa, 0.40);

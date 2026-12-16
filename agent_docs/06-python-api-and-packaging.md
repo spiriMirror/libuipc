@@ -65,6 +65,10 @@ the same row and column conventions as the single-body conversions.
 
 ## Directional cloth parameters
 
+Set `strain_rate=0.0` explicitly for an already calibrated stretch response.
+All three `apply_to` docstrings explain the default stiffening. Preserve this
+guidance in the generated stubs. See [cloth calibration](../docs/tutorial/cloth.md#choosing-stretch-stiffness).
+
 `StrainLimitingBaraffWitkinShell.apply_to` retains both old signatures and
 keywords. Its additional overload requires keyword-only `stretch_a_moduli`,
 `stretch_b_moduli` and `shear_moduli`; trailing density/thickness/strain-rate

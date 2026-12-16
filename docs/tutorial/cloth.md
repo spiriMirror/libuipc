@@ -11,7 +11,7 @@ folding. Applying bending alone does not create a complete cloth model.
 | --- | --- | --- |
 | Triangle topology | `trimesh(vertices, triangles)` | Rest surface and vertex state. |
 | Collision surface | `label_surface(mesh)` | Marks the explicit surface used by contact. |
-| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and strain-rate control. |
+| Membrane | `StrainLimitingBaraffWitkinShell.apply_to(...)` | Stretch, shear, density, thickness, and optional stiffening in tension. |
 | Bending, optional | `DiscreteShellBending.apply_to(mesh, E, nu)` | Interior-edge bending stiffness computed from membrane thickness. |
 | Pins | `mesh.vertices()/is_fixed` | Per-vertex fixed state. |
 | Contact material | `ContactElement.apply_to(mesh)` | Friction/resistance pair identity. |
@@ -34,6 +34,48 @@ The raw overload `apply_to(mesh, bending_stiffness)` retains its legacy numeric
 default, but the supplied value is $\kappa$ directly in the Discrete Shells
 edge energy; it is neither per-area nor derived from thickness.
 
+## Choosing stretch stiffness
+
+!!! warning "Avoid counting stretch stiffness twice"
+    If the stretch moduli already give the desired tensile response, pass
+    **`strain_rate=0.0`** explicitly. This keeps the base stretch resistance.
+    Omitting the argument selects **`100`**. At 1% extension that gives
+    **2.5 times the axial force and 4 times the tangent stiffness** of the
+    same material with `strain_rate=0.0`.
+
+Choose the coefficient according to what the material data represents.
+
+| What you have | How to set the material |
+| --- | --- |
+| A linear stretch model or an effective modulus already fitted at the working strain | Use the fitted stretch moduli and set `strain_rate=0.0`. |
+| A small-strain modulus and a measured increase in stiffness under tension | Use the small-strain modulus as the base and fit a positive `strain_rate` to the increase. |
+| An existing simulation to reproduce | Preserve its moduli, thickness and `strain_rate` together. |
+
+The coefficient is dimensionless. The extra resistance grows with the
+amount of extension, regardless of loading speed. Compression, shear and
+bending receive no extra penalty. Both stretch directions share the coefficient.
+
+??? info "Fitting the coefficient to a measured curve"
+    For one stretch direction the energy per unit rest area is
+
+    $$
+    W = K\left(\varepsilon^2 + s\max(\varepsilon,0)^3\right),
+    \qquad K = \frac{E(2r)}{1-\nu^2}.
+    $$
+
+    Here $\varepsilon$ is the fractional length change, $s$ is `strain_rate`,
+    $E$ and $\nu$ are the stretch inputs, and $r$ is the one-sided thickness.
+    The initial axial tangent stiffness is $2K$. For $\varepsilon>0$,
+    the tangent stiffness relative to its initial value is $R=1+3s\varepsilon$.
+    The force relative to the linear model at that same extension is
+    $Q=1+1.5s\varepsilon$.
+
+    Use $s=(R-1)/(3\varepsilon)$ for a measured tangent stiffness ratio,
+    or $s=(Q-1)/(1.5\varepsilon)$ for a force ratio. For example, a tangent
+    stiffness four times its initial value at 1% strain gives
+    $s=(4-1)/(3\cdot0.01)=100$. A single modulus alone does not specify
+    the amount of stiffening.
+
 ## Complete pinned-cloth scene
 
 This minimal mesh has two triangles, one shared bending edge, two pinned top
@@ -52,18 +94,19 @@ visual demo; production cloth needs enough resolution for the desired folds.
     --8<-- "docs/tutorial/code/cloth.py"
     ```
 
-The two-modulus overload deliberately separates stretch and shear. Here the
-stretch material uses `E = 50 kPa`, while the shear material uses `E = 0.5
-kPa`; their Poisson ratios are both `0.40`. This is useful when a woven sheet
-should resist extension much more strongly than in-plane shear.
+This example uses a linear stretch response with `strain_rate=0.0`. The
+two-modulus overload separates stretch (`E = 50 kPa`) from shear
+(`E = 0.5 kPa`). Both Poisson inputs are `0.40`. In C++, pass density
+and thickness before the final `strain_rate` argument.
 
 ## Independent directional stretch
 
 Use the three-modulus overload to control stretch along the two existing
 rest-frame axes independently. All three moduli are required; the Python
 overload uses keywords to preserve the meaning of old positional calls.
-This standalone material-assignment example creates an XY triangle, where
-`a` is X and `b` is Y:
+This example creates an XY triangle where `a` is X and `b` is Y. Here the
+two stretch moduli describe the small-strain response. We explicitly choose
+`strain_rate=100` to make each axis four times as stiff at 1% extension.
 
 === "C++"
 
@@ -83,7 +126,7 @@ This standalone material-assignment example creates an XY triangle, where
             ElasticModuli2D::youngs_poisson(2e5, 0.30),
             ElasticModuli2D::youngs_poisson(2e3, 0.25),
             ElasticModuli2D::youngs_poisson(10, 0.25),
-            200, 0.001, 100);
+            200, 0.001, 100);  // Intentional stiffening on both axes.
     }
     ```
 
@@ -103,7 +146,8 @@ This standalone material-assignment example creates an XY triangle, where
         stretch_a_moduli=ElasticModuli2D.youngs_poisson(2e5, 0.30),
         stretch_b_moduli=ElasticModuli2D.youngs_poisson(2e3, 0.25),
         shear_moduli=ElasticModuli2D.youngs_poisson(10, 0.25),
-        mass_density=200, thickness=0.001, strain_rate=100,
+        mass_density=200, thickness=0.001,
+        strain_rate=100,  # Intentional stiffening on both axes.
     )
     ```
 
