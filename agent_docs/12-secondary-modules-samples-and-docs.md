@@ -112,6 +112,12 @@ examples live under `examples/backward/` and have separate mesh assets.
 The benchmark registry uses the full forward paths. Previous forward IDs
 84–95 map to 42–53, and the distance diagnosis example is 41.
 
+Backward examples 8–19 share `fem_data.Body`. Keep the `slice` field typed
+with `builtins.slice` so the default value cannot shadow the type during
+import or introspection. Run `python -m pytest -q examples/backward/tests`
+from the samples repository to check imports, input handling and optimizer
+cleanup on both retry and exception paths.
+
 Representative forward examples:
 
 | Need to understand | Start with |

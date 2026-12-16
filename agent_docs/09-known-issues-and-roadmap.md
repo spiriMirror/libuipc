@@ -621,8 +621,9 @@ assertions).
   port to cuda_tool raw kernels, write `ecm_tet_geo_id`, fill all reported
   doublet slots, move the forward hook into the Newton loop, populate the
   frame-0 positions, add pybind + tests.
-- **libuipc-samples PR #5** (hugooole, keyboard→imgui in case 4): reviewed,
-  safe to merge; would only want `keyboard` dropped from requirements.txt.
+- **libuipc-samples PR #5** (case 4 keyboard input through ImGui) was
+  merged. The backward FEM examples also load on Python 3.12 after qualifying
+  the built-in slice type in `fem_data.Body`.
 
 ## Security advisories
 

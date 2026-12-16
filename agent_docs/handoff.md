@@ -1,5 +1,9 @@
 # Handoff — Current State of the Repo
 
+> **Differentiable samples (2026-12-16).** The samples pin includes the
+> `Body.slice` annotation fix and tests for `DiffSimLR.close()` on every
+> retry and on exceptions. All 120 backward sample tests passed on CPython 3.12.
+
 > **Python releases (2026-12-15).** Push the tag first. Follow the
 > [release GPU check](python-wheel-release.md#verify-the-testpypi-wheel-on-a-gpu)
 > and attach `release-gpu.json` to the draft before publishing it.
