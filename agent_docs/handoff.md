@@ -1,5 +1,9 @@
 # Handoff — Current State of the Repo
 
+> **Version (2026-12-16).** The source version is 1.0.2 in CMake, xmake
+> and both Python packages. The most recent published wheel is 1.0.1.
+> Local builds and reruns of that wheel do not verify a new release batch.
+
 > **CUDA launches (2026-12-16).** Check the launch before any branch marks
 > the result available. Run `python -m unittest scripts.tests.test_cuda_launches`
 > and verify the release binaries on the GPU. A launch check cannot detect
