@@ -31,29 +31,48 @@
 
 namespace uipc::backend::cuda_tool
 {
-// Best occupancy block size for a kernel (cached per kernel symbol), matching
-// what the old ParallelFor's automatic selection would pick. Named-kernel
-// launch sites use this to keep the same FP behavior as the lambda
-// ParallelFor they replaced.
-//
-// The cache is keyed by kernel address: distinct kernels may share the same
-// function-pointer type (same signature), so keying by the template
-// parameter would let one kernel's block size leak into another's.
+namespace details
+{
+    struct BlockSizeKey
+    {
+        const void* kernel;
+        size_t      shared_mem_size;
+        int         device;
+        bool        operator==(const BlockSizeKey&) const noexcept = default;
+    };
+
+    struct BlockSizeKeyHash
+    {
+        size_t operator()(const BlockSizeKey& key) const noexcept
+        {
+            return std::hash<const void*>{}(key.kernel)
+                   ^ (std::hash<size_t>{}(key.shared_mem_size) << 1)
+                   ^ (std::hash<int>{}(key.device) << 2);
+        }
+    };
+}  // namespace details
+
+// The same host thread can switch devices between launches. Occupancy also
+// depends on the actual kernel symbol and dynamic shared memory per block.
 template <typename Kernel>
 #if defined(__ELF__)
 [[gnu::visibility("hidden")]]
 #endif
 int best_block_dim(Kernel kernel, size_t shared_mem_size = 0)
 {
-    static thread_local std::unordered_map<const void*, int> cached_block_sizes;
-    const void* key = (const void*)kernel;
-    auto        it  = cached_block_sizes.find(key);
+    static thread_local std::unordered_map<details::BlockSizeKey, int, details::BlockSizeKeyHash> cached_block_sizes;
+    int device = 0;
+    CUDA_TOOL_CHECK(cudaGetDevice(&device));
+    const details::BlockSizeKey key{reinterpret_cast<const void*>(kernel), shared_mem_size, device};
+    auto it = cached_block_sizes.find(key);
     if(it == cached_block_sizes.end())
     {
         int min_grid_size = -1;
         int block_size    = -1;
         CUDA_TOOL_CHECK(cudaOccupancyMaxPotentialBlockSize(
             &min_grid_size, &block_size, kernel, shared_mem_size));
+        if(block_size <= 0)
+            throw std::runtime_error{"CUDA occupancy returned no valid block size"};
         it = cached_block_sizes.emplace(key, block_size).first;
     }
     return it->second;

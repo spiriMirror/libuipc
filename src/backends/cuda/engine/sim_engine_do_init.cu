@@ -157,7 +157,8 @@ void SimEngine::init_scene()
 
 void SimEngine::do_init(InitInfo& info)
 {
-    activate_device();
+    if(!try_activate_device())
+        return;
     try
     {
         auto scene = world().scene();

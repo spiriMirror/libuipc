@@ -1137,7 +1137,16 @@ InfoStacklessBVHSimplexTrajectoryFilter_detect_k1_kernel
 FEMLineSearchReporter_step_forward_kernel
 ```
 
-- Launch block size is auto-selected by occupancy via `cuda_tool::best_block_dim(kernel)` (using the existing occupancy-based launch policy; atomic arrival order can still vary); the grid is computed by `cuda_tool::best_grid_dim(n, kernel)`. **The block-size cache is keyed by kernel function address** (`unordered_map<const void*, int>`); it must not be a `static` cache keyed by function-pointer type — different kernels with the same signature would share a cache entry, and cross-kernel block-size interference perturbs the atomic reduction order, which once caused a case 36 frame 17 line-search failure in the full test suite (not reproducible when run in isolation).
+- `best_block_dim(kernel, shared_mem_size)` caches the occupancy result by
+  current device, actual kernel address and dynamic shared memory per block.
+  Use the same arguments for `best_grid_dim(n, kernel, shared_mem_size)`.
+  Kernels sharing a signature can have different legal sizes. A previous
+  cache collision changed reduction order and failed case 36 in the aggregate.
+- World operations report device selection failures through engine status.
+  Direct feature calls propagate errors. During shutdown, record CUDA errors
+  and avoid trimming a different device's workspace. Backward replay finishes
+  explicitly on success. A failed restoration invalidates the trajectory and
+  reports an engine error while preserving an exception already in flight.
 - Exception: the CCD and active-set filter kernels (`InfoStacklessBVHSimplexTrajectoryFilter` `filter_active_k1`, `k2` and `k34` (PT and EE in one launch) and `filter_toi_k1-k4`, `GlobalContactManager`'s `compute_feasible_step_{PT,EE,PE,PP}`) launch one-warp blocks (`cuda_tool::spread_block_dim` = 32, `spread_grid_dim(n)`). Each thread runs a long FP64 computation (distance, CCD) on lists of a few hundred to a few thousand pairs, and GB20x issues FP64 at 1/64 of the FP32 rate per SM, so the occupancy block size (384-768 threads) left them on a handful of SMs. The per-thread code is unchanged and the outputs are bitwise identical (`ccd_launch_shape` test); the TOI minimum is exact (`toi_min.h`).
 - Exception: the ABD kinetic, joint and constraint producers of the assembly (BDF1 kinetic gradient/Hessian, the fixed joint, the revolute, prismatic and driving joints' k1/k2, the joint limits' k1, external articulation k1) and the ABD energy kernels of the line search's fixed part (BDF1 kinetic, ortho potential, the fixed, revolute and prismatic joints with their limits and driving joints, external articulation) also launch one-warp blocks; the spherical joint, ARAP, BDF2 kinetic and the soft transform constraint keep the occupancy block. They work on a few to a few dozen joints or bodies, so the occupancy block was a single block of 384-1024 threads with 52-128 registers per thread, which needs most of one SM's register file (the BDF1 kinetic gradient/Hessian: 896 threads x 68 registers, a whole SM) however few threads work. On the greatest-priority side streams such a block waits until an SM is free of the contact assembly's warps, and the block scheduler dispatches no later grid of the same priority meanwhile, so every producer behind it waits too. Each thread computes from its own index and writes its own slots; device code and outputs are unchanged (`abd_launch_shape` test).
 - Device fills and copies use the `cuda_tool` buffer/stream APIs; fill

@@ -5,13 +5,14 @@ namespace uipc::backend::cuda
 {
 void SimEngine::do_sync()
 {
-    activate_device();
+    if(!try_activate_device())
+        return;
     try
     {
         // Sync the device
         cuda_tool::wait_device();
     }
-    catch(const SimEngineException& e)
+    catch(const std::exception& e)
     {
         logger::error("SimEngine Sync Error: {}", e.what());
         status().push_back(core::EngineStatus::error(e.what()));

@@ -339,6 +339,7 @@ void AdjointMethod::compute_dLdP(cuda_tool::BufferView<Float>  out_dLdP,
 
         spdlog::info(R"(<<< End Backward: {})", i);
     }
+    replay_scope.finish();
 }
 
 void AdjointMethod::solve_frame(cuda_tool::DenseVectorView<Float>  lambda,

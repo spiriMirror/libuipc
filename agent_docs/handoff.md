@@ -1,5 +1,11 @@
 # Handoff — Current State of the Repo
 
+> **CUDA device handling (2026-12-16).** The occupancy cache includes
+> the current device and dynamic shared memory. Run `[launch_cache]` with
+> the backend tests. Recheck device switches on a multi-GPU machine.
+> Device selection failures stop normal work. Teardown reports CUDA errors
+> without throwing a second exception from a failed synchronization.
+
 > **Simplex CCD (2026-12-16).** Keep the initial TOI and both pipeline
 > margins in `accd_parameters.h`. Check changes with the swept lower-bound
 > and candidate-reuse tests. The active-pair step cap has independent inputs.

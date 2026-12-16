@@ -4,7 +4,8 @@ namespace uipc::backend::cuda
 {
 void SimEngine::do_retrieve()
 {
-    activate_device();
+    if(!try_activate_device())
+        return;
     try
     {
         event_write_scene();
