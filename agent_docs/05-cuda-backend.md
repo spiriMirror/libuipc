@@ -1144,6 +1144,8 @@ FEMLineSearchReporter_step_forward_kernel
   Capture recovery and teardown have separate cleanup paths. The repository
   contract in `scripts/tests/test_cuda_launches.py` checks the statement
   following each launch and compares simple inline occupancy queries.
+  Brace conditional and loop bodies so the check runs once per launch.
+  The `[graph]` tests cover immediate checks on an invalidated capture.
   It cannot infer function aliases or prove resource limits across builds.
 - `best_block_dim(kernel, shared_mem_size)` caches the occupancy result by
   current device, actual kernel address and dynamic shared memory per block.

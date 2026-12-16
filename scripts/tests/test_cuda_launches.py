@@ -11,7 +11,12 @@ NON_CODE = re.compile(
     r'//[^\n]*|/\*.*?\*/|R"(?P<delim>\w*)\(.*?\)(?P=delim)"|"(?:\\.|[^"\\])*"',
     re.DOTALL,
 )
-KERNEL = re.compile(r"(\w+)\s*$")
+KERNEL = re.compile(r"((?:\w+::)*\w+)(?:\s*<[^;{}]*>)?\s*$")
+# The first grid argument can itself be a call, e.g. best_grid_dim(x.size(), k).
+QUERY = re.compile(
+    r"\bbest_(?:block_dim\s*\(\s*|grid_dim\s*\((?:[^,()]|\([^()]*\))+,\s*)"
+    r"((?:\w+::)*\w+)\s*[,)]"
+)
 ARGS = re.compile(r"\s*\(")
 END = re.compile(r"\s*;")
 CHECK = re.compile(r"\s*CUDA_TOOL_CHECK\s*\(\s*cudaGetLastError\s*\(\s*\)\s*\)\s*;")
@@ -32,10 +37,13 @@ def launch_errors(text):
         # still require runtime coverage on the released binary.
         kernel = KERNEL.search(code, max(0, launch.start() - 256), launch.start())
         config = code[launch.end():config_end]
-        block = re.search(r"\bbest_block_dim\s*\(\s*(\w+)\s*[,)]", config)
-        grid = re.search(r"\bbest_grid_dim\s*\([^,()]+,\s*(\w+)\s*[,)]", config)
-        if kernel and any(query and query[1] != kernel[1] for query in (grid, block)):
-            yield line, "occupancy query names a different kernel"
+        if kernel:
+            prefix = code[:kernel.start()].rstrip()
+            if prefix.endswith(")") or re.search(r"\b(?:else|do)$", prefix):
+                yield line, "enclose the launch and its error check in the same control-flow block"
+            if any(query[1].split("::")[-1] != kernel[1].split("::")[-1]
+                   for query in QUERY.finditer(config)):
+                yield line, "occupancy query names a different kernel"
 
         # A launch can contain nested calls in its arguments.
         depth = 1
@@ -67,5 +75,14 @@ class CudaLaunchTests(unittest.TestCase):
         for gap in ("// " + check, "(void)cudaGetLastError(); " + check, "consume(); " + check):
             with self.subTest(gap=gap):
                 self.assertEqual(len(list(launch_errors(call + gap))), 1)
-        for wrong in (call.replace("dim(k)", "dim(d)"), call.replace("grid,", "best_grid_dim(n,d),")):
+        for wrong in (call.replace("dim(k)", "dim(d)"),
+                      call.replace("grid,", "best_grid_dim(n,d),"),
+                      call.replace("grid,", "best_grid_dim(x.size(), other),")):
             self.assertEqual(len(list(launch_errors(wrong + check))), 1)
+
+    def test_launch_and_check_share_control_flow(self):
+        launch = "ns::k<T><<<1, 1>>>(); CUDA_TOOL_CHECK(cudaGetLastError());"
+        for control in ("if (n)", "else", "for (int i = 0; i < n; ++i)", "while (ready())", "do"):
+            with self.subTest(control=control):
+                self.assertEqual(len(list(launch_errors(f"{control} {launch}"))), 1)
+                self.assertEqual(list(launch_errors(f"{control} {{ {launch} }}")), [])
