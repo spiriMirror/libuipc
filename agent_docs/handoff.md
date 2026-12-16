@@ -168,10 +168,8 @@
 > assertions passed; the two-plate regression plus contact finite differences
 > passed 43 Python tests. CPU common/core/geometry passed, CUDA backend passed
 > 28 cases / 1562 assertions, sanity passed 3 / 100 and regression passed 1 / 4.
-> The full single-process simulation aggregate remains 94/95 cases and
-> 14211/14213 assertions: only the previously recorded case 86 plastic-bending
-> residual assertions fail (about 0.03314 rad versus 0.05). No existing threshold
-> was weakened. New Python validation used the freshly built package; this is
+> The simulation aggregate at that revision passed 94/95 cases and
+> 14211/14213 assertions. Commit `0547310e` later resolved case 86. New Python validation used the freshly built package; this is
 > local CUDA validation, not a claim that the GPU-excluding wheel CI ran it.
 > Logs are under `output/review-504-505/`; build backend SHA-256:
 > `04457a33012326d15adb0cc56620843654b13389a2813085510818a3cbb20080`.
@@ -200,7 +198,7 @@
 > Both frozen backends completed/converged for 60 MAS-bunny frames in each
 > graph mode 0/1/2 (360 total), with actual capture confirmed for modes 1/2.
 > Production code/binaries are unchanged; this is additional single-environment
-> evidence, not a universal guarantee. The existing case 86 failure remains.
+> evidence, not a universal guarantee. Case 86 was resolved later in `0547310e`.
 > See [the follow-up record](performance/2026-10-28-mas-local-solve.md#correctness-follow-up-2026-10-29).
 
 > **MAS local-solve optimization (2026-10-28)**: each cluster row already has a
@@ -224,13 +222,9 @@
 > complete overwrite and converged-skip probes; memcheck zero errors and
 > racecheck zero hazards. CPU common/core/geometry passed, CUDA backend passed
 > 27 cases / 805 assertions, sanity checking 3 / 100, regression 1 / 4, and
-> 67 repository script tests passed. **The full simulation aggregate is not
-> fully green:** both before and after backends pass 94/95 cases and
-> 14211/14213 assertions. Case 86 stress-plastic bending fails two residual-angle
-> thresholds (about 0.03314 rad versus 0.05); it uses diagonal preconditioning
-> and also fails in isolation with the frozen before backend. No test threshold
-> or constitutive change was folded into this performance task; doc 09 tracks
-> the existing failure for separate investigation.
+> 67 repository script tests passed. Both October backends passed 94/95
+> cases and 14211/14213 assertions. The isolated diagonal-preconditioned
+> case 86 reproduced the same failure. See doc 09 for the subsequent fix.
 >
 > Release build and uninstall-first installation succeeded in the selected
 > build environment and default CPython 3.12. Installed MAS/cloth GPU smoke

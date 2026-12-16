@@ -43,8 +43,11 @@ Geometry/material follow-up after v0.0.30: face relabeling respects stored
 winding, attribute clear and named copy preserve their row/selection contracts,
 motors compose increments in material space, and shell-to-solid ABD reapplication
 resets the codimension flag. Young/Poisson conversion now checks the dimensional
-stability interval. Case 86 retains a sheet-level recovery comparison and has
-an independent isolated-hinge unloading oracle for the calibrated bending law.
+stability interval. Commit `0547310e` resolved the case 86 failure on 2026-11-28.
+The sheet test bounds the elastic tail below 0.01 rad and requires the
+minimum plastic residual to exceed the maximum elastic residual. An isolated
+hinge independently checks the predicted unloaded angle on either side of
+yield. The v1.0.1 CUDA rerun passed 97/97 cases and 18,697 assertions.
 
 Build/publication follow-up after v0.0.30: the staging alias and manual
 publication findings A03 and A05 are resolved in source. Header-only changes
@@ -81,10 +84,8 @@ kernels retain the lower-bound check. Follow-up coverage directly exercises
 54 scalar inputs on host/device (757 assertions) and checks the two-plate
 scene's frame completion, convergence and finite state. The scene plus the
 existing contact finite-difference suite passed 43 tests; the CUDA backend
-passed 28 cases / 1562 assertions. The full simulation aggregate remains
-94/95 with only the existing case 86 plastic-bending residual failure;
-its approximately 0.03314-rad result fails two 0.05-rad-based assertions.
-This separate test/model issue was not changed by the contact fix.
+passed 28 cases / 1562 assertions. At that revision the full simulation
+aggregate passed 94/95. The later case 86 fix is described above.
 
 MAS apply optimization (2026-10-28): each local-solve row has one writer, so
 the kernel now assigns its reduced `float3` directly and skips the redundant
@@ -100,13 +101,10 @@ changing-input and convergence-transition probes with memcheck/racecheck/
 initcheck, plus 60-frame before/after MAS runs in each graph mode 0/1/2.
 These remain single-environment checks; production code is unchanged.
 
-**Existing aggregate failure found during this validation:**
-`86_discrete_shell_bending_stress_plastic_residual` produces approximately
-0.03314 rad, failing its two 0.05-rad-based residual assertions. Both the
-before and after backends give 94/95 passing simulation cases and
-14211/14213 passing assertions; the test uses the diagonal preconditioner.
-Investigate the test's loading/calibration and constitutive response separately.
-No threshold relaxation or material change was included in the MAS optimization.
+**Historical result for the October MAS comparison.** Both backends
+passed 94/95 simulation cases and 14211/14213 assertions. Case 86 used the
+diagonal preconditioner. Its residual of about 0.03314 rad failed the old
+0.05 rad checks, since replaced in `0547310e`.
 
 Directional Baraff-Witkin stretch added (2026-10-20): the new three-modulus
 overload independently controls Ka/Kb while retaining old APIs, defaults and
