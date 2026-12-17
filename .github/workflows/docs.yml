@@ -1,10 +1,8 @@
 # This workflow automatically builds and deploys documentation to the libuipc-doc repository
 # when docs/, a MkDocs config, or this workflow file is updated in the main branch.
 #
-# Setup required:
-# 1. Create a Personal Access Token (PAT) with 'repo' scope in GitHub Settings > Developer settings > Personal access tokens
-# 2. Add the token as a secret named 'DOCS_DEPLOY_TOKEN' in the libuipc repository settings
-# 3. Ensure the libuipc-doc repository exists under the same GitHub organization/user
+# Register a dedicated SSH public key as a writable deploy key on libuipc-doc.
+# Store its private key in the libuipc Actions secret DOCS_DEPLOY_KEY.
 
 name: Deploy Documentation
 
@@ -49,7 +47,7 @@ jobs:
       github.event_name == 'workflow_dispatch'
     
     permissions:
-      contents: read # Cross-repository deployment uses DOCS_DEPLOY_TOKEN on push.
+      contents: read
     
     steps:
       - name: Checkout libuipc repository
@@ -57,6 +55,7 @@ jobs:
         with:
           submodules: false
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
@@ -87,7 +86,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository_owner }}/libuipc-doc
-          token: ${{ secrets.DOCS_DEPLOY_TOKEN }}
+          ref: main
+          ssh-key: ${{ secrets.DOCS_DEPLOY_KEY }}
           path: libuipc-doc
           fetch-depth: 0
 

@@ -225,6 +225,14 @@ both `mkdocs*.yml` and `mkdocs*.yaml` patterns. A manual `workflow_dispatch`
 builds but does not deploy because the copy/push steps are push-only. The workflow
 uses Node 24-based `actions/checkout@v7` and `actions/setup-python@v7`.
 
+The source checkout has read-only access and does not persist credentials.
+The push-only checkout of `libuipc-doc/main` uses the SSH private key in the
+`libuipc` Actions secret `DOCS_DEPLOY_KEY`. Register its public key as a writable
+deploy key on `libuipc-doc` only. To rotate the key, register the replacement
+public key, update the secret, verify publication on the next qualifying
+`main` push, then revoke the old key. Check that the documentation commit
+names the source SHA and that GitHub Pages serves the updated content.
+
 The old browser login popup was caused by `polyfill.io` returning an authentication
 response. Both active configurations now use the local MathJax setup plus jsDelivr
 and must not reintroduce that dependency.
