@@ -36,6 +36,7 @@
 #include <cuda_tool/cuda_tool.h>
 #include <global_geometry/vertex_reporter.h>
 #include <collision_detection/global_trajectory_filter.h>
+#include <contact_system/global_contact_manager.h>
 #include <sim_engine.h>
 
 /*************************************************************************************************
@@ -132,6 +133,7 @@ void GlobalVertexManager::do_build()
 
     m_impl.global_trajectory_filter  = find<GlobalTrajectoryFilter>();
     m_impl.global_active_set_manager = find<GlobalActiveSetManager>();
+    m_impl.global_contact_manager    = find<GlobalContactManager>();
     m_impl.global_joint_dof_manager  = find<GlobalJointDofManager>();
 }
 
@@ -333,6 +335,8 @@ void GlobalVertexManager::VertexAttributeInfo::require_discard_friction() const 
         gtf->require_discard_friction();
     if(auto& gasm = m_impl->global_active_set_manager)
         gasm->require_discard_friction();
+    if(auto& gcm = m_impl->global_contact_manager)
+        gcm->require_discard_friction();
 }
 
 void GlobalVertexManager::Impl::record_prev_positions()

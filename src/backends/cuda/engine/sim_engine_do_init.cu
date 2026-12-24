@@ -68,6 +68,7 @@ void SimEngine::init_scene()
     auto& info     = world().scene().config();
     m_dump_surface = info.find<IndexT>("extras/debug/dump_surface");
 
+    m_dt                  = info.find<Float>("dt");
     m_newton_velocity_tol = info.find<Float>("newton/velocity_tol");
     m_newton_max_iter     = info.find<IndexT>("newton/max_iter");
     m_newton_min_iter     = info.find<IndexT>("newton/min_iter");
@@ -82,6 +83,12 @@ void SimEngine::init_scene()
     m_strict_mode = info.find<IndexT>("extras/strict_mode/enable");
 
     m_friction_enabled = info.find<IndexT>("contact/friction/enable")->view()[0];
+    auto friction_model_attr = info.find<std::string>("contact/friction_model");
+    const std::string friction_model = friction_model_attr ?
+                                           friction_model_attr->view()[0] :
+                                           std::string{"ipc_friction"};
+    m_al_friction_enabled = m_global_contact_manager && m_friction_enabled
+                            && (friction_model == "al_friction");
 
     Vector3 gravity = info.find<Vector3>("gravity")->view()[0];
 
@@ -105,6 +112,21 @@ void SimEngine::init_scene()
     if(m_global_diff_sim_manager && alipc)
     {
         throw SimEngineException("Differentiation of AL-IPC multiplier history is not implemented; use the IPC contact constitution for differentiable simulations.");
+    }
+
+    if(m_al_friction_enabled && alipc)
+    {
+        throw SimEngineException("contact/friction_model = 'al_friction' is only supported with contact/constitution = 'ipc'.");
+    }
+
+    if(m_global_diff_sim_manager && m_al_friction_enabled)
+    {
+        throw SimEngineException("Differentiation of AL friction multiplier history is not implemented; use contact/friction_model = 'ipc_friction' for differentiable simulations.");
+    }
+
+    if(m_al_friction_enabled)
+    {
+        logger::info("Friction Model: Moreau-Yosida Augmented Lagrangian (al_friction)");
     }
 
 

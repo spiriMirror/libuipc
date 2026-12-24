@@ -37,6 +37,7 @@ namespace uipc::backend::cuda
 {
 class GlobalTrajectoryFilter;
 class GlobalActiveSetManager;
+class GlobalContactManager;
 class StepBatch;
 class GlobalJointDofManager;
 class VertexReporter;
@@ -292,6 +293,7 @@ class GlobalVertexManager final : public SimSystem
 
         SimSystemSlot<GlobalTrajectoryFilter>   global_trajectory_filter;
         SimSystemSlot<GlobalActiveSetManager>   global_active_set_manager;
+        SimSystemSlot<GlobalContactManager>     global_contact_manager;
         SimSystemSlot<GlobalJointDofManager>    global_joint_dof_manager;
         SimSystemSlotCollection<VertexReporter> vertex_reporters;
 

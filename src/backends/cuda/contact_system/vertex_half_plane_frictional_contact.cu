@@ -107,6 +107,18 @@ void VertexHalfPlaneFrictionalContact::do_assemble(GlobalContactManager::Gradien
     do_assemble(this_info);
 }
 
+Float VertexHalfPlaneFrictionalContact::do_update_al_friction(Float eps_vh)
+{
+    BaseInfo this_info{&m_impl};
+    return do_update_al_friction(this_info, eps_vh);
+}
+
+void VertexHalfPlaneFrictionalContact::do_save_al_friction_warm_start()
+{
+    BaseInfo this_info{&m_impl};
+    do_save_al_friction_warm_start(this_info);
+}
+
 cuda_tool::CBuffer2DView<ContactCoeff> VertexHalfPlaneFrictionalContact::BaseInfo::contact_tabular() const
 {
     return m_impl->global_contact_manager->contact_tabular();
@@ -170,6 +182,21 @@ Float VertexHalfPlaneFrictionalContact::BaseInfo::eps_velocity() const
 IndexT VertexHalfPlaneFrictionalContact::BaseInfo::half_plane_vertex_offset() const
 {
     return m_impl->vertex_reporter->vertex_offset();
+}
+
+bool VertexHalfPlaneFrictionalContact::BaseInfo::is_al_friction() const
+{
+    return m_impl->global_contact_manager->is_al_friction();
+}
+
+SizeT VertexHalfPlaneFrictionalContact::BaseInfo::contact_tabular_version() const
+{
+    return m_impl->global_contact_manager->contact_tabular_version();
+}
+
+cuda_tool::CBufferView<Float> VertexHalfPlaneFrictionalContact::BaseInfo::vert_inv_masses() const
+{
+    return m_impl->global_contact_manager->vert_inv_masses();
 }
 
 cuda_tool::BufferView<Float> VertexHalfPlaneFrictionalContact::EnergyInfo::energies() const noexcept

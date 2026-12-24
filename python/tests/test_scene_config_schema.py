@@ -15,7 +15,7 @@ def test_scene_config_schema_matches_public_defaults() -> None:
 
     assert schema["schemaVersion"] == 1
     assert schema["strictUnknownKeys"] is True
-    assert len(entries) == 53
+    assert len(entries) == 54
     assert entries["diff_sim/linear_system/tol_rate"]["default"] == 1e-14
     assert entries["diff_sim/linear_system/max_iter"]["default"] == 30000
     assert entries["diff_sim/linear_system/use_cuda_graph"]["default"] == 2
@@ -27,6 +27,11 @@ def test_scene_config_schema_matches_public_defaults() -> None:
     assert entries["line_search/cubic_refinement"]["default"] == 0
     assert entries["linear_system/keep_preconditioner"]["default"] == 0
     assert entries["sanity_check/mode"]["enum"] == ["normal", "quiet"]
+    assert entries["contact/friction_model"]["default"] == "ipc_friction"
+    assert entries["contact/friction_model"]["enum"] == [
+        "ipc_friction",
+        "al_friction",
+    ]
     assert entries["contact/al-ipc/mu_scale_mode"]["default"] == "per_vertex"
     assert entries["contact/al-ipc/mu_scale_mode"]["enum"] == [
         "diag_norm",
@@ -62,6 +67,9 @@ def test_scene_config_schema_matches_public_defaults() -> None:
         lambda config: config["newton"].__setitem__("use_adaptive_tol", 1),
         # A relative override still requires a valid stored absolute distance.
         lambda config: config["contact"].update(d_hat=0.0, d_hat_relative=1e-3),
+        lambda config: config["contact"].__setitem__(
+            "friction_model", "unknown_friction"
+        ),
         lambda config: config["contact"]["al-ipc"].__setitem__(
             "mu_scale_mode", "unknown"
         ),

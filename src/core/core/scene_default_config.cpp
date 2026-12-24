@@ -229,6 +229,14 @@ static SceneConfigContract make_scene_config_contract()
         "Enable frictional contact energy.",
         {"src/backends/cuda/contact_system"},
         flag);
+    add("contact/friction_model",
+        std::string{"ipc_friction"},
+        "string",
+        "Select the frictional contact formulation: C1-smoothed IPC friction "
+        "(ipc_friction) or Moreau-Yosida augmented-Lagrangian Coulomb friction "
+        "(al_friction).",
+        {"src/backends/cuda/contact_system", "src/backends/cuda/engine", "src/backends/cuda/finite_element"},
+        Json{{"enum", Json::array({"ipc_friction", "al_friction"})}});
     add("contact/eps_velocity",
         Float{0.01_m / 1.0_s},
         "number",

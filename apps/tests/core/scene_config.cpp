@@ -13,7 +13,7 @@ TEST_CASE("scene_config_schema_and_validation", "[scene][config]")
 
     REQUIRE(schema.at("schemaVersion") == 1);
     REQUIRE(schema.at("strictUnknownKeys") == true);
-    REQUIRE(entries.size() == 53);
+    REQUIRE(entries.size() == 54);
     REQUIRE(entries.at("diff_sim/linear_system/tol_rate").at("default").get<Float>()
             == Catch::Approx(1e-14));
     REQUIRE(entries.at("diff_sim/linear_system/max_iter").at("default").get<IndexT>() == 30000);
@@ -31,6 +31,9 @@ TEST_CASE("scene_config_schema_and_validation", "[scene][config]")
     REQUIRE(entries.at("linear_system/keep_preconditioner").at("default").get<IndexT>() == 0);
     REQUIRE(entries.at("newton/use_adaptive_tol").at("const") == 0);
     REQUIRE(entries.at("sanity_check/mode").at("enum") == Json::array({"normal", "quiet"}));
+    REQUIRE(entries.at("contact/friction_model").at("default") == "ipc_friction");
+    REQUIRE(entries.at("contact/friction_model").at("enum")
+            == Json::array({"ipc_friction", "al_friction"}));
     REQUIRE(entries.at("contact/al-ipc/mu_scale_mode").at("default") == "per_vertex");
     REQUIRE(entries.at("contact/al-ipc/mu_scale_mode").at("enum")
             == Json::array({"diag_norm", "per_vertex"}));
@@ -74,6 +77,10 @@ TEST_CASE("scene_config_schema_and_validation", "[scene][config]")
 
         config                               = Scene::default_config();
         config["newton"]["use_adaptive_tol"] = 1;
+        REQUIRE_THROWS(Scene{config});
+
+        config                              = Scene::default_config();
+        config["contact"]["friction_model"] = "unknown_friction";
         REQUIRE_THROWS(Scene{config});
 
         config                                       = Scene::default_config();

@@ -35,6 +35,7 @@
 #include <collision_detection/vertex_half_plane_trajectory_filter.h>
 #include <utils/make_spd.h>
 #include <pipeline/ipc_pipeline_flag.h>
+#include <cuda_tool/cub.h>
 
 namespace uipc::backend::cuda
 {
@@ -320,6 +321,296 @@ namespace
             Hess(I).write(vI, vI, H);
         }
     }
+
+    __global__ void init_al_ph_friction_state_kernel(
+        cuda_tool::CBufferView<Vector2i>  PHs,
+        cuda_tool::CBufferView<Vector3>   plane_positions,
+        cuda_tool::CBufferView<Vector3>   plane_normals,
+        cuda_tool::CDense2D<ContactCoeff> table,
+        cuda_tool::CBufferView<IndexT>    contact_ids,
+        cuda_tool::CBufferView<Vector3>   prev_Ps,
+        cuda_tool::CBufferView<Float>     thicknesses,
+        cuda_tool::CBufferView<Float>     d_hats,
+        cuda_tool::CBufferView<Float>     vert_inv_masses,
+        cuda_tool::BufferView<Float>      al_ph_f,
+        cuda_tool::BufferView<Vector4>    al_states,
+        int*                              al_any_need_check,
+        const unsigned long long*         warm_keys,
+        const Vector4*                    warm_forces,
+        SizeT                             warm_mask,
+        Float                             warm_scale,
+        IndexT                            half_plane_vertex_offset,
+        Float                             eps_vh,
+        Float                             dt,
+        int                               n)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        using namespace sym::ipc_vertex_half_contact;
+
+        const Vector2i PH = PHs(I);
+        const IndexT   vI = PH(0);
+        const IndexT   HI = PH(1);
+
+        const Vector3 prev_v    = prev_Ps(vI);
+        const Vector3 P         = plane_positions(HI);
+        const Vector3 N         = plane_normals(HI);
+        const Float   d_hat     = d_hats(vI);
+        const Float   thickness = thicknesses(vI);
+
+        const ContactCoeff coeff =
+            table(contact_ids(vI), contact_ids(HI + half_plane_vertex_offset));
+        const Float kt2 = coeff.kappa * dt * dt;
+        const Float mu  = coeff.mu;
+
+        Float prev_D;
+        HalfPlaneD(prev_D, prev_v, P, N);
+        const Float f = (prev_v - P).dot(N) > thickness ?
+                            normal_force(kt2, d_hat, thickness, prev_D) :
+                            Float(0);
+
+        al_ph_f(I)    = f;
+        const Float r = mu * f;
+        const Float inv_m =
+            (vI >= 0 && vI < static_cast<IndexT>(vert_inv_masses.size())) ?
+                vert_inv_masses(vI) :
+                Float(0);
+        bool was_capped = false;
+        const Float rho = al_friction_init_rho(r, f, d_hat, eps_vh, inv_m, was_capped);
+
+        Vector2 lam = Vector2::Zero();
+        if(warm_mask != 0 && rho > Float(0) && r > Float(0))
+        {
+            const ALWarmKey key = al_ph_pair_key(vI, HI);
+            Vector4         force_and_r;
+            if(al_ph_warm_lookup(warm_keys, warm_forces, warm_mask, key, force_and_r))
+            {
+                force_and_r *= warm_scale;
+                Vector3 e1, e2;
+                compute_tan_basis(e1, e2, N);
+                const Vector3 force_w = force_and_r.template head<3>();
+                const Vector2 raw_lam(e1.dot(force_w), e2.dot(force_w));
+                lam = al_warm_project_lambda(raw_lam, force_w, force_and_r[3], r);
+            }
+        }
+
+        al_states(I)          = Vector4(lam[0], lam[1], rho, Float(-1.0));
+        const bool need_check = was_capped || (lam.squaredNorm() > Float(0));
+        if(need_check && al_any_need_check && *al_any_need_check == 0)
+            cuda_tool::atomic_exch(al_any_need_check, 1);
+    }
+
+    __global__ void do_compute_al_energy_kernel(cuda_tool::BufferView<Float> Es,
+                                                cuda_tool::CBufferView<Vector2i> PHs,
+                                                cuda_tool::CBufferView<Vector3> plane_normals,
+                                                cuda_tool::CDense2D<ContactCoeff> table,
+                                                cuda_tool::CBufferView<IndexT> contact_ids,
+                                                cuda_tool::CBufferView<Vector3> Ps,
+                                                cuda_tool::CBufferView<Vector3> prev_Ps,
+                                                cuda_tool::CBufferView<Float> al_ph_f,
+                                                cuda_tool::CBufferView<Vector4> al_states,
+                                                IndexT half_plane_vertex_offset,
+                                                int    n)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        using namespace sym::ipc_vertex_half_contact;
+
+        const Vector2i PH = PHs(I);
+        const IndexT   vI = PH(0);
+        const IndexT   HI = PH(1);
+
+        const Vector3 v      = Ps(vI);
+        const Vector3 prev_v = prev_Ps(vI);
+        const Vector3 N      = plane_normals(HI);
+
+        const ContactCoeff coeff =
+            table(contact_ids(vI), contact_ids(HI + half_plane_vertex_offset));
+        const Float   r   = coeff.mu * al_ph_f(I);
+        const Vector4 st  = al_states(I);
+        const Vector2 lam = st.template head<2>();
+        const Float   rho = st[2];
+
+        Vector3 e1, e2;
+        compute_tan_basis(e1, e2, N);
+        Vector2 tan_dV;
+        TR(tan_dV, v, prev_v, e1, e2);
+
+        Es(I) = al_friction_energy(r, rho, lam, tan_dV);
+    }
+
+    __global__ void do_assemble_al_kernel(bool gradient_only,
+                                          cuda_tool::DoubletVectorView<Float, 3> Grad,
+                                          cuda_tool::TripletMatrixView<Float, 3> Hess,
+                                          cuda_tool::CBufferView<Vector2i> PHs,
+                                          cuda_tool::CBufferView<Vector3> plane_normals,
+                                          cuda_tool::CDense2D<ContactCoeff> table,
+                                          cuda_tool::CBufferView<IndexT> contact_ids,
+                                          cuda_tool::CBufferView<Vector3> Ps,
+                                          cuda_tool::CBufferView<Vector3> prev_Ps,
+                                          cuda_tool::CBufferView<Float> al_ph_f,
+                                          cuda_tool::CBufferView<Vector4> al_states,
+                                          IndexT half_plane_vertex_offset,
+                                          int    n)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        using namespace sym::ipc_vertex_half_contact;
+
+        const Vector2i PH = PHs(I);
+        const IndexT   vI = PH(0);
+        const IndexT   HI = PH(1);
+
+        const Vector3 v      = Ps(vI);
+        const Vector3 prev_v = prev_Ps(vI);
+        const Vector3 N      = plane_normals(HI);
+
+        const ContactCoeff coeff =
+            table(contact_ids(vI), contact_ids(HI + half_plane_vertex_offset));
+        const Float   r   = coeff.mu * al_ph_f(I);
+        const Vector4 st  = al_states(I);
+        const Vector2 lam = st.template head<2>();
+        const Float   rho = st[2];
+
+        Vector3 e1, e2;
+        compute_tan_basis(e1, e2, N);
+        Vector2 tan_dV;
+        TR(tan_dV, v, prev_v, e1, e2);
+
+        Matrix<Float, 2, 3> J;
+        dTRdx(J, v, prev_v, e1, e2);
+
+        Vector2 G2;
+        al_friction_gradient(G2, r, rho, lam, tan_dV);
+        const Vector3 G = J.transpose() * G2;
+        Grad(I).write(vI, G);
+
+        if(!gradient_only)
+        {
+            Matrix2x2 H2x2;
+            al_friction_hessian(H2x2, r, rho, lam, tan_dV);
+            const Matrix3x3 H = J.transpose() * H2x2 * J;
+            Hess(I).write(vI, vI, H);
+        }
+    }
+
+    __global__ void update_al_ph_friction_dual_kernel(
+        cuda_tool::CBufferView<Vector2i>  PHs,
+        cuda_tool::CBufferView<Vector3>   plane_normals,
+        cuda_tool::CDense2D<ContactCoeff> table,
+        cuda_tool::CBufferView<IndexT>    contact_ids,
+        cuda_tool::CBufferView<Vector3>   Ps,
+        cuda_tool::CBufferView<Vector3>   prev_Ps,
+        cuda_tool::CBufferView<Float>     al_ph_f,
+        cuda_tool::BufferView<Vector4>    al_states,
+        cuda_tool::BufferView<Float>      al_residuals,
+        IndexT                            half_plane_vertex_offset,
+        Float                             eps_vh,
+        int                               n)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        using namespace sym::ipc_vertex_half_contact;
+
+        const Vector2i PH = PHs(I);
+        const IndexT   vI = PH(0);
+        const IndexT   HI = PH(1);
+
+        const Vector3 v      = Ps(vI);
+        const Vector3 prev_v = prev_Ps(vI);
+        const Vector3 N      = plane_normals(HI);
+
+        const ContactCoeff coeff =
+            table(contact_ids(vI), contact_ids(HI + half_plane_vertex_offset));
+        const Float r = coeff.mu * al_ph_f(I);
+
+        Vector3 e1, e2;
+        compute_tan_basis(e1, e2, N);
+        Vector2 tan_dV;
+        TR(tan_dV, v, prev_v, e1, e2);
+
+        const Vector4 st       = al_states(I);
+        Vector2       lam      = st.template head<2>();
+        Float         rho      = st[2];
+        Float         prev_res = st[3];
+        al_residuals(I) = al_friction_dual_update(lam, rho, prev_res, r, eps_vh, tan_dV);
+        al_states(I) = Vector4(lam[0], lam[1], rho, prev_res);
+    }
+
+    template <bool UsePostDualLambda>
+    __global__ void save_al_ph_friction_warm_kernel(
+        cuda_tool::CBufferView<Vector2i>  PHs,
+        cuda_tool::CBufferView<Vector3>   plane_normals,
+        cuda_tool::CDense2D<ContactCoeff> table,
+        cuda_tool::CBufferView<IndexT>    contact_ids,
+        cuda_tool::CBufferView<Vector3>   Ps,
+        cuda_tool::CBufferView<Vector3>   prev_Ps,
+        cuda_tool::CBufferView<Float>     al_ph_f,
+        cuda_tool::CBufferView<Vector4>   al_states,
+        unsigned long long*               warm_keys,
+        Vector4*                          warm_forces,
+        SizeT                             warm_mask,
+        IndexT                            half_plane_vertex_offset,
+        int                               n)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        using namespace sym::ipc_vertex_half_contact;
+
+        const Vector4 st  = al_states(I);
+        const Float   rho = st[2];
+        const Float   f   = al_ph_f(I);
+        if(!(rho > Float(0) && f > Float(0) && isfinite(rho) && isfinite(f)))
+            return;
+
+        const Vector2i PH = PHs(I);
+        const IndexT   vI = PH(0);
+        const IndexT   HI = PH(1);
+
+        const ContactCoeff coeff =
+            table(contact_ids(vI), contact_ids(HI + half_plane_vertex_offset));
+        const Float r = coeff.mu * f;
+
+        const Vector3 N = plane_normals(HI);
+        Vector3       e1, e2;
+        compute_tan_basis(e1, e2, N);
+
+        Vector2 q = st.template head<2>();
+        if constexpr(!UsePostDualLambda)
+        {
+            Vector2 tan_dV;
+            TR(tan_dV, Ps(vI), prev_Ps(vI), e1, e2);
+            q += rho * tan_dV;
+        }
+
+        const Float q_norm = q.norm();
+        if(r > Float(0) && q_norm > Float(0)
+           && q_norm < ALFrictionStickSaveRatio * r && isfinite(q_norm))
+        {
+            const Vector3 force_w = e1 * q[0] + e2 * q[1];
+            if(isfinite(force_w[0]) && isfinite(force_w[1]) && isfinite(force_w[2]))
+            {
+                const ALWarmKey key = al_ph_pair_key(vI, HI);
+                const Vector4 force_and_r(force_w[0], force_w[1], force_w[2], r);
+                al_ph_warm_insert(warm_keys, warm_forces, warm_mask, key, force_and_r);
+            }
+        }
+    }
 }  // namespace
 
 class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFrictionalContact
@@ -327,13 +618,205 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
   public:
     using VertexHalfPlaneFrictionalContact::VertexHalfPlaneFrictionalContact;
 
+    ~IPCVertexHalfPlaneFrictionalContact() override
+    {
+        if(al_need_check_ready)
+            cudaEventDestroy(al_need_check_ready);
+    }
+
     virtual void do_build(BuildInfo& info) override
     {
         require<IPCPipelineFlag>();
         half_plane = &require<HalfPlane>();
     }
 
-    virtual void do_compute_energy(EnergyInfo& info)
+    template <typename T>
+    static void loose_resize(cuda_tool::DeviceBuffer<T>& buf, SizeT size, cudaStream_t stream)
+    {
+        if(size > buf.capacity())
+            buf.reserve_discard(static_cast<SizeT>(size * 1.5) + 64, stream);
+        buf.resize_discard(size, stream);
+    }
+
+    void ensure_al_state(const BaseInfo& info, cudaStream_t stream)
+    {
+        const SizeT n = info.friction_PHs().size();
+        if(n == 0)
+        {
+            al_state_valid              = false;
+            al_dual_updated_since_solve = false;
+            return;
+        }
+        const SizeT tabular_ver = info.contact_tabular_version();
+        if(al_state_valid && al_tabular_version == tabular_ver && al_states.size() == n)
+        {
+            if(al_need_check_ready && !al_need_check_synced && stream != al_init_stream)
+                CUDA_TOOL_CHECK(cudaStreamWaitEvent(stream, al_need_check_ready, 0));
+            return;
+        }
+
+        const Float dt = info.dt();
+        const Float dt_ratio =
+            (al_warm_valid && al_warm_dt > Float(0)) ? (dt / al_warm_dt) : Float(1.0);
+        const Float warm_scale = (isfinite(dt_ratio) && dt_ratio > Float(0)) ?
+                                     (dt_ratio * dt_ratio) :
+                                     Float(1.0);
+
+        al_tabular_version = tabular_ver;
+        loose_resize(al_ph_f, n, stream);
+        loose_resize(al_states, n, stream);
+        al_any_need_check.resize_discard(1);
+        cuda_tool::store_value(al_any_need_check.device_data(), 0, stream);
+
+        const int count = static_cast<int>(n);
+        init_al_ph_friction_state_kernel<<<cuda_tool::spread_grid_dim(count), cuda_tool::spread_block_dim, 0, stream>>>(
+            info.friction_PHs().viewer(),
+            half_plane->positions().viewer(),
+            half_plane->normals().viewer(),
+            info.contact_tabular().viewer(),
+            info.contact_element_ids().viewer(),
+            info.prev_positions().viewer(),
+            info.thicknesses().viewer(),
+            info.d_hats().viewer(),
+            info.vert_inv_masses().viewer(),
+            al_ph_f.view(),
+            al_states.view(),
+            al_any_need_check.device_data(),
+            al_warm_valid ? al_warm_keys.data() : nullptr,
+            al_warm_valid ? al_warm_forces.data() : nullptr,
+            al_warm_valid ? al_warm_mask : 0,
+            warm_scale,
+            info.half_plane_vertex_offset(),
+            info.eps_velocity() * dt,
+            dt,
+            count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        al_any_need_check.enqueue_copy(stream);
+        if(!al_need_check_ready)
+            CUDA_TOOL_CHECK(cudaEventCreateWithFlags(&al_need_check_ready, cudaEventDisableTiming));
+        CUDA_TOOL_CHECK(cudaEventRecord(al_need_check_ready, stream));
+        al_init_stream              = stream;
+        al_need_check_synced        = false;
+        al_state_valid              = true;
+        al_dual_updated_since_solve = false;
+    }
+
+    virtual void do_reset_al_friction(bool clear_warm_start) override
+    {
+        al_state_valid              = false;
+        al_dual_updated_since_solve = false;
+        if(clear_warm_start)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            al_warm_dt    = Float(0);
+        }
+    }
+
+    virtual Float do_update_al_friction(BaseInfo& info, Float eps_vh) override
+    {
+        if(!info.is_al_friction() || !al_state_valid)
+            return Float(0);
+
+        const SizeT n = info.friction_PHs().size();
+        if(n == 0 || al_states.size() != n)
+            return Float(0);
+
+        if(al_need_check_ready && !al_need_check_synced)
+        {
+            CUDA_TOOL_CHECK(cudaEventSynchronize(al_need_check_ready));
+            al_need_check_synced = true;
+        }
+        if(al_any_need_check.size() > 0 && al_any_need_check[0] == 0)
+            return Float(0);
+
+        cudaStream_t stream = cuda_tool::default_stream();
+        loose_resize(al_residuals, n, stream);
+        const int count = static_cast<int>(n);
+        update_al_ph_friction_dual_kernel<<<cuda_tool::spread_grid_dim(count), cuda_tool::spread_block_dim, 0, stream>>>(
+            info.friction_PHs().viewer(),
+            half_plane->normals().viewer(),
+            info.contact_tabular().viewer(),
+            info.contact_element_ids().viewer(),
+            info.positions().viewer(),
+            info.prev_positions().viewer(),
+            al_ph_f.cview(),
+            al_states.view(),
+            al_residuals.view(),
+            info.half_plane_vertex_offset(),
+            eps_vh,
+            count);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+        al_dual_updated_since_solve = true;
+
+        al_max_res.resize_discard(1);
+        cuda_tool::DeviceReduce(stream).Max(al_residuals.data(), al_max_res.device_data(), n);
+        al_max_res.enqueue_copy(stream);
+        CUDA_TOOL_CHECK(cudaStreamSynchronize(stream));
+        return al_max_res[0];
+    }
+
+    virtual void do_save_al_friction_warm_start(BaseInfo& info) override
+    {
+        if(!info.is_al_friction() || !al_state_valid)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            return;
+        }
+        const SizeT n = info.friction_PHs().size();
+        if(n == 0 || al_states.size() != n)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            return;
+        }
+
+        SizeT active_cap = 256;
+        while(active_cap < n * 2)
+            active_cap <<= 1;
+
+        cudaStream_t stream = cuda_tool::default_stream();
+        if(active_cap > al_warm_keys.size())
+        {
+            al_warm_keys.resize_discard(active_cap, stream);
+            al_warm_forces.resize_discard(active_cap, stream);
+        }
+        CUDA_TOOL_CHECK(cudaMemsetAsync(
+            al_warm_keys.data(), 0, active_cap * sizeof(unsigned long long), stream));
+
+        const SizeT mask   = active_cap - 1;
+        const int   count  = static_cast<int>(n);
+        auto        launch = [&]<bool UsePostDualLambda>()
+        {
+            save_al_ph_friction_warm_kernel<UsePostDualLambda>
+                <<<cuda_tool::spread_grid_dim(count), cuda_tool::spread_block_dim, 0, stream>>>(
+                    info.friction_PHs().viewer(),
+                    half_plane->normals().viewer(),
+                    info.contact_tabular().viewer(),
+                    info.contact_element_ids().viewer(),
+                    info.positions().viewer(),
+                    info.prev_positions().viewer(),
+                    al_ph_f.cview(),
+                    al_states.cview(),
+                    al_warm_keys.data(),
+                    al_warm_forces.data(),
+                    mask,
+                    info.half_plane_vertex_offset(),
+                    count);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        };
+        if(al_dual_updated_since_solve)
+            launch.operator()<true>();
+        else
+            launch.operator()<false>();
+
+        al_warm_mask  = mask;
+        al_warm_dt    = info.dt();
+        al_warm_valid = true;
+    }
+
+    virtual void do_compute_energy(EnergyInfo& info) override
     {
         using namespace cuda_tool;
         using namespace sym::ipc_vertex_half_contact;
@@ -341,22 +824,42 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
         int n = (int)info.friction_PHs().size();
         if(n > 0)
         {
-            do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
-                info.energies().viewer(),
-                info.friction_PHs().viewer(),
-                half_plane->positions().viewer(),
-                half_plane->normals().viewer(),
-                info.contact_tabular().viewer(),
-                info.contact_element_ids().viewer(),
-                info.positions().viewer(),
-                info.prev_positions().viewer(),
-                info.thicknesses().viewer(),
-                info.eps_velocity(),
-                info.d_hats().viewer(),
-                info.half_plane_vertex_offset(),
-                info.dt(),
-                n);
-            CUDA_TOOL_CHECK(cudaGetLastError());
+            if(!info.is_al_friction())
+            {
+                do_compute_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                    info.energies().viewer(),
+                    info.friction_PHs().viewer(),
+                    half_plane->positions().viewer(),
+                    half_plane->normals().viewer(),
+                    info.contact_tabular().viewer(),
+                    info.contact_element_ids().viewer(),
+                    info.positions().viewer(),
+                    info.prev_positions().viewer(),
+                    info.thicknesses().viewer(),
+                    info.eps_velocity(),
+                    info.d_hats().viewer(),
+                    info.half_plane_vertex_offset(),
+                    info.dt(),
+                    n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
+            }
+            else
+            {
+                ensure_al_state(info, info.stream());
+                do_compute_al_energy_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                    info.energies().viewer(),
+                    info.friction_PHs().viewer(),
+                    half_plane->normals().viewer(),
+                    info.contact_tabular().viewer(),
+                    info.contact_element_ids().viewer(),
+                    info.positions().viewer(),
+                    info.prev_positions().viewer(),
+                    al_ph_f.cview(),
+                    al_states.cview(),
+                    info.half_plane_vertex_offset(),
+                    n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
+            }
         }
     }
 
@@ -368,28 +871,67 @@ class IPCVertexHalfPlaneFrictionalContact final : public VertexHalfPlaneFriction
         int n = (int)info.friction_PHs().size();
         if(n > 0)
         {
-            do_assemble_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
-                info.gradient_only(),
-                info.gradients().viewer(),
-                info.hessians().viewer(),
-                info.friction_PHs().viewer(),
-                half_plane->positions().viewer(),
-                half_plane->normals().viewer(),
-                info.contact_tabular().viewer(),
-                info.contact_element_ids().viewer(),
-                info.positions().viewer(),
-                info.prev_positions().viewer(),
-                info.thicknesses().viewer(),
-                info.eps_velocity(),
-                info.d_hats().viewer(),
-                info.half_plane_vertex_offset(),
-                info.dt(),
-                n);
-            CUDA_TOOL_CHECK(cudaGetLastError());
+            if(!info.is_al_friction())
+            {
+                do_assemble_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                    info.gradient_only(),
+                    info.gradients().viewer(),
+                    info.hessians().viewer(),
+                    info.friction_PHs().viewer(),
+                    half_plane->positions().viewer(),
+                    half_plane->normals().viewer(),
+                    info.contact_tabular().viewer(),
+                    info.contact_element_ids().viewer(),
+                    info.positions().viewer(),
+                    info.prev_positions().viewer(),
+                    info.thicknesses().viewer(),
+                    info.eps_velocity(),
+                    info.d_hats().viewer(),
+                    info.half_plane_vertex_offset(),
+                    info.dt(),
+                    n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
+            }
+            else
+            {
+                ensure_al_state(info, info.stream());
+                al_dual_updated_since_solve = false;
+                do_assemble_al_kernel<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, info.stream()>>>(
+                    info.gradient_only(),
+                    info.gradients().viewer(),
+                    info.hessians().viewer(),
+                    info.friction_PHs().viewer(),
+                    half_plane->normals().viewer(),
+                    info.contact_tabular().viewer(),
+                    info.contact_element_ids().viewer(),
+                    info.positions().viewer(),
+                    info.prev_positions().viewer(),
+                    al_ph_f.cview(),
+                    al_states.cview(),
+                    info.half_plane_vertex_offset(),
+                    n);
+                CUDA_TOOL_CHECK(cudaGetLastError());
+            }
         }
     }
 
-    HalfPlane* half_plane = nullptr;
+    HalfPlane*                                  half_plane = nullptr;
+    cuda_tool::DeviceBuffer<Float>              al_ph_f;
+    cuda_tool::DeviceBuffer<Vector4>            al_states;
+    cuda_tool::DeviceBuffer<Float>              al_residuals;
+    cuda_tool::ReadbackBuffer<Float>            al_max_res;
+    cuda_tool::ReadbackBuffer<int>              al_any_need_check;
+    cudaEvent_t                                 al_need_check_ready  = nullptr;
+    cudaStream_t                                al_init_stream       = nullptr;
+    bool                                        al_need_check_synced = false;
+    cuda_tool::DeviceBuffer<unsigned long long> al_warm_keys;
+    cuda_tool::DeviceBuffer<Vector4>            al_warm_forces;
+    SizeT                                       al_warm_mask       = 0;
+    Float                                       al_warm_dt         = Float(0);
+    SizeT                                       al_tabular_version = ~0ull;
+    bool                                        al_warm_valid      = false;
+    bool                                        al_state_valid     = false;
+    bool al_dual_updated_since_solve                               = false;
 };
 
 REGISTER_SIM_SYSTEM(IPCVertexHalfPlaneFrictionalContact);

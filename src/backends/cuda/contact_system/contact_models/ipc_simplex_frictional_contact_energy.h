@@ -90,4 +90,110 @@ struct IPCSimplexFrictionalContactEnergyLaunchInfo
 // Launch one kernel over the contiguous PT | EE | PE | PP range. Empty
 // interior ranges are skipped by cumulative offsets; zero total is a no-op.
 void launch_ipc_simplex_frictional_contact_energy(const IPCSimplexFrictionalContactEnergyLaunchInfo& info);
+
+struct ALSimplexFrictionalContactLaggedInitLaunchInfo
+{
+    cuda_tool::CBuffer2DView<ContactCoeff> contact_tabular;
+    cuda_tool::CBufferView<IndexT>         contact_element_ids;
+    cuda_tool::CBufferView<Vector3>        prev_positions;
+    cuda_tool::CBufferView<Vector3>        rest_positions;
+    cuda_tool::CBufferView<Float>          thicknesses;
+    cuda_tool::CBufferView<Float>          d_hats;
+    cuda_tool::CBufferView<Float>          vert_inv_masses;
+
+    cuda_tool::CBufferView<Vector4i> PTs;
+    cuda_tool::CBufferView<Vector4i> EEs;
+    cuda_tool::CBufferView<Vector3i> PEs;
+    cuda_tool::CBufferView<Vector2i> PPs;
+
+    cuda_tool::BufferView<IPCSimplexFrictionLagged> lagged;
+    cuda_tool::BufferView<Vector4>                  al_states;
+    int*                                            al_any_need_check = nullptr;
+
+    // Optional previous-frame warm-start hash table (warm_mask == 0 disables lookup).
+    const unsigned long long* warm_keys   = nullptr;
+    const Vector4i*           warm_verts  = nullptr;
+    const Vector4*            warm_forces = nullptr;
+    SizeT                     warm_mask   = 0;
+    Float                     warm_scale  = Float(1.0);
+
+    bool         update_lagged = true;
+    Float        eps_velocity  = 0.0;
+    Float        dt            = 0.0;
+    cudaStream_t stream        = cuda_tool::default_stream();
+};
+
+void launch_al_simplex_frictional_contact_lagged_init(const ALSimplexFrictionalContactLaggedInitLaunchInfo& info);
+
+struct ALSimplexFrictionalContactEnergyLaunchInfo
+{
+    cuda_tool::CBuffer2DView<ContactCoeff>           contact_tabular;
+    cuda_tool::CBufferView<IndexT>                   contact_element_ids;
+    cuda_tool::CBufferView<Vector3>                  positions;
+    cuda_tool::CBufferView<Vector3>                  prev_positions;
+    cuda_tool::CBufferView<IPCSimplexFrictionLagged> lagged;
+    cuda_tool::CBufferView<Vector4>                  al_states;
+
+    cuda_tool::CBufferView<Vector4i> PTs;
+    cuda_tool::CBufferView<Vector4i> EEs;
+    cuda_tool::CBufferView<Vector3i> PEs;
+    cuda_tool::CBufferView<Vector2i> PPs;
+
+    cuda_tool::BufferView<Float> PT_energies;
+    cuda_tool::BufferView<Float> EE_energies;
+    cuda_tool::BufferView<Float> PE_energies;
+    cuda_tool::BufferView<Float> PP_energies;
+
+    cudaStream_t stream = cuda_tool::default_stream();
+};
+
+void launch_al_simplex_frictional_contact_energy(const ALSimplexFrictionalContactEnergyLaunchInfo& info);
+
+struct ALSimplexFrictionalContactDualUpdateLaunchInfo
+{
+    cuda_tool::CBuffer2DView<ContactCoeff>           contact_tabular;
+    cuda_tool::CBufferView<IndexT>                   contact_element_ids;
+    cuda_tool::CBufferView<Vector3>                  positions;
+    cuda_tool::CBufferView<Vector3>                  prev_positions;
+    cuda_tool::CBufferView<IPCSimplexFrictionLagged> lagged;
+
+    cuda_tool::CBufferView<Vector4i> PTs;
+    cuda_tool::CBufferView<Vector4i> EEs;
+    cuda_tool::CBufferView<Vector3i> PEs;
+    cuda_tool::CBufferView<Vector2i> PPs;
+
+    cuda_tool::BufferView<Vector4> al_states;
+    cuda_tool::BufferView<Float>   al_residuals;
+
+    Float        eps_vh = 0.0;
+    cudaStream_t stream = cuda_tool::default_stream();
+};
+
+void launch_al_simplex_frictional_contact_dual_update(const ALSimplexFrictionalContactDualUpdateLaunchInfo& info);
+
+struct ALSimplexFrictionalContactSaveWarmStartLaunchInfo
+{
+    cuda_tool::CBuffer2DView<ContactCoeff>           contact_tabular;
+    cuda_tool::CBufferView<IndexT>                   contact_element_ids;
+    cuda_tool::CBufferView<Vector3>                  positions;
+    cuda_tool::CBufferView<Vector3>                  prev_positions;
+    cuda_tool::CBufferView<IPCSimplexFrictionLagged> lagged;
+    cuda_tool::CBufferView<Vector4>                  al_states;
+
+    cuda_tool::CBufferView<Vector4i> PTs;
+    cuda_tool::CBufferView<Vector4i> EEs;
+    cuda_tool::CBufferView<Vector3i> PEs;
+    cuda_tool::CBufferView<Vector2i> PPs;
+
+    unsigned long long* warm_keys   = nullptr;
+    Vector4i*           warm_verts  = nullptr;
+    Vector4*            warm_forces = nullptr;
+    SizeT               warm_mask   = 0;
+
+    bool         use_post_dual_lambda = false;
+    cudaStream_t stream               = cuda_tool::default_stream();
+};
+
+void launch_al_simplex_frictional_contact_save_warm_start(
+    const ALSimplexFrictionalContactSaveWarmStartLaunchInfo& info);
 }  // namespace uipc::backend::cuda

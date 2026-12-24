@@ -309,6 +309,32 @@ namespace
             return;
         diag_blocks_norm(I) = is_fixed(I) ? 0 : mass(I);
     }
+
+    __global__ void FEMLinearSubsystem_accum_diag_stiffness_kernel(
+        cuda_tool::CBufferView<IndexT>    rows,
+        cuda_tool::CBufferView<IndexT>    cols,
+        cuda_tool::CBufferView<Matrix3x3> vals,
+        cuda_tool::BufferView<Float>      diag_stiffness,
+        IndexT                            block_offset,
+        int                               n_verts,
+        int                               n_triplets)
+    {
+        int I = blockIdx.x * blockDim.x + threadIdx.x;
+        if(I >= n_triplets)
+            return;
+        const IndexT row = rows(I);
+        if(row < 0)
+            return;
+        const IndexT r = row - block_offset;
+        const IndexT c = cols(I) - block_offset;
+        if(r >= 0 && r == c && r < n_verts)
+        {
+            const Matrix3x3& H = vals(I);
+            const Float      s = (H(0, 0) + H(1, 1) + H(2, 2)) / Float(3.0);
+            if(isfinite(s) && s > Float(0))
+                cuda_tool::atomic_add(&diag_stiffness(r), s);
+        }
+    }
 }  // namespace
 
 REGISTER_SIM_SYSTEM(FEMLinearSubsystem);
@@ -338,6 +364,17 @@ void FEMLinearSubsystem::do_build(DiagLinearSubsystem::BuildInfo&)
     UIPC_ASSERT(m_impl.dt_attr, "Scene config must have a 'dt' attribute.");
 
     m_impl.dytopo_effect_receiver = find<FEMDyTopoEffectReceiver>();
+
+    auto& cfg               = world().scene().config();
+    auto  contact_enable    = cfg.find<IndexT>("contact/enable");
+    auto  fric_enable_attr  = cfg.find<IndexT>("contact/friction/enable");
+    auto  constitution_attr = cfg.find<std::string>("contact/constitution");
+    auto  fric_model_attr   = cfg.find<std::string>("contact/friction_model");
+    const bool ipc_pipeline = !constitution_attr || constitution_attr->view()[0] == "ipc";
+    m_impl.al_friction_enabled =
+        contact_enable && contact_enable->view()[0] != 0 && fric_enable_attr
+        && fric_enable_attr->view()[0] != 0 && ipc_pipeline && fric_model_attr
+        && fric_model_attr->view()[0] == "al_friction";
 }
 
 void FEMLinearSubsystem::do_init(DiagLinearSubsystem::InitInfo& info)
@@ -576,9 +613,51 @@ void FEMLinearSubsystem::Impl::prelaunch_assembly(GlobalLinearSystem::PrelaunchI
     _compute_reporters(false, H, stream, ReporterSet::BesideContact);
     prelaunch_stream.fork();  // after the contact assembly kernels
     _compute_reporters(false, H, stream, ReporterSet::AfterContact);
+    _record_al_base_stiffness(
+        H.row_indices(), H.col_indices(), H.values(), 0, prelaunched_hessian_count, stream);
     // assemble() gathers every slot of this range: the global clear skips it
     info.fully_written_triplets(prelaunched_hessian_count);
     prelaunched = true;
+}
+
+void FEMLinearSubsystem::Impl::_record_al_base_stiffness(cuda_tool::CBufferView<IndexT> rows,
+                                                         cuda_tool::CBufferView<IndexT> cols,
+                                                         cuda_tool::CBufferView<Matrix3x3> vals,
+                                                         IndexT block_offset,
+                                                         SizeT  count,
+                                                         cudaStream_t stream)
+{
+    if(!al_friction_enabled || sim_engine->newton_iter() != 0)
+        return;
+
+    const SizeT n_verts = fem().xs.size();
+    if(n_verts == 0)
+        return;
+
+    // Refresh on the first two frames (or after a vertex-count / dt change or
+    // explicit invalidation) and periodically thereafter so steady frames pay
+    // zero atomicAdd overhead.
+    const SizeT frame = sim_engine->frame();
+    const Float dt    = dt_attr->view()[0];
+    if(al_base_stiffness_valid && vert_base_stiffness.size() == n_verts
+       && dt == al_base_stiffness_dt && frame > 2 && (frame % 16) != 0)
+        return;
+
+    if(vert_base_stiffness.size() != n_verts)
+        vert_base_stiffness.resize_discard(n_verts, stream);
+    CUDA_TOOL_CHECK(
+        cudaMemsetAsync(vert_base_stiffness.data(), 0, n_verts * sizeof(Float), stream));
+
+    const int n = static_cast<int>(count);
+    if(n > 0)
+    {
+        auto k = FEMLinearSubsystem_accum_diag_stiffness_kernel;
+        k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, stream>>>(
+            rows, cols, vals, vert_base_stiffness.view(), block_offset, static_cast<int>(n_verts), n);
+        CUDA_TOOL_CHECK(cudaGetLastError());
+    }
+    al_base_stiffness_dt    = dt;
+    al_base_stiffness_valid = true;
 }
 
 namespace
@@ -708,6 +787,12 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place_rest(GlobalLinearSystem::Prel
         }
 
     prelaunch_add_stream.join(stream);
+    _record_al_base_stiffness(H.row_indices(),
+                              H.col_indices(),
+                              H.values(),
+                              info.in_place_block_offset(),
+                              prelaunched_hessian_count,
+                              stream);
     {
         auto k = FEMLinearSubsystem_fix_in_place_hessians_kernel;
         int  n = (int)prelaunched_hessian_count;
@@ -810,6 +895,12 @@ void FEMLinearSubsystem::Impl::_prelaunch_in_place(GlobalLinearSystem::Prelaunch
             _add_reporter_gradients(G, offset, count, stream);
         }
 
+    _record_al_base_stiffness(H.row_indices(),
+                              H.col_indices(),
+                              H.values(),
+                              info.in_place_block_offset(),
+                              prelaunched_hessian_count,
+                              stream);
     {
         auto k = FEMLinearSubsystem_fix_in_place_hessians_kernel;
         int  n = (int)prelaunched_hessian_count;
@@ -965,9 +1056,9 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
 
     // A prelaunch serves exactly the next full assembly.
     bool use_prelaunch = prelaunched && info.prelaunched();
-    // A discarded in-place prelaunch (the DoF layout changed): its producers
-    // finish before this assembly reuses their buffers.
-    if(prelaunched && !use_prelaunch && in_place)
+    // A discarded prelaunch (the DoF layout changed): its producers finish
+    // before this assembly reuses their buffers or updates vert_base_stiffness.
+    if(prelaunched && !use_prelaunch)
         prelaunch_stream.join();
     UIPC_ASSERT(!use_prelaunch || (has_complement && !info.gradient_only()),
                 "FEM prelaunch only serves a full assembly");
@@ -1021,6 +1112,12 @@ void FEMLinearSubsystem::Impl::assemble(GlobalLinearSystem::DiagInfo& info)
                     fem().xs.size() + reporter_hessian_offsets_counts.total_count();
             _compute_kinetic(info.gradient_only(), info.hessians().subview(0, hess_count), nullptr);
             _compute_reporters(info.gradient_only(), info.hessians().subview(0, hess_count), nullptr);
+            if(!info.gradient_only())
+            {
+                auto H_base = info.hessians().subview(0, hess_count);
+                _record_al_base_stiffness(
+                    H_base.row_indices(), H_base.col_indices(), H_base.values(), 0, hess_count, nullptr);
+            }
             hess_offset += hess_count;
         }
         if(!use_in_place)

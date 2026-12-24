@@ -34,6 +34,7 @@
 #include <global_geometry/global_vertex_manager.h>
 #include <global_geometry/global_simplicial_surface_manager.h>
 #include <animator/global_animator.h>
+#include <contact_system/global_contact_manager.h>
 #include <external_force/global_external_force_manager.h>
 #include <uipc/common/timer.h>
 #include <backends/common/backend_path_tool.h>
@@ -352,6 +353,8 @@ void SimEngine::do_apply_recover(RecoverInfo& info)
     // If success, set the current frame to the recovered frame
     m_current_frame = info.frame();
     reset_frame_stats();
+    if(m_al_friction_enabled && m_global_contact_manager)
+        m_global_contact_manager->reset_al_friction(true);
 }
 
 void SimEngine::do_clear_recover(RecoverInfo& info)

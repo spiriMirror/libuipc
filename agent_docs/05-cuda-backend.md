@@ -127,6 +127,50 @@ reuse. Collecting new displacements invalidates the cached value.
 The reference scene diagonal is computed once at initialization. Empty
 scenes have a zero diagonal. The IPC loop does not rebuild a global box
 on every frame.
+
+**Friction model selection (`contact/friction_model`)**: `"ipc_friction"`
+(default) runs the unchanged C1-smoothed IPC friction path with zero extra
+allocations or kernel launches. `"al_friction"` (standard `"ipc"` forward
+pipeline only; rejected at `SimEngine::init_scene()` with `"al-ipc"` or
+`diff_sim/enable = 1`) replaces the tangential friction term in both
+`IPCSimplexFrictionalContact` (`PT/EE/PE/PP`) and
+`IPCVertexHalfPlaneFrictionalContact` (`PH`) with the non-negative Moreau
+envelope $D_{\text{AL}}(u; \lambda_T, \rho_T)$, assembled with the globally PSD
+Huber-Moreau quadratic majorizer
+$H_{2\times 2} = \min(\rho_T, \rho_T r / \|q\|) I_2$ ($q = \lambda_T + \rho_T u$).
+At each frame start after `compute_adaptive_kappa()`,
+`GlobalContactManager::refresh_vert_inv_masses()` updates the per-vertex
+inverse base-stiffness table (FEM `max(m_v, tr(H_E_vv)/3)` recorded at
+`newton_iter == 0` on frames `<= 2` and every 16 frames thereafter by
+`FEMLinearSubsystem::vert_base_stiffness()`, ABD body mass, `0` for
+fixed/implicit vertices; full zero-memset runs only when vertex layout changes)
+and `reset_al_friction(false)` invalidates per-frame pair state while keeping
+the previous frame's warm-start table (cleared on recovery or failed frames via
+`reset_al_friction(true)`). A single fused kernel
+(`al_simplex_frictional_contact_lagged_init_kernel` for simplex,
+`init_al_ph_friction_state_kernel` for half-plane) computes lagged geometry and
+packs $(\lambda_T, \rho_T, r_{\text{prev}})$ into a 32-byte `Vector4` per pair:
+$\rho_T = \min(\mu f / \epsilon_{vh}, \max(250\, k_{\text{eff}}, 10\, f / \hat{d}))$
+(low-start `250 k_eff` protects FEM/cloth PCG conditioning while the universal
+barrier Hessian lower bound $B''(d) \ge 4.7\, f / \hat{d}$ prevents
+under-penalizing heavily loaded contacts), warm-starting $\lambda_T$ from a
+persistent GPU open-addressing hash table (`warm_keys`, `warm_verts`,
+`warm_forces` storing `(force_w, prev_r)`) when normal load stays within
+`[0.5, 2.0] * prev_r` and the tangent plane rotates by `< 8 deg`, and setting
+`al_any_need_check` only when at least one contact hit the stiffness cap. When
+an inner IPC Newton pass terminates (`tol_converged || si_converged`, honoring
+`newton/min_iter`), `GlobalContactManager::update_al_friction(eps_vh)` returns
+`0` with zero launches/syncs if no pair was capped or warm-started; otherwise it updates
+$\lambda_T$ (stick: $\lambda_T \leftarrow q$; active slip with
+$\rho_T \|u\| \ge r$: reset $\lambda_T \leftarrow 0$ for zero directional lag;
+slow slip inside the capped stick ball: align $\lambda_T \leftarrow r\hat{u}$),
+applies conditional `4x` PHR penalty growth on stalled stick contacts, and
+reduces the maximum Coulomb residual. If it exceeds `1.001 * eps_vh` and has
+not stagnated (up to 6 outer updates), `advance_ipc.cu` invalidates
+`has_trial_energy`, resets semi-implicit `beta = 1.0`, and continues the Newton
+loop. After the frame converges, `save_al_friction_warm_start()` records
+world-space tangential forces strictly for interior sticking contacts
+(`0 < ||q|| < 0.90 * r`) into the persistent warm-start table.
 With `line_search/cubic_refinement = 1` (off by default; standard IPC only,
 `LineSearcher` logs a warning under AL-IPC) it refines a backtracked step once: the minimizer of the cubic through `E0`, the slope
 `g.dx` (`GlobalLinearSystem::newton_step_slope()`, `-b.x` of the solved

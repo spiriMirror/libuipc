@@ -61,6 +61,9 @@ class VertexHalfPlaneFrictionalContact : public ContactReporter
         Float                                  dt() const;
         Float                                  eps_velocity() const;
         IndexT                                 half_plane_vertex_offset() const;
+        bool                                   is_al_friction() const;
+        SizeT                                  contact_tabular_version() const;
+        cuda_tool::CBufferView<Float>          vert_inv_masses() const;
 
       private:
         friend class VertexHalfPlaneFrictionalContact;
@@ -142,9 +145,15 @@ class VertexHalfPlaneFrictionalContact : public ContactReporter
     cuda_tool::CTripletMatrixView<Float, 3> hessians() const noexcept;
 
   protected:
-    virtual void do_build(BuildInfo& info)           = 0;
-    virtual void do_compute_energy(EnergyInfo& info) = 0;
-    virtual void do_assemble(ContactInfo& info)      = 0;
+    virtual void  do_build(BuildInfo& info)           = 0;
+    virtual void  do_compute_energy(EnergyInfo& info) = 0;
+    virtual void  do_assemble(ContactInfo& info)      = 0;
+    virtual void  do_reset_al_friction(bool clear_warm_start) override {}
+    virtual Float do_update_al_friction(BaseInfo& info, Float eps_vh)
+    {
+        return Float(0);
+    }
+    virtual void do_save_al_friction_warm_start(BaseInfo& info) {}
 
   private:
     virtual void do_report_energy_extent(GlobalContactManager::EnergyExtentInfo& info) override final;
@@ -152,7 +161,9 @@ class VertexHalfPlaneFrictionalContact : public ContactReporter
     virtual void do_report_gradient_hessian_extent(
         GlobalContactManager::GradientHessianExtentInfo& info) override final;
     virtual void do_assemble(GlobalContactManager::GradientHessianInfo& info) override final;
-    virtual void do_build(ContactReporter::BuildInfo& info) override final;
+    virtual void  do_build(ContactReporter::BuildInfo& info) override final;
+    virtual Float do_update_al_friction(Float eps_vh) override final;
+    virtual void  do_save_al_friction_warm_start() override final;
 
     Impl m_impl;
 };

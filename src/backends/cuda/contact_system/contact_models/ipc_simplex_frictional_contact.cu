@@ -40,6 +40,7 @@
 #include <utils/matrix_assembler.h>
 #include <utils/primitive_d_hat.h>
 #include <pipeline/ipc_pipeline_flag.h>
+#include <cuda_tool/cub.h>
 
 
 namespace uipc::backend::cuda
@@ -793,6 +794,205 @@ namespace
         }
     }
 
+    template <bool GradientOnly, int K>
+    inline __device__ void assemble_kronecker_al_friction(
+        const Eigen::Vector<IndexT, K>& indices,
+        const Float (&w)[K],
+        const Matrix<Float, 3, 2>&             basis,
+        const Vector2&                         tan_rel_dx,
+        Float                                  r,
+        Float                                  rho,
+        const Vector2&                         lambda_t,
+        bool                                   mollified,
+        cuda_tool::DoubletVectorView<Float, 3> Gs,
+        IndexT                                 g_offset,
+        cuda_tool::TripletMatrixView<Float, 3> Hs,
+        IndexT                                 h_offset)
+    {
+        using namespace sym::codim_ipc_contact;
+        Vector3 g3 = Vector3::Zero();
+        if(!mollified && isfinite(r) && r > Float(0) && isfinite(rho) && rho > Float(0))
+        {
+            Vector2 G2;
+            al_friction_gradient(G2, r, rho, lambda_t, tan_rel_dx);
+            g3 = basis * G2;
+        }
+#pragma unroll
+        for(int a = 0; a < K; ++a)
+            Gs(g_offset + a).write(indices(a), w[a] * g3);
+
+        if constexpr(!GradientOnly)
+        {
+            Matrix3x3 M = Matrix3x3::Zero();
+            if(!mollified && isfinite(r) && r > Float(0) && isfinite(rho) && rho > Float(0))
+            {
+                Matrix2x2 H2x2;
+                al_friction_hessian(H2x2, r, rho, lambda_t, tan_rel_dx);
+                M = basis * H2x2 * basis.transpose();
+            }
+            IndexT off = h_offset;
+#pragma unroll
+            for(int a = 0; a < K; ++a)
+            {
+#pragma unroll
+                for(int b = a; b < K; ++b)
+                {
+                    const IndexT L = indices(a) <= indices(b) ? indices(a) : indices(b);
+                    const IndexT R = indices(a) <= indices(b) ? indices(b) : indices(a);
+                    Hs(off++).write(L, R, (w[a] * w[b]) * M);
+                }
+            }
+        }
+    }
+
+    template <bool GradientOnly>
+    __global__ void do_assemble_al_kernel(
+        cuda_tool::CDense2D<ContactCoeff>                table,
+        cuda_tool::CBufferView<IndexT>                   contact_ids,
+        cuda_tool::CBufferView<Vector3>                  Ps,
+        cuda_tool::CBufferView<Vector3>                  prev_Ps,
+        cuda_tool::CBufferView<IPCSimplexFrictionLagged> lagged,
+        cuda_tool::CBufferView<Vector4>                  al_states,
+        cuda_tool::CBufferView<Vector4i>                 PTs,
+        cuda_tool::DoubletVectorView<Float, 3>           PT_Gs,
+        cuda_tool::TripletMatrixView<Float, 3>           PT_Hs,
+        cuda_tool::CBufferView<Vector4i>                 EEs,
+        cuda_tool::DoubletVectorView<Float, 3>           EE_Gs,
+        cuda_tool::TripletMatrixView<Float, 3>           EE_Hs,
+        cuda_tool::CBufferView<Vector3i>                 PEs,
+        cuda_tool::DoubletVectorView<Float, 3>           PE_Gs,
+        cuda_tool::TripletMatrixView<Float, 3>           PE_Hs,
+        cuda_tool::CBufferView<Vector2i>                 PPs,
+        cuda_tool::DoubletVectorView<Float, 3>           PP_Gs,
+        cuda_tool::TripletMatrixView<Float, 3>           PP_Hs,
+        IndexT                                           ee_offset,
+        IndexT                                           pe_offset,
+        IndexT                                           pp_offset,
+        int                                              n)
+    {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx >= n)
+            return;
+
+        using namespace sym::codim_ipc_contact;
+        const Vector4 st  = al_states(idx);
+        const Vector2 lam = st.template head<2>();
+        const Float   rho = st[2];
+
+        if(idx < ee_offset)
+        {
+            int         i    = idx;
+            const auto& PT   = PTs(i);
+            Vector4i    cids = {contact_ids(PT[0]),
+                                contact_ids(PT[1]),
+                                contact_ids(PT[2]),
+                                contact_ids(PT[3])};
+            const Float mu   = PT_contact_coeff(table, cids).mu;
+
+            const FrictionLagged& L = lagged(idx);
+            Float                 f;
+            Vector2               beta;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, beta, basis);
+            Vector2 tan_rel_dx;
+            PT_friction_tan_rel_dx(tan_rel_dx,
+                                   basis,
+                                   beta,
+                                   prev_Ps(PT[0]),
+                                   prev_Ps(PT[1]),
+                                   prev_Ps(PT[2]),
+                                   prev_Ps(PT[3]),
+                                   Ps(PT[0]),
+                                   Ps(PT[1]),
+                                   Ps(PT[2]),
+                                   Ps(PT[3]));
+            const Float w[4] = {Float(1), Float(-1) + beta[0] + beta[1], -beta[0], -beta[1]};
+            assemble_kronecker_al_friction<GradientOnly, 4>(
+                PT, w, basis, tan_rel_dx, mu * f, rho, lam, false, PT_Gs, i * 4, PT_Hs, i * SimplexFrictionalContact::PTHalfHessianSize);
+        }
+        else if(idx < pe_offset)
+        {
+            int         i    = idx - ee_offset;
+            const auto& EE   = EEs(i);
+            Vector4i    cids = {contact_ids(EE[0]),
+                                contact_ids(EE[1]),
+                                contact_ids(EE[2]),
+                                contact_ids(EE[3])};
+            const Float mu   = EE_contact_coeff(table, cids).mu;
+
+            const FrictionLagged& L          = lagged(idx);
+            const bool            mollified  = friction_lagged_mollified(L);
+            Float                 f          = Float(0);
+            Vector2               gamma      = Vector2::Zero();
+            Matrix<Float, 3, 2>   basis      = Matrix<Float, 3, 2>::Zero();
+            Vector2               tan_rel_dx = Vector2::Zero();
+            if(!mollified)
+            {
+                unpack_friction_lagged(L, f, gamma, basis);
+                EE_friction_tan_rel_dx(tan_rel_dx,
+                                       basis,
+                                       gamma,
+                                       prev_Ps(EE[0]),
+                                       prev_Ps(EE[1]),
+                                       prev_Ps(EE[2]),
+                                       prev_Ps(EE[3]),
+                                       Ps(EE[0]),
+                                       Ps(EE[1]),
+                                       Ps(EE[2]),
+                                       Ps(EE[3]));
+            }
+            const Float w[4] = {Float(1) - gamma[0], gamma[0], gamma[1] - Float(1), -gamma[1]};
+            assemble_kronecker_al_friction<GradientOnly, 4>(
+                EE, w, basis, tan_rel_dx, mu * f, rho, lam, mollified, EE_Gs, i * 4, EE_Hs, i * SimplexFrictionalContact::EEHalfHessianSize);
+        }
+        else if(idx < pp_offset)
+        {
+            int         i  = idx - pe_offset;
+            const auto& PE = PEs(i);
+            Vector3i cids = {contact_ids(PE[0]), contact_ids(PE[1]), contact_ids(PE[2])};
+            const Float mu = PE_contact_coeff(table, cids).mu;
+
+            const FrictionLagged& L = lagged(idx);
+            Float                 f;
+            Vector2               w_lag;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, w_lag, basis);
+            const Float eta = w_lag[0];
+            Vector2     tan_rel_dx;
+            PE_friction_tan_rel_dx(tan_rel_dx,
+                                   basis,
+                                   eta,
+                                   prev_Ps(PE[0]),
+                                   prev_Ps(PE[1]),
+                                   prev_Ps(PE[2]),
+                                   Ps(PE[0]),
+                                   Ps(PE[1]),
+                                   Ps(PE[2]));
+            const Float w[3] = {Float(1), eta - Float(1), -eta};
+            assemble_kronecker_al_friction<GradientOnly, 3>(
+                PE, w, basis, tan_rel_dx, mu * f, rho, lam, false, PE_Gs, i * 3, PE_Hs, i * SimplexFrictionalContact::PEHalfHessianSize);
+        }
+        else
+        {
+            int         i    = idx - pp_offset;
+            const auto& PP   = PPs(i);
+            Vector2i    cids = {contact_ids(PP[0]), contact_ids(PP[1])};
+            const Float mu   = PP_contact_coeff(table, cids).mu;
+
+            const FrictionLagged& L = lagged(idx);
+            Float                 f;
+            Vector2               w_lag;
+            Matrix<Float, 3, 2>   basis;
+            unpack_friction_lagged(L, f, w_lag, basis);
+            Vector2 tan_rel_dx;
+            PP_friction_tan_rel_dx(
+                tan_rel_dx, basis, prev_Ps(PP[0]), prev_Ps(PP[1]), Ps(PP[0]), Ps(PP[1]));
+            const Float w[2] = {Float(1), Float(-1)};
+            assemble_kronecker_al_friction<GradientOnly, 2>(
+                PP, w, basis, tan_rel_dx, mu * f, rho, lam, false, PP_Gs, i * 2, PP_Hs, i * SimplexFrictionalContact::PPHalfHessianSize);
+        }
+    }
+
 }  // namespace
 
 void launch_ipc_simplex_frictional_contact_assembly(const IPCSimplexFrictionalContactAssemblyLaunchInfo& info)
@@ -863,6 +1063,12 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
   public:
     using SimplexFrictionalContact::SimplexFrictionalContact;
 
+    ~IPCSimplexFrictionalContact() override
+    {
+        if(al_need_check_ready)
+            cudaEventDestroy(al_need_check_ready);
+    }
+
     virtual void do_build(BuildInfo& info) override
     {
         require<IPCPipelineFlag>();
@@ -877,6 +1083,31 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
     SizeT lagged_candidates_version = ~0ull;
     SizeT lagged_tabular_version    = ~0ull;
 
+    // Moreau-Yosida AL friction state (allocated only when contact/friction_model == "al_friction").
+    cuda_tool::DeviceBuffer<Vector4>            al_states;
+    cuda_tool::DeviceBuffer<Float>              al_residuals;
+    cuda_tool::ReadbackBuffer<Float>            al_max_res;
+    cuda_tool::ReadbackBuffer<int>              al_any_need_check;
+    cudaEvent_t                                 al_need_check_ready  = nullptr;
+    cudaStream_t                                al_init_stream       = nullptr;
+    bool                                        al_need_check_synced = false;
+    cuda_tool::DeviceBuffer<unsigned long long> al_warm_keys;
+    cuda_tool::DeviceBuffer<Vector4i>           al_warm_verts;
+    cuda_tool::DeviceBuffer<Vector4>            al_warm_forces;
+    SizeT                                       al_warm_mask   = 0;
+    Float                                       al_warm_dt     = Float(0);
+    bool                                        al_warm_valid  = false;
+    bool                                        al_state_valid = false;
+    bool al_dual_updated_since_solve                           = false;
+
+    template <typename T>
+    static void loose_resize(cuda_tool::DeviceBuffer<T>& buf, SizeT size, cudaStream_t stream)
+    {
+        if(size > buf.capacity())
+            buf.reserve_discard(static_cast<SizeT>(size * 1.5) + 64, stream);
+        buf.resize_discard(size, stream);
+    }
+
     bool update_lagged(const BaseInfo& info, cudaStream_t stream)
     {
         auto candidates_version = info.friction_candidates_version();
@@ -887,23 +1118,221 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
         lagged_tabular_version    = tabular_version;
         const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
                             + info.friction_PEs().size() + info.friction_PPs().size();
-        if(total > lagged.capacity())
-            lagged.reserve_discard(static_cast<SizeT>(total * 1.5) + 64, stream);
-        lagged.resize_discard(total, stream);
+        loose_resize(lagged, total, stream);
         return true;
+    }
+
+    void ensure_al_state(const BaseInfo& info, bool update_lagged_flag, cudaStream_t stream)
+    {
+        const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
+                            + info.friction_PEs().size() + info.friction_PPs().size();
+        if(total == 0)
+        {
+            al_state_valid              = false;
+            al_dual_updated_since_solve = false;
+            return;
+        }
+        if(!update_lagged_flag && al_state_valid && al_states.size() == total)
+        {
+            if(al_need_check_ready && !al_need_check_synced && stream != al_init_stream)
+                CUDA_TOOL_CHECK(cudaStreamWaitEvent(stream, al_need_check_ready, 0));
+            return;
+        }
+
+        const Float dt = info.dt();
+        const Float dt_ratio =
+            (al_warm_valid && al_warm_dt > Float(0)) ? (dt / al_warm_dt) : Float(1.0);
+        const Float warm_scale = (isfinite(dt_ratio) && dt_ratio > Float(0)) ?
+                                     (dt_ratio * dt_ratio) :
+                                     Float(1.0);
+
+        loose_resize(al_states, total, stream);
+        al_any_need_check.resize_discard(1);
+        cuda_tool::store_value(al_any_need_check.device_data(), 0, stream);
+        launch_al_simplex_frictional_contact_lagged_init(ALSimplexFrictionalContactLaggedInitLaunchInfo{
+            .contact_tabular     = info.contact_tabular(),
+            .contact_element_ids = info.contact_element_ids(),
+            .prev_positions      = info.prev_positions(),
+            .rest_positions      = info.rest_positions(),
+            .thicknesses         = info.thicknesses(),
+            .d_hats              = info.d_hats(),
+            .vert_inv_masses     = info.vert_inv_masses(),
+            .PTs                 = info.friction_PTs(),
+            .EEs                 = info.friction_EEs(),
+            .PEs                 = info.friction_PEs(),
+            .PPs                 = info.friction_PPs(),
+            .lagged              = lagged.view(),
+            .al_states           = al_states.view(),
+            .al_any_need_check   = al_any_need_check.device_data(),
+            .warm_keys     = al_warm_valid ? al_warm_keys.data() : nullptr,
+            .warm_verts    = al_warm_valid ? al_warm_verts.data() : nullptr,
+            .warm_forces   = al_warm_valid ? al_warm_forces.data() : nullptr,
+            .warm_mask     = al_warm_valid ? al_warm_mask : 0,
+            .warm_scale    = warm_scale,
+            .update_lagged = update_lagged_flag,
+            .eps_velocity  = info.eps_velocity(),
+            .dt            = dt,
+            .stream        = stream});
+        al_any_need_check.enqueue_copy(stream);
+        if(!al_need_check_ready)
+            CUDA_TOOL_CHECK(cudaEventCreateWithFlags(&al_need_check_ready, cudaEventDisableTiming));
+        CUDA_TOOL_CHECK(cudaEventRecord(al_need_check_ready, stream));
+        al_init_stream              = stream;
+        al_need_check_synced        = false;
+        al_state_valid              = true;
+        al_dual_updated_since_solve = false;
+    }
+
+    virtual void do_reset_al_friction(bool clear_warm_start) override
+    {
+        al_state_valid              = false;
+        al_dual_updated_since_solve = false;
+        if(clear_warm_start)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            al_warm_dt    = Float(0);
+        }
+    }
+
+    virtual Float do_update_al_friction(BaseInfo& info, Float eps_vh) override
+    {
+        if(!info.is_al_friction() || !al_state_valid)
+            return Float(0);
+
+        const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
+                            + info.friction_PEs().size() + info.friction_PPs().size();
+        if(total == 0 || al_states.size() != total)
+            return Float(0);
+
+        // If no contact hit the stiffness ceiling or received a warm-start at
+        // frame start, outer pass 0 already satisfies ||u|| <= eps_vh in stick
+        // and exact r*u_hat in slip: skip kernel, reduction, and host sync.
+        // Synchronize the init copy event once per frame before reading the
+        // host flag (no-op when line search already synced the GPU).
+        if(al_need_check_ready && !al_need_check_synced)
+        {
+            CUDA_TOOL_CHECK(cudaEventSynchronize(al_need_check_ready));
+            al_need_check_synced = true;
+        }
+        if(al_any_need_check.size() > 0 && al_any_need_check[0] == 0)
+            return Float(0);
+
+        cudaStream_t stream = cuda_tool::default_stream();
+        loose_resize(al_residuals, total, stream);
+        launch_al_simplex_frictional_contact_dual_update(ALSimplexFrictionalContactDualUpdateLaunchInfo{
+            .contact_tabular     = info.contact_tabular(),
+            .contact_element_ids = info.contact_element_ids(),
+            .positions           = info.positions(),
+            .prev_positions      = info.prev_positions(),
+            .lagged              = lagged.cview(),
+            .PTs                 = info.friction_PTs(),
+            .EEs                 = info.friction_EEs(),
+            .PEs                 = info.friction_PEs(),
+            .PPs                 = info.friction_PPs(),
+            .al_states           = al_states.view(),
+            .al_residuals        = al_residuals.view(),
+            .eps_vh              = eps_vh,
+            .stream              = stream});
+        al_dual_updated_since_solve = true;
+        al_max_res.resize_discard(1);
+        cuda_tool::DeviceReduce(stream).Max(al_residuals.data(), al_max_res.device_data(), total);
+        al_max_res.enqueue_copy(stream);
+        CUDA_TOOL_CHECK(cudaStreamSynchronize(stream));
+        return al_max_res[0];
+    }
+
+    virtual void do_save_al_friction_warm_start(BaseInfo& info) override
+    {
+        if(!info.is_al_friction() || !al_state_valid)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            return;
+        }
+        const SizeT total = info.friction_PTs().size() + info.friction_EEs().size()
+                            + info.friction_PEs().size() + info.friction_PPs().size();
+        if(total == 0 || al_states.size() != total)
+        {
+            al_warm_valid = false;
+            al_warm_mask  = 0;
+            return;
+        }
+
+        SizeT active_cap = 256;
+        while(active_cap < total * 2)
+            active_cap <<= 1;
+
+        cudaStream_t stream = cuda_tool::default_stream();
+        if(active_cap > al_warm_keys.size())
+        {
+            al_warm_keys.resize_discard(active_cap, stream);
+            al_warm_verts.resize_discard(active_cap, stream);
+            al_warm_forces.resize_discard(active_cap, stream);
+        }
+        CUDA_TOOL_CHECK(cudaMemsetAsync(
+            al_warm_keys.data(), 0, active_cap * sizeof(unsigned long long), stream));
+
+        const SizeT mask = active_cap - 1;
+        launch_al_simplex_frictional_contact_save_warm_start(ALSimplexFrictionalContactSaveWarmStartLaunchInfo{
+            .contact_tabular      = info.contact_tabular(),
+            .contact_element_ids  = info.contact_element_ids(),
+            .positions            = info.positions(),
+            .prev_positions       = info.prev_positions(),
+            .lagged               = lagged.cview(),
+            .al_states            = al_states.cview(),
+            .PTs                  = info.friction_PTs(),
+            .EEs                  = info.friction_EEs(),
+            .PEs                  = info.friction_PEs(),
+            .PPs                  = info.friction_PPs(),
+            .warm_keys            = al_warm_keys.data(),
+            .warm_verts           = al_warm_verts.data(),
+            .warm_forces          = al_warm_forces.data(),
+            .warm_mask            = mask,
+            .use_post_dual_lambda = al_dual_updated_since_solve,
+            .stream               = stream});
+        al_warm_mask  = mask;
+        al_warm_dt    = info.dt();
+        al_warm_valid = true;
     }
 
     virtual void do_compute_energy(EnergyInfo& info) override
     {
         bool update = update_lagged(info, info.stream());
-        launch_ipc_simplex_frictional_contact_energy(IPCSimplexFrictionalContactEnergyLaunchInfo{
+        if(!info.is_al_friction())
+        {
+            launch_ipc_simplex_frictional_contact_energy(IPCSimplexFrictionalContactEnergyLaunchInfo{
+                .contact_tabular     = info.contact_tabular(),
+                .contact_element_ids = info.contact_element_ids(),
+                .positions           = info.positions(),
+                .prev_positions      = info.prev_positions(),
+                .rest_positions      = info.rest_positions(),
+                .thicknesses         = info.thicknesses(),
+                .d_hats              = info.d_hats(),
+                .PTs                 = info.friction_PTs(),
+                .EEs                 = info.friction_EEs(),
+                .PEs                 = info.friction_PEs(),
+                .PPs                 = info.friction_PPs(),
+                .PT_energies         = info.friction_PT_energies(),
+                .EE_energies         = info.friction_EE_energies(),
+                .PE_energies         = info.friction_PE_energies(),
+                .PP_energies         = info.friction_PP_energies(),
+                .lagged              = lagged.view(),
+                .update_lagged       = update,
+                .eps_velocity        = info.eps_velocity(),
+                .dt                  = info.dt(),
+                .stream              = info.stream()});
+            return;
+        }
+
+        ensure_al_state(info, update, info.stream());
+        launch_al_simplex_frictional_contact_energy(ALSimplexFrictionalContactEnergyLaunchInfo{
             .contact_tabular     = info.contact_tabular(),
             .contact_element_ids = info.contact_element_ids(),
             .positions           = info.positions(),
             .prev_positions      = info.prev_positions(),
-            .rest_positions      = info.rest_positions(),
-            .thicknesses         = info.thicknesses(),
-            .d_hats              = info.d_hats(),
+            .lagged              = lagged.cview(),
+            .al_states           = al_states.cview(),
             .PTs                 = info.friction_PTs(),
             .EEs                 = info.friction_EEs(),
             .PEs                 = info.friction_PEs(),
@@ -912,42 +1341,90 @@ class IPCSimplexFrictionalContact final : public SimplexFrictionalContact
             .EE_energies         = info.friction_EE_energies(),
             .PE_energies         = info.friction_PE_energies(),
             .PP_energies         = info.friction_PP_energies(),
-            .lagged              = lagged.view(),
-            .update_lagged       = update,
-            .eps_velocity        = info.eps_velocity(),
-            .dt                  = info.dt(),
             .stream              = info.stream()});
     }
 
     virtual void do_assemble(ContactInfo& info) override
     {
         bool update = update_lagged(info, info.stream());
-        launch_ipc_simplex_frictional_contact_assembly(IPCSimplexFrictionalContactAssemblyLaunchInfo{
-            .contact_tabular     = info.contact_tabular(),
-            .contact_element_ids = info.contact_element_ids(),
-            .positions           = info.positions(),
-            .prev_positions      = info.prev_positions(),
-            .rest_positions      = info.rest_positions(),
-            .thicknesses         = info.thicknesses(),
-            .d_hats              = info.d_hats(),
-            .PTs                 = info.friction_PTs(),
-            .EEs                 = info.friction_EEs(),
-            .PEs                 = info.friction_PEs(),
-            .PPs                 = info.friction_PPs(),
-            .PT_gradients        = info.friction_PT_gradients(),
-            .PT_hessians         = info.friction_PT_hessians(),
-            .EE_gradients        = info.friction_EE_gradients(),
-            .EE_hessians         = info.friction_EE_hessians(),
-            .PE_gradients        = info.friction_PE_gradients(),
-            .PE_hessians         = info.friction_PE_hessians(),
-            .PP_gradients        = info.friction_PP_gradients(),
-            .PP_hessians         = info.friction_PP_hessians(),
-            .lagged              = lagged.view(),
-            .update_lagged       = update,
-            .eps_velocity        = info.eps_velocity(),
-            .dt                  = info.dt(),
-            .gradient_only       = info.gradient_only(),
-            .stream              = info.stream()});
+        if(!info.is_al_friction())
+        {
+            launch_ipc_simplex_frictional_contact_assembly(IPCSimplexFrictionalContactAssemblyLaunchInfo{
+                .contact_tabular     = info.contact_tabular(),
+                .contact_element_ids = info.contact_element_ids(),
+                .positions           = info.positions(),
+                .prev_positions      = info.prev_positions(),
+                .rest_positions      = info.rest_positions(),
+                .thicknesses         = info.thicknesses(),
+                .d_hats              = info.d_hats(),
+                .PTs                 = info.friction_PTs(),
+                .EEs                 = info.friction_EEs(),
+                .PEs                 = info.friction_PEs(),
+                .PPs                 = info.friction_PPs(),
+                .PT_gradients        = info.friction_PT_gradients(),
+                .PT_hessians         = info.friction_PT_hessians(),
+                .EE_gradients        = info.friction_EE_gradients(),
+                .EE_hessians         = info.friction_EE_hessians(),
+                .PE_gradients        = info.friction_PE_gradients(),
+                .PE_hessians         = info.friction_PE_hessians(),
+                .PP_gradients        = info.friction_PP_gradients(),
+                .PP_hessians         = info.friction_PP_hessians(),
+                .lagged              = lagged.view(),
+                .update_lagged       = update,
+                .eps_velocity        = info.eps_velocity(),
+                .dt                  = info.dt(),
+                .gradient_only       = info.gradient_only(),
+                .stream              = info.stream()});
+            return;
+        }
+
+        const auto layout =
+            make_contact_type_contiguous_layout<IndexT>(info.friction_PTs().size(),
+                                                        info.friction_EEs().size(),
+                                                        info.friction_PEs().size(),
+                                                        info.friction_PPs().size());
+        const IndexT total = layout.pp_end;
+        if(total == 0)
+            return;
+
+        ensure_al_state(info, update, info.stream());
+        al_dual_updated_since_solve = false;
+
+        auto launch = [&]<bool GradientOnly>()
+        {
+            auto      k          = do_assemble_al_kernel<GradientOnly>;
+            const int block_size = cuda_tool::spread_block_dim;
+            const int grid_size  = cuda_tool::spread_grid_dim(total);
+            k<<<grid_size, block_size, 0, info.stream()>>>(
+                info.contact_tabular().viewer(),
+                info.contact_element_ids().viewer(),
+                info.positions().viewer(),
+                info.prev_positions().viewer(),
+                lagged.cview(),
+                al_states.cview(),
+                info.friction_PTs().viewer(),
+                info.friction_PT_gradients(),
+                info.friction_PT_hessians(),
+                info.friction_EEs().viewer(),
+                info.friction_EE_gradients(),
+                info.friction_EE_hessians(),
+                info.friction_PEs().viewer(),
+                info.friction_PE_gradients(),
+                info.friction_PE_hessians(),
+                info.friction_PPs().viewer(),
+                info.friction_PP_gradients(),
+                info.friction_PP_hessians(),
+                layout.pt_end,
+                layout.ee_end,
+                layout.pe_end,
+                total);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        };
+
+        if(info.gradient_only())
+            launch.operator()<true>();
+        else
+            launch.operator()<false>();
     }
 };
 

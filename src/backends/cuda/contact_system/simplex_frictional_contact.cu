@@ -211,6 +211,18 @@ void SimplexFrictionalContact::do_assemble(GlobalContactManager::GradientHessian
     do_assemble(this_info);
 }
 
+Float SimplexFrictionalContact::do_update_al_friction(Float eps_vh)
+{
+    BaseInfo this_info{&m_impl};
+    return do_update_al_friction(this_info, eps_vh);
+}
+
+void SimplexFrictionalContact::do_save_al_friction_warm_start()
+{
+    BaseInfo this_info{&m_impl};
+    do_save_al_friction_warm_start(this_info);
+}
+
 cuda_tool::CBufferView<Vector4i> SimplexFrictionalContact::PTs() const
 {
     return m_impl.simplex_trajectory_filter->friction_PTs();
@@ -369,6 +381,16 @@ Float SimplexFrictionalContact::BaseInfo::dt() const
 Float SimplexFrictionalContact::BaseInfo::eps_velocity() const
 {
     return m_impl->global_contact_manager->eps_velocity();
+}
+
+bool SimplexFrictionalContact::BaseInfo::is_al_friction() const
+{
+    return m_impl->global_contact_manager->is_al_friction();
+}
+
+cuda_tool::CBufferView<Float> SimplexFrictionalContact::BaseInfo::vert_inv_masses() const
+{
+    return m_impl->global_contact_manager->vert_inv_masses();
 }
 }  // namespace uipc::backend::cuda
 

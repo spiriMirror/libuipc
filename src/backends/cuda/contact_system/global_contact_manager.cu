@@ -41,7 +41,10 @@
 #include <global_geometry/global_simplicial_surface_manager.h>
 #include <contact_system/adaptive_contact_parameter_reporter.h>
 #include <finite_element/finite_element_method.h>
+#include <finite_element/finite_element_vertex_reporter.h>
+#include <finite_element/fem_linear_subsystem.h>
 #include <affine_body/affine_body_dynamics.h>
+#include <affine_body/affine_body_vertex_reporter.h>
 #include <numeric>
 #include <cmath>
 #include <utility>
@@ -202,6 +205,42 @@ namespace
             Ps(PP[0]), Ps(PP[1]), dxs(PP[0]), dxs(PP[1]), eta, thickness, 1000, toi);
         tois(i) = hit ? toi : Float(1.0);
     }
+
+    __global__ void fill_fem_vert_inv_masses_kernel(cuda_tool::BufferView<Float> inv_masses,
+                                                    cuda_tool::CBufferView<Float> masses,
+                                                    cuda_tool::CBufferView<Float> base_stiffness,
+                                                    cuda_tool::CBufferView<IndexT> is_fixed,
+                                                    int n)
+    {
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= n)
+            return;
+        const Float m = masses(i);
+        const Float k_base =
+            (i < static_cast<int>(base_stiffness.size()) && base_stiffness(i) > m) ?
+                base_stiffness(i) :
+                m;
+        inv_masses(i) = (!is_fixed(i) && k_base > Float(0) && isfinite(k_base)) ?
+                            (Float(1.0) / k_base) :
+                            Float(0.0);
+    }
+
+    __global__ void fill_abd_vert_inv_masses_kernel(
+        cuda_tool::BufferView<Float>                inv_masses,
+        cuda_tool::CBufferView<IndexT>              v2b,
+        cuda_tool::CBufferView<ABDJacobiDyadicMass> body_masses,
+        cuda_tool::CBufferView<IndexT>              body_is_fixed,
+        int                                         n)
+    {
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if(i >= n)
+            return;
+        const IndexT b = v2b(i);
+        const Float  m = static_cast<Float>(body_masses(b).mass());
+        inv_masses(i)  = (!body_is_fixed(b) && m > Float(0) && isfinite(m)) ?
+                             (Float(1.0) / m) :
+                             Float(0.0);
+    }
 }  // namespace
 
 REGISTER_SIM_SYSTEM(GlobalContactManager);
@@ -214,7 +253,10 @@ void GlobalContactManager::do_build()
     m_impl.global_trajectory_filter = find<GlobalTrajectoryFilter>();
     m_impl.global_surface_manager   = find<GlobalSimplicialSurfaceManager>();
     m_impl.finite_element_method    = find<FiniteElementMethod>();
-    m_impl.affine_body_dynamics     = find<AffineBodyDynamics>();
+    m_impl.finite_element_vertex_reporter = find<FiniteElementVertexReporter>();
+    m_impl.fem_linear_subsystem           = find<FEMLinearSubsystem>();
+    m_impl.affine_body_dynamics           = find<AffineBodyDynamics>();
+    m_impl.affine_body_vertex_reporter    = find<AffineBodyVertexReporter>();
 
 
     auto d_hat_attr = config.find<Float>("contact/d_hat");
@@ -225,6 +267,16 @@ void GlobalContactManager::do_build()
 
     auto eps_velocity_attr = config.find<Float>("contact/eps_velocity");
     m_impl.eps_velocity    = eps_velocity_attr->view()[0];
+
+    auto fric_enable_attr  = config.find<IndexT>("contact/friction/enable");
+    auto constitution_attr = config.find<std::string>("contact/constitution");
+    auto friction_model_attr = config.find<std::string>("contact/friction_model");
+    m_impl.friction_model = friction_model_attr ? friction_model_attr->view()[0] :
+                                                  std::string{"ipc_friction"};
+    const bool fric_enabled = fric_enable_attr && fric_enable_attr->view()[0] != 0;
+    const bool ipc_pipeline = !constitution_attr || constitution_attr->view()[0] == "ipc";
+    m_impl.al_friction_enabled =
+        fric_enabled && ipc_pipeline && (m_impl.friction_model == "al_friction");
 
     auto cfl_enable_attr = config.find<IndexT>("cfl/enable");
     m_impl.cfl_enabled   = cfl_enable_attr->view()[0] != 0;
@@ -351,6 +403,8 @@ void GlobalContactManager::Impl::init(WorldVisitor& world)
     // 2) vertex contact info
     vert_is_active_contact.resize(global_vertex_manager->positions().size(), 0);
     vert_disp_norms.resize(global_vertex_manager->positions().size(), 0.0);
+    if(al_friction_enabled)
+        refresh_vert_inv_masses();
 
     // 3) reporters
     auto contact_reporter_view = contact_reporters.view();
@@ -668,6 +722,113 @@ void GlobalContactManager::Impl::launch_feasible_step(cudaStream_t stream)
     feasible_pending = true;
 }
 
+bool GlobalContactManager::Impl::refresh_vert_inv_masses()
+{
+    const SizeT total_verts = global_vertex_manager->positions().size();
+    const SizeT fem_off = (finite_element_method && finite_element_vertex_reporter) ?
+                              finite_element_vertex_reporter->vertex_offset() :
+                              0;
+    const SizeT fem_cnt = (finite_element_method && finite_element_vertex_reporter) ?
+                              finite_element_vertex_reporter->vertex_count() :
+                              0;
+    const SizeT abd_off = (affine_body_dynamics && affine_body_vertex_reporter) ?
+                              affine_body_vertex_reporter->vertex_offset() :
+                              0;
+    const SizeT abd_cnt = (affine_body_dynamics && affine_body_vertex_reporter) ?
+                              affine_body_vertex_reporter->vertex_count() :
+                              0;
+
+    const bool had_layout     = (inv_mass_layout_total != ~0ull);
+    const bool layout_changed = (total_verts != inv_mass_layout_total)
+                                || (fem_off != inv_mass_layout_fem_off)
+                                || (fem_cnt != inv_mass_layout_fem_cnt)
+                                || (abd_off != inv_mass_layout_abd_off)
+                                || (abd_cnt != inv_mass_layout_abd_cnt);
+
+    vert_inv_masses.resize_discard(total_verts);
+    if(total_verts == 0)
+    {
+        inv_mass_layout_total = 0;
+        return had_layout && layout_changed;
+    }
+
+    if(layout_changed)
+    {
+        CUDA_TOOL_CHECK(cudaMemsetAsync(vert_inv_masses.data(),
+                                        0,
+                                        total_verts * sizeof(Float),
+                                        cuda_tool::default_stream()));
+        inv_mass_layout_total   = total_verts;
+        inv_mass_layout_fem_off = fem_off;
+        inv_mass_layout_fem_cnt = fem_cnt;
+        inv_mass_layout_abd_off = abd_off;
+        inv_mass_layout_abd_cnt = abd_cnt;
+    }
+
+    if(finite_element_method && finite_element_vertex_reporter)
+    {
+        UIPC_ASSERT(fem_cnt == finite_element_method->masses().size(),
+                    "FEM vertex count mismatch when computing inverse masses");
+        if(fem_cnt > 0)
+        {
+            const int                     n = static_cast<int>(fem_cnt);
+            auto                          k = fill_fem_vert_inv_masses_kernel;
+            cuda_tool::CBufferView<Float> fem_base =
+                fem_linear_subsystem ? fem_linear_subsystem->vert_base_stiffness() :
+                                       cuda_tool::CBufferView<Float>{};
+            k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, nullptr>>>(
+                vert_inv_masses.view(fem_off, fem_cnt),
+                finite_element_method->masses().cview(),
+                fem_base,
+                finite_element_method->is_fixed().cview(),
+                n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
+    }
+
+    if(affine_body_dynamics && affine_body_vertex_reporter)
+    {
+        UIPC_ASSERT(abd_cnt == affine_body_dynamics->v2b().size(),
+                    "ABD vertex count mismatch when computing inverse masses");
+        if(abd_cnt > 0)
+        {
+            const int n = static_cast<int>(abd_cnt);
+            auto      k = fill_abd_vert_inv_masses_kernel;
+            k<<<cuda_tool::spread_grid_dim(n), cuda_tool::spread_block_dim, 0, nullptr>>>(
+                vert_inv_masses.view(abd_off, abd_cnt),
+                affine_body_dynamics->v2b().cview(),
+                affine_body_dynamics->body_masses().cview(),
+                affine_body_dynamics->body_is_fixed().cview(),
+                n);
+            CUDA_TOOL_CHECK(cudaGetLastError());
+        }
+    }
+    return had_layout && layout_changed;
+}
+
+void GlobalContactManager::Impl::reset_al_friction(bool clear_warm_start)
+{
+    clear_warm_start |= std::exchange(should_discard_al_warm_start, false);
+    if(clear_warm_start && fem_linear_subsystem)
+        fem_linear_subsystem->invalidate_al_base_stiffness();
+    for(auto* reporter : contact_reporters.view())
+        reporter->reset_al_friction(clear_warm_start);
+}
+
+Float GlobalContactManager::Impl::update_al_friction(Float eps_vh)
+{
+    Float max_res = Float(0);
+    for(auto* reporter : contact_reporters.view())
+        max_res = std::max(max_res, reporter->update_al_friction(eps_vh));
+    return max_res;
+}
+
+void GlobalContactManager::Impl::save_al_friction_warm_start()
+{
+    for(auto* reporter : contact_reporters.view())
+        reporter->save_al_friction_warm_start();
+}
+
 }  // namespace uipc::backend::cuda
 
 
@@ -703,6 +864,33 @@ void GlobalContactManager::launch_feasible_step(cudaStream_t stream)
 Float GlobalContactManager::finish_feasible_step()
 {
     return m_impl.finish_feasible_step();
+}
+
+bool GlobalContactManager::refresh_vert_inv_masses()
+{
+    return m_impl.refresh_vert_inv_masses();
+}
+
+void GlobalContactManager::require_discard_friction()
+{
+    m_impl.should_discard_al_warm_start = true;
+    if(m_impl.al_friction_enabled)
+        m_impl.reset_al_friction(true);
+}
+
+void GlobalContactManager::reset_al_friction(bool clear_warm_start)
+{
+    m_impl.reset_al_friction(clear_warm_start);
+}
+
+Float GlobalContactManager::update_al_friction(Float eps_vh)
+{
+    return m_impl.update_al_friction(eps_vh);
+}
+
+void GlobalContactManager::save_al_friction_warm_start()
+{
+    m_impl.save_al_friction_warm_start();
 }
 
 
@@ -745,6 +933,21 @@ Float GlobalContactManager::kappa_upper_bound() const
 bool GlobalContactManager::cfl_enabled() const
 {
     return m_impl.cfl_enabled;
+}
+
+const std::string& GlobalContactManager::friction_model() const noexcept
+{
+    return m_impl.friction_model;
+}
+
+bool GlobalContactManager::is_al_friction() const noexcept
+{
+    return m_impl.al_friction_enabled;
+}
+
+cuda_tool::CBufferView<Float> GlobalContactManager::vert_inv_masses() const noexcept
+{
+    return m_impl.vert_inv_masses.cview();
 }
 
 void GlobalContactManager::add_reporter(ContactReporter* reporter)

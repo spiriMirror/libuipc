@@ -174,6 +174,37 @@ $$
 \end{cases}
 $$
 
+## Friction models (`ipc_friction` versus `al_friction`)
+
+`contact/friction_model` selects the tangential friction formulation on the
+standard `"ipc"` pipeline (with `contact/friction/enable = 1`):
+
+- `"ipc_friction"` (default): the classic C1-smoothed IPC friction potential
+  with smoothing radius $\epsilon_{vh} = \epsilon_{v,\mathrm{eff}} \Delta t$.
+  Supports forward and differentiable (`diff_sim`) simulations.
+- `"al_friction"`: Moreau-Yosida augmented-Lagrangian Coulomb friction. Each
+  contact pair holds a packed 32-byte state $(\lambda_T, \rho_T, r_{\mathrm{prev}})$
+  with a low-start bounded stiffness
+  $\rho_T = \min(\mu f / \epsilon_{vh},\, \max(250\, k_{\mathrm{eff}},\, 10\, f / \hat{d}))$,
+  assembled with the globally PSD Huber-Moreau quadratic majorizer
+  $H_{2\times 2} = \min(\rho_T,\, \rho_T r / \|q\|) I_2$ ($q = \lambda_T + \rho_T u$).
+  At the end of each converged frame, strictly interior sticking contacts
+  ($\|q\| < 0.90 r$) save their world-space tangential force into a persistent
+  GPU hash table and warm-start the next frame's $\lambda_T$ whenever normal
+  load and tangent plane remain continuous (sliding contacts are never saved,
+  eliminating directional lag). Whenever any contact hits the stiffness cap or
+  receives a warm-start, outer dual updates refine $\lambda_T$ and grow stalled
+  stick penalties by $4\times$ until $\max_i \mathrm{res}_i \le \epsilon_{vh}$
+  (up to 6 outer updates, with early stagnation exit). When no contact is
+  capped or warm-started, outer dual checks are skipped completely; cross-frame
+  warm-starting still eliminates steady static creep even at large $\epsilon_v$,
+  while small $\epsilon_v$ (`1e-4`–`1e-5`) stays well-conditioned with zero
+  line-search oscillation.
+
+`"al_friction"` currently requires `contact/constitution = "ipc"` and
+`diff_sim/enable = 0`; combining it with `"al-ipc"` or differentiable
+simulation reports an initialization error.
+
 ## IPC versus AL-IPC
 
 `contact/constitution = "ipc"` is the default, broadly exercised pipeline.

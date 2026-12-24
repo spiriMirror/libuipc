@@ -64,6 +64,8 @@ class SimplexFrictionalContact : public ContactReporter
         cuda_tool::CBufferView<Float>          d_hats() const;
         Float                                  dt() const;
         Float                                  eps_velocity() const;
+        bool                                   is_al_friction() const;
+        cuda_tool::CBufferView<Float>          vert_inv_masses() const;
 
         // Change whenever the friction pairs (recorded with the frame-start
         // positions) or the contact coefficients change.
@@ -211,9 +213,15 @@ class SimplexFrictionalContact : public ContactReporter
     cuda_tool::CTripletMatrixView<Float, 3> PP_hessians() const;
 
   protected:
-    virtual void do_build(BuildInfo& info)           = 0;
-    virtual void do_compute_energy(EnergyInfo& info) = 0;
-    virtual void do_assemble(ContactInfo& info)      = 0;
+    virtual void  do_build(BuildInfo& info)           = 0;
+    virtual void  do_compute_energy(EnergyInfo& info) = 0;
+    virtual void  do_assemble(ContactInfo& info)      = 0;
+    virtual void  do_reset_al_friction(bool clear_warm_start) override {}
+    virtual Float do_update_al_friction(BaseInfo& info, Float eps_vh)
+    {
+        return Float(0);
+    }
+    virtual void do_save_al_friction_warm_start(BaseInfo& info) {}
 
   private:
     virtual void do_report_energy_extent(GlobalContactManager::EnergyExtentInfo& info) override final;
@@ -223,7 +231,9 @@ class SimplexFrictionalContact : public ContactReporter
     virtual void do_report_gradient_hessian_extent(
         GlobalContactManager::GradientHessianExtentInfo& info) override final;
     virtual void do_assemble(GlobalContactManager::GradientHessianInfo& info) override final;
-    virtual void do_build(ContactReporter::BuildInfo& info) override final;
+    virtual void  do_build(ContactReporter::BuildInfo& info) override final;
+    virtual Float do_update_al_friction(Float eps_vh) override final;
+    virtual void  do_save_al_friction_warm_start() override final;
 
     Impl m_impl;
 };

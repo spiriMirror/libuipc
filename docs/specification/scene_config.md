@@ -202,6 +202,7 @@ termination logic and tuning guidance.
 | `contact/d_hat` | float, m | `0.01` | `> 0` | Absolute IPC activation distance. Set `d_hat_relative = 0.0` to use it. A positive relative value takes precedence. |
 | `contact/d_hat_relative` | float, dimensionless | `0.0` | `> 0` enables, `<= 0` disables | A positive value overrides `d_hat` with this fraction of the initial scene bounding box diagonal. [Switch modes](#contact-activation-distance). |
 | `contact/friction/enable` | flag | `1` | `0`, `1` | Enables frictional contact terms. Normal non-penetration remains active when disabled. |
+| `contact/friction_model` | string | `"ipc_friction"` | `"ipc_friction"`, `"al_friction"` | Selects C1-smoothed IPC friction (`"ipc_friction"`) or Moreau-Yosida augmented-Lagrangian Coulomb friction (`"al_friction"`, standard `"ipc"` forward pipeline only). |
 | `contact/eps_velocity` | float, m/s | `0.01` | `> 0` | Absolute friction transition velocity. |
 | `contact/eps_velocity_relative` | float | `0.0` | `> 0` enables; `<= 0` disables | Overrides `eps_velocity` with `value * rest_scene_bbox_diagonal`. |
 | `contact/constitution` | string | `"ipc"` | `"ipc"`, `"al-ipc"` | Selects the standard IPC or augmented-Lagrangian IPC pipeline. |

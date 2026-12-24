@@ -41,7 +41,10 @@ class GlobalTrajectoryFilter;
 class GlobalSimplicialSurfaceManager;
 class AdaptiveContactParameterReporter;
 class FiniteElementMethod;
+class FiniteElementVertexReporter;
+class FEMLinearSubsystem;
 class AffineBodyDynamics;
+class AffineBodyVertexReporter;
 
 class GlobalContactManager final : public SimSystem
 {
@@ -91,14 +94,23 @@ class GlobalContactManager final : public SimSystem
         void  launch_feasible_step(cudaStream_t stream);
         Float finish_feasible_step();
         Float compute_feasible_step();
+        bool  refresh_vert_inv_masses();
+        void  reset_al_friction(bool clear_warm_start);
+        Float update_al_friction(Float eps_vh);
+        void  save_al_friction_warm_start();
 
         SimSystemSlot<GlobalVertexManager>            global_vertex_manager;
         SimSystemSlot<GlobalTrajectoryFilter>         global_trajectory_filter;
         SimSystemSlot<GlobalSimplicialSurfaceManager> global_surface_manager;
         SimSystemSlot<FiniteElementMethod>            finite_element_method;
-        SimSystemSlot<AffineBodyDynamics>             affine_body_dynamics;
+        SimSystemSlot<FiniteElementVertexReporter> finite_element_vertex_reporter;
+        SimSystemSlot<FEMLinearSubsystem>       fem_linear_subsystem;
+        SimSystemSlot<AffineBodyDynamics>       affine_body_dynamics;
+        SimSystemSlot<AffineBodyVertexReporter> affine_body_vertex_reporter;
 
-        bool cfl_enabled = false;
+        bool        cfl_enabled         = false;
+        std::string friction_model      = "ipc_friction";
+        bool        al_friction_enabled = false;
 
         S<cuda_tool::DeviceBuffer2D<ContactCoeff>> contact_tabular;
         // Incremented whenever the contact tabular is exchanged or adapted.
@@ -131,23 +143,33 @@ class GlobalContactManager final : public SimSystem
 
         cuda_tool::DeviceBuffer<IndexT> vert_is_active_contact;
         cuda_tool::DeviceBuffer<Float>  vert_disp_norms;
+        cuda_tool::DeviceBuffer<Float>  vert_inv_masses;
+        SizeT                           inv_mass_layout_total   = ~0ull;
+        SizeT                           inv_mass_layout_fem_off = 0;
+        SizeT                           inv_mass_layout_fem_cnt = 0;
+        SizeT                           inv_mass_layout_abd_off = 0;
+        SizeT                           inv_mass_layout_abd_cnt = 0;
         cuda_tool::DeviceVar<Float>     max_disp_norm;
 
         cuda_tool::DeviceBuffer<Float> feasible_tois;
         // the reduction stores the minimum straight into the read-back
         // buffer (no copy follows it on the mapped path)
         cuda_tool::ReadbackBuffer<Float> min_feasible_toi;
-        cudaStream_t                     feasible_stream  = nullptr;
-        bool                             feasible_pending = false;
+        cudaStream_t                     feasible_stream              = nullptr;
+        bool                             feasible_pending             = false;
+        bool                             should_discard_al_warm_start = false;
 
         SimSystemSlotCollection<ContactReporter> contact_reporters;
         SimSystemSlotCollection<ContactReceiver> contact_receivers;
         SimSystemSlot<AdaptiveContactParameterReporter> adaptive_contact_parameter_reporter;
     };
 
-    Float d_hat() const;
-    Float eps_velocity() const;
-    bool  cfl_enabled() const;
+    Float                         d_hat() const;
+    Float                         eps_velocity() const;
+    bool                          cfl_enabled() const;
+    const std::string&            friction_model() const noexcept;
+    bool                          is_al_friction() const noexcept;
+    cuda_tool::CBufferView<Float> vert_inv_masses() const noexcept;
 
     // Scene-adaptive kappa corridor (Stiff-GIPC suggestKappa/upperBoundKappa
     // with the dt^2 conversion); <= 0 = not computable, use config fallback
@@ -170,6 +192,7 @@ class GlobalContactManager final : public SimSystem
     friend class SimEngine;
     friend class ContactLineSearchReporter;
     friend class GlobalTrajectoryFilter;
+    friend class GlobalVertexManager;
     friend class ContactExporterManager;
     friend class GlobalDiffContactManager;
 
@@ -189,6 +212,11 @@ class GlobalContactManager final : public SimSystem
     // finish_feasible_step() waits for that stream and returns the step.
     void  launch_feasible_step(cudaStream_t stream);
     Float finish_feasible_step();
+    bool  refresh_vert_inv_masses();
+    void  require_discard_friction();
+    void  reset_al_friction(bool clear_warm_start = false);
+    Float update_al_friction(Float eps_vh);
+    void  save_al_friction_warm_start();
 
 
     friend class ContactReporter;

@@ -46,6 +46,7 @@
 #include <diff_sim/global_diff_sim_manager.h>
 #include <newton_tolerance/newton_tolerance_manager.h>
 #include <time_integrator/time_integrator_manager.h>
+#include <limits>
 #include <utility>
 
 namespace uipc::backend::cuda
@@ -441,15 +442,26 @@ void SimEngine::advance()
             m_frame_active_set_reused = reused_active_set;
             if(!reused_active_set)
                 detect_dcd_candidates(false);
+
+            bool al_layout_changed = false;
+            if(m_al_friction_enabled && m_global_contact_manager)
+                al_layout_changed = m_global_contact_manager->refresh_vert_inv_masses();
+
             compute_adaptive_kappa();
+
+            if(m_al_friction_enabled && m_global_contact_manager)
+                m_global_contact_manager->reset_al_friction(al_layout_changed);
 
             // 4. Nonlinear-Newton Iteration
             m_newton_tolerance_manager->pre_newton(m_current_frame);
 
-            auto newton_max_iter = m_newton_max_iter->view()[0];
-            auto newton_min_iter = m_newton_min_iter->view()[0];
-            beta                 = 1.0;
-            IndexT newton_iter   = 0;
+            auto newton_max_iter                = m_newton_max_iter->view()[0];
+            auto newton_min_iter                = m_newton_min_iter->view()[0];
+            beta                                = 1.0;
+            IndexT           newton_iter        = 0;
+            IndexT           al_outer_iter      = 0;
+            constexpr IndexT max_al_outer_iters = 6;
+            Float prev_max_al_res = std::numeric_limits<Float>::infinity();
 
             // Energy of the last line-search trial, valid until the frame
             // ends. The next Newton iteration starts at that trial's position:
@@ -753,6 +765,35 @@ void SimEngine::advance()
                     bool terminated = converged && (newton_iter + 1 >= newton_min_iter);
                     if(terminated)
                     {
+                        if(m_al_friction_enabled && m_global_contact_manager
+                           && al_outer_iter < max_al_outer_iters)
+                        {
+                            const Float eps_vh = m_global_contact_manager->eps_velocity()
+                                                 * m_dt->view()[0];
+                            const Float max_al_res =
+                                m_global_contact_manager->update_al_friction(eps_vh);
+                            const bool stalled =
+                                al_outer_iter >= 2
+                                && max_al_res >= prev_max_al_res * Float(0.9);
+                            // 1.001 margin avoids an extra outer pass from ULP rounding
+                            // at the exact ||q|| = r stick boundary of uncapped contacts.
+                            if(max_al_res > eps_vh * Float(1.001) && !stalled)
+                            {
+                                prev_max_al_res = max_al_res;
+                                ++al_outer_iter;
+                                has_trial_energy = false;
+                                beta             = 1.0;
+                                logger::info(
+                                    "AL Friction Outer Update {} (Frame={}, Newton={}, "
+                                    "max_res={:.3e} > eps_vh={:.3e})",
+                                    al_outer_iter,
+                                    m_current_frame,
+                                    newton_iter,
+                                    max_al_res,
+                                    eps_vh);
+                                continue;
+                            }
+                        }
                         m_frame_converged = true;
                         break;
                     }
@@ -763,6 +804,13 @@ void SimEngine::advance()
             record_adjoint_state();
             // The positions are those of the last filter_active.
             record_active_set();
+            if(m_al_friction_enabled && m_global_contact_manager)
+            {
+                if(m_frame_converged && !m_frame_hit_line_search_limit)
+                    m_global_contact_manager->save_al_friction_warm_start();
+                else
+                    m_global_contact_manager->reset_al_friction(true);
+            }
 
             // 5. Update Velocity => v = (x - x_0) / dt
             m_state = SimEngineState::UpdateVelocity;
@@ -786,6 +834,8 @@ void SimEngine::advance()
     }
     catch(const std::exception& e)
     {
+        if(m_al_friction_enabled && m_global_contact_manager)
+            m_global_contact_manager->reset_al_friction(true);
         std::string msg = e.what();
         if(m_global_linear_system)
         {

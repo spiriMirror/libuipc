@@ -221,6 +221,13 @@ class FEMLinearSubsystem final : public DiagLinearSubsystem
         void _clear_fixed_vertex_hessians(IndexT begin, GlobalLinearSystem::DiagInfo& info);
 
 
+        void _record_al_base_stiffness(cuda_tool::CBufferView<IndexT>    rows,
+                                       cuda_tool::CBufferView<IndexT>    cols,
+                                       cuda_tool::CBufferView<Matrix3x3> vals,
+                                       IndexT       block_offset,
+                                       SizeT        count,
+                                       cudaStream_t stream);
+
         void  accuracy_check(GlobalLinearSystem::AccuracyInfo& info);
         void  retrieve_solution(GlobalLinearSystem::SolutionInfo& info);
         Float diag_norm(GlobalLinearSystem::DiagNormInfo& info);
@@ -251,7 +258,11 @@ class FEMLinearSubsystem final : public DiagLinearSubsystem
         cuda_tool::DeviceDoubletVector<Float, 3> kinetic_gradients;
         cuda_tool::DeviceDoubletVector<Float, 3> reporter_gradients;
         cuda_tool::DeviceBuffer<Float>           diag_blocks_norm;
+        cuda_tool::DeviceBuffer<Float>           vert_base_stiffness;
         cuda_tool::DeviceVar<Float>              reduced_diag_norm;
+        Float al_base_stiffness_dt    = Float(-1.0);
+        bool  al_base_stiffness_valid = false;
+        bool  al_friction_enabled     = false;
 
         // Kinetic and reporter Hessians written by prelaunch_assembly() in
         // FEM-local indices; assemble() gathers them into the global system.
@@ -307,6 +318,17 @@ class FEMLinearSubsystem final : public DiagLinearSubsystem
 
     friend class FiniteElementKinetic;
     void add_kinetic(FiniteElementKinetic* kinetic);
+
+  public:
+    cuda_tool::CBufferView<Float> vert_base_stiffness() const noexcept
+    {
+        return m_impl.vert_base_stiffness.cview();
+    }
+
+    void invalidate_al_base_stiffness() noexcept
+    {
+        m_impl.al_base_stiffness_valid = false;
+    }
 
     Impl m_impl;
 };
